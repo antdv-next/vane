@@ -84,10 +84,10 @@ async function enterSpace(spaceId: string) {
       </div>
     </header>
 
-    <div class="flex-1 min-h-0 overflow-y-auto flex px-4 sm:px-6 pb-12">
-      <div class="m-auto max-w-[520px] w-full flex flex-col items-center gap-7 animate-xc-bubble-in">
+    <div class="flex-1 min-h-0 flex px-4 sm:px-6 pb-12">
+      <div class="m-auto max-h-full min-h-0 max-w-[520px] w-full flex flex-col items-center gap-7 animate-xc-bubble-in">
         <!-- Centered Hero with Fixed Dot Mascot Deck -->
-        <div class="flex flex-col items-center text-center gap-3">
+        <div class="flex-none flex flex-col items-center text-center gap-3">
           <div
             class="xc-space-avatar-deck is-stacked cursor-pointer"
             :style="{ '--fan-count': HERO_MASCOTS.length }"
@@ -140,13 +140,13 @@ async function enterSpace(spaceId: string) {
         </div>
 
         <!-- Clean Flat Space Directory -->
-        <div v-if="spaces.length > 0" class="w-full flex flex-col">
-          <div class="flex items-center justify-between px-2.5 pb-2 text-[11px] fw-560 text-ink-3">
+        <div v-if="spaces.length > 0" class="w-full flex flex-col min-h-0">
+          <div class="flex-none flex items-center justify-between px-2.5 pb-2 text-[11px] fw-560 text-ink-3">
             <span>全部空间</span>
             <span class="font-mono opacity-75">{{ spaces.length }}</span>
           </div>
 
-          <div class="border-0 border-t border-solid border-line/70 flex flex-col py-1">
+          <div class="border-0 border-t border-solid border-line/70 flex flex-col py-1 flex-auto min-h-0 overflow-y-auto">
             <div
               v-for="sp in spaces"
               :key="sp.id"
