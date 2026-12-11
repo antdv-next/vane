@@ -9,6 +9,8 @@ export interface TraceStep {
   verb: string;
   code?: string;
   text?: string;
+  /** Short trailing note, e.g. `失败`; rendered a step smaller than the sentence. */
+  note?: string;
   desc?: string;
   status?: TraceStatus;
   detail?: boolean;
@@ -173,7 +175,8 @@ function onSummaryClick() {
               </span>
               <span class="xc-trace-title" :class="{ 'shimmer-text': step.status === 'running' }">
                 {{ step.verb }}<template v-if="step.code">{{ " " }}<code>{{ step.code }}</code></template
-                ><template v-if="step.text">{{ " " }}{{ step.text }}</template>
+                ><template v-if="step.text">{{ " " }}{{ step.text }}</template
+                ><template v-if="step.note">{{ " " }}<span class="xc-trace-note">{{ step.note }}</span></template>
               </span>
               <span v-if="step.desc" class="xc-trace-desc">{{ step.desc }}</span>
               <svg
@@ -196,7 +199,8 @@ function onSummaryClick() {
               </span>
               <span class="xc-trace-title" :class="{ 'shimmer-text': step.status === 'running' }">
                 {{ step.verb }}<template v-if="step.code">{{ " " }}<code>{{ step.code }}</code></template
-                ><template v-if="step.text">{{ " " }}{{ step.text }}</template>
+                ><template v-if="step.text">{{ " " }}{{ step.text }}</template
+                ><template v-if="step.note">{{ " " }}<span class="xc-trace-note">{{ step.note }}</span></template>
               </span>
               <span v-if="step.desc" class="xc-trace-desc">{{ step.desc }}</span>
             </div>
