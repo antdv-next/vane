@@ -21,6 +21,8 @@
 
 <p align="center">
   <img src="docs/screenshots/hero-dark-en.png" alt="Antdv Next X-Chat — local-first multi-agent desktop workbench" width="96%" />
+  <br />
+  <sub><em>Note: English screenshots are localized previews; the app UI is currently in Chinese.</em></sub>
 </p>
 
 ## ✨ Features
