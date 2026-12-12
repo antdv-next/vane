@@ -362,10 +362,9 @@ const headerTitle = computed(() => {
 });
 
 function iconOf(item: TimelineItem): string {
-  if (item.kind === "thought") return item.live ? "lucide:loader-circle" : "lucide:brain";
+  if (item.kind === "thought") return "lucide:brain";
   const call = item.call;
   if (call.status === "failed") return "lucide:circle-x";
-  if (props.live && (call.status === "pending" || call.status === "in_progress")) return "lucide:loader-circle";
   return (call.kind && KIND_META[call.kind]?.icon) || "lucide:wrench";
 }
 

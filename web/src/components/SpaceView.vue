@@ -61,7 +61,7 @@ import {
   type SpaceItem,
 } from "../transcript";
 import type { Block, PermissionOption, SpaceIndexItem, SpaceMention } from "../types";
-import AsyncSkeleton from "./AsyncSkeleton.vue";
+import { useDelayedFlag } from "../useDelayedFlag";
 import BotAvatar from "./BotAvatar.vue";
 import FolderPicker from "./FolderPicker.vue";
 import PlanCard from "./PlanCard.vue";
@@ -103,6 +103,9 @@ const pendingDispatches = activeSpacePendingDispatches;
 const queuedTasks = activeSpaceQueuedTasks;
 
 const leadMember = computed(() => membersLive.value.find((m) => m.isLead) ?? membersLive.value[0] ?? null);
+// History reads are usually instant, so hold the loading card back briefly
+// instead of flashing it for a frame on fast opens.
+const historyLoadingVisible = useDelayedFlag(loadingHistory);
 const runningMembers = computed(() =>
   membersLive.value.filter((m) => m.status === "running" || m.status === "connecting"),
 );
@@ -1764,9 +1767,39 @@ async function confirmDelete() {
       <div class="flex-1 min-h-0 relative flex flex-col">
         <div
           v-if="loadingHistory"
-          class="absolute inset-0 z-5 overflow-hidden pointer-events-none"
+          class="absolute inset-0 z-5 flex items-center justify-center px-5 pointer-events-none"
         >
-          <AsyncSkeleton variant="chat" />
+          <div
+            v-if="historyLoadingVisible"
+            class="flex flex-col items-center gap-3 -mt-6 px-6 py-5 rounded-[16px] bg-surface glass-sm border border-solid border-line shadow-card animate-xc-bubble-in"
+          >
+            <BotAvatar
+              v-if="leadMember"
+              :avatar="botAvatarOf(leadMember.botId)"
+              :name="leadMember.botName"
+              :size="48"
+              :halo="false"
+              state="loading"
+              animated
+              interactive
+            />
+            <div
+              v-else
+              class="relative w-12 h-12 rounded-[14px] bg-modal border border-solid border-line-strong grid place-items-center text-ink overflow-hidden"
+            >
+              <Icon icon="lucide:atom" :width="22" :height="22" />
+              <span
+                class="absolute -inset-[4px] rounded-[16px] border border-solid border-line-strong opacity-60 animate-[xc-pulse_1.6s_ease-in-out_infinite]"
+                aria-hidden="true"
+              />
+            </div>
+            <div class="flex flex-col items-center gap-1 text-center">
+              <div class="flex items-center gap-2 text-[13.5px] fw-560 text-ink tracking-[-0.01em]">
+                <span class="shimmer-text">正在载入会话</span>
+              </div>
+              <span v-if="space.name" class="text-[11.5px] text-ink-3 max-w-[260px] truncate">{{ space.name }}</span>
+            </div>
+          </div>
         </div>
 
         <!-- Clean Centered Empty State -->

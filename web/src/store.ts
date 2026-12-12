@@ -2236,16 +2236,6 @@ export function addProjectDir(dir: string): Promise<void> {
   });
 }
 
-export function removeProjectDir(dir: string): Promise<void> {
-  const clean = normalizeProjectDir(dir);
-  if (!clean) return Promise.resolve();
-  return queueProjectWrite(async () => {
-    if (!store.settings) return;
-    const rest = (store.settings.recentDirs ?? []).map(normalizeProjectDir).filter((d) => d && d !== clean);
-    await saveSettings({ recentDirs: rest });
-  });
-}
-
 export function pinProjectDir(dir: string, pinned: boolean): Promise<void> {
   const clean = normalizeProjectDir(dir);
   if (!clean) return Promise.resolve();

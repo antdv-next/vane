@@ -55,7 +55,7 @@ import { stripInjectedContext } from "../promptContext";
 import { userText, type Turn } from "../transcript";
 import { getBotPreset, resolveBotAvatar, stateForLiveStatus } from "../botAvatar";
 import type { Block, PermissionOption, WorktreeStatus } from "../types";
-import AsyncSkeleton from "./AsyncSkeleton.vue";
+import { useDelayedFlag } from "../useDelayedFlag";
 import BotAvatar from "./BotAvatar.vue";
 import Composer from "./Composer.vue";
 import ProjectDialog from "./ProjectDialog.vue";
@@ -97,6 +97,16 @@ const visibleTurns = computed(() =>
   hiddenTurnCount.value > 0 ? turns.value.slice(hiddenTurnCount.value) : turns.value,
 );
 const loadingHistory = computed(() => Boolean(store.loading[meta.value.id]) && !transcript.value);
+const connectingLoading = computed(() => live.value.status === "connecting" && !turns.value.length);
+// History reads are usually instant, so hold the loading card back briefly
+// instead of flashing it for a frame on fast opens.
+const historyLoadingVisible = useDelayedFlag(loadingHistory);
+const showLoadingCard = computed(() => historyLoadingVisible.value || connectingLoading.value);
+const loadingCardLabel = computed(() =>
+  connectingLoading.value
+    ? `正在与 ${meta.value.botId ? botDisplayName.value : meta.value.agentName} 建立连接`
+    : "正在载入对话",
+);
 const queuedMessages = computed(() => store.queues[meta.value.id] ?? []);
 
 async function loadOlderTurns(count = LOAD_MORE_STEP) {
@@ -894,16 +904,11 @@ async function changeDir(path: string) {
 
       <div class="flex-1 min-h-0 relative flex flex-col">
         <div
-          v-if="loadingHistory"
-          class="absolute inset-0 z-5 overflow-hidden pointer-events-none"
-        >
-          <AsyncSkeleton variant="chat" />
-        </div>
-        <div
-          v-else-if="live.status === 'connecting' && !turns.length"
+          v-if="loadingHistory || connectingLoading"
           class="absolute inset-0 z-5 flex items-center justify-center px-5 pointer-events-none"
         >
           <div
+            v-if="showLoadingCard"
             class="flex flex-col items-center gap-3 -mt-6 px-6 py-5 rounded-[16px] bg-surface glass-sm border border-solid border-line shadow-card animate-xc-bubble-in"
           >
             <BotAvatar
@@ -928,7 +933,7 @@ async function changeDir(path: string) {
             </div>
             <div class="flex flex-col items-center gap-1 text-center">
               <div class="flex items-center gap-2 text-[13.5px] fw-560 text-ink tracking-[-0.01em]">
-                <span class="shimmer-text">正在与 {{ meta.botId ? botDisplayName : meta.agentName }} 建立连接</span>
+                <span class="shimmer-text">{{ loadingCardLabel }}</span>
               </div>
               <span v-if="shortCwd && !meta.botId" class="text-[11.5px] text-ink-3 font-mono max-w-[260px] truncate">{{ shortCwd }}</span>
             </div>

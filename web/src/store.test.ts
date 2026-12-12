@@ -669,16 +669,13 @@ describe("new Chat model defaults", () => {
 });
 
 describe("project directories", () => {
-  it("adds a project once, keeps order and removes it again", async () => {
+  it("adds a project once and keeps the newest first", async () => {
     await mod.addProjectDir("/repo/one/");
     expect(mod.store.settings?.recentDirs).toEqual(["/repo/one"]);
 
     await mod.addProjectDir("/repo/two");
     await mod.addProjectDir("/repo/one");
     expect(mod.store.settings?.recentDirs).toEqual(["/repo/one", "/repo/two"]);
-
-    await mod.removeProjectDir("/repo/two");
-    expect(mod.store.settings?.recentDirs).toEqual(["/repo/one"]);
   });
 
   it("ignores empty directories", async () => {

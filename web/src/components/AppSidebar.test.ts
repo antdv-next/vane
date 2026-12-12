@@ -91,6 +91,7 @@ type Sidebar = {
   expandedAllBotIds: Set<string>;
   expandedProjectKeys: string[];
   projectGroupKeys: string[];
+  projectSectionItems: ConversationItemType[];
   projectSort: "recent" | "manual";
   moveProjectFolder: (from: number, to: number) => void;
   projectViewMenu: {
@@ -109,6 +110,7 @@ type Sidebar = {
   toggleArchive: (m: Meta) => Promise<void>;
   onConvActiveChange: (key: string) => void;
   onProjectExpand: (keys: string[]) => void;
+  collapseAllProjects: () => void;
   onBotExpand: (keys: string[]) => void;
   toggleBotShowAll: (id: string) => void;
   enterSelectMode: () => void;
@@ -258,6 +260,39 @@ describe("project folder actions", () => {
     expect(vm.projectGroupKeys).toEqual(["/a", "/b"]);
   });
 
+  it("keeps an added project listed before it has any chats", () => {
+    seedProjects();
+    store.settings!.recentDirs = ["/fresh"];
+    const vm = mountSidebar();
+    expect(vm.projectGroupKeys).toContain("/fresh");
+    const empty = vm.projectSectionItems.find((i) => i.key === "__proj_empty__:/fresh");
+    expect(empty?.class).toBe("xc-conv-empty-item");
+    expect(vm.expandedProjectKeys).not.toContain("/fresh");
+    vm.onConvActiveChange("__proj_empty__:/fresh");
+    expect(select).not.toHaveBeenCalled();
+  });
+
+  it("does not remember an empty project as collapsed when other folders toggle", async () => {
+    seedProjects();
+    store.settings!.recentDirs = ["/fresh"];
+    const vm = mountSidebar();
+    vm.onProjectExpand(["/b"]);
+    store.metas.fresh = meta("fresh", { cwd: "/fresh", updatedAt: 30 });
+    await nextTick();
+    expect(vm.expandedProjectKeys).toContain("/fresh");
+  });
+
+  it("does not remember an empty project as collapsed on collapse-all", async () => {
+    seedProjects();
+    store.settings!.recentDirs = ["/fresh"];
+    const vm = mountSidebar();
+    vm.collapseAllProjects();
+    expect(vm.expandedProjectKeys).toEqual([]);
+    store.metas.fresh = meta("fresh", { cwd: "/fresh", updatedAt: 30 });
+    await nextTick();
+    expect(vm.expandedProjectKeys).toEqual(["/fresh"]);
+  });
+
   it("moves a removed folder's chats into 最近 and hides the folder", async () => {
     seedProjects();
     const vm = mountSidebar();
@@ -359,10 +394,13 @@ describe("sidebar polish", () => {
     expect(collapsed.children[0].children).toBe("收起");
   });
 
-  it("renders project folders with a folder icon and no chevron", () => {
+  it("renders project folders without a chevron, open only once they hold chats", () => {
     const vm = mountSidebar();
-    const head = vm.renderProjectGroupLabel("/project", { groupInfo: { data: [] } });
-    expect(head.children[0].props.icon).toBe("lucide:folder-open");
+    const empty = vm.renderProjectGroupLabel("/project", { groupInfo: { data: [] } });
+    expect(empty.children[0].props.icon).toBe("lucide:folder");
+    store.metas["chat"] = meta("chat", { cwd: "/project" });
+    const filled = vm.renderProjectGroupLabel("/project", { groupInfo: { data: [] } });
+    expect(filled.children[0].props.icon).toBe("lucide:folder-open");
   });
 
   it("assigns distinct keys to status badge variants so Vue unmounts pills on transition", () => {

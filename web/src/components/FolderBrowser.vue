@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FolderOutlined, HistoryOutlined, HomeOutlined, RightOutlined, SearchOutlined, UpOutlined } from "@antdv-next/icons";
+import { FolderOutlined, RightOutlined, SearchOutlined, UpOutlined } from "@antdv-next/icons";
 import { Button, Input, Spin } from "antdv-next";
 import { computed, ref, watch } from "vue";
 import { api, inApp } from "../api";
@@ -67,15 +67,6 @@ const visibleDirs = computed(() => {
   return q ? dirs.filter((d) => d.toLowerCase().includes(q)) : dirs;
 });
 
-const shortcuts = computed(() => {
-  const list: { label: string; path: string; icon: "home" | "recent" }[] = [];
-  if (store.boot?.home) list.push({ label: "主目录", path: store.boot.home, icon: "home" });
-  for (const d of store.settings?.recentDirs ?? []) {
-    if (d !== store.boot?.home) list.push({ label: d.split("/").filter(Boolean).pop() || d, path: d, icon: "recent" });
-  }
-  return list.slice(0, 6);
-});
-
 async function pickNative() {
   const path = await api.pickFolder();
   if (path) emit("pick", path);
@@ -99,20 +90,6 @@ defineExpose({ current, go });
     </Input>
     <Button @click="go(typed)">前往</Button>
     <Button v-if="inApp" @click="pickNative">浏览…</Button>
-  </div>
-
-  <div v-if="shortcuts.length" class="flex flex-wrap gap-[6px] mt-[10px] mb-1">
-    <button
-      v-for="s in shortcuts"
-      :key="s.path"
-      class="inline-flex items-center gap-[5px] h-6 px-2 rounded-[7px] border border-solid border-line bg-transparent text-ink-2 text-[11.5px] cursor-pointer max-w-[180px] transition-colors duration-130 hover:bg-hover hover:border-line-strong hover:text-ink"
-      :title="s.path"
-      @click="go(s.path)"
-    >
-      <HomeOutlined v-if="s.icon === 'home'" />
-      <HistoryOutlined v-else />
-      <span class="truncate">{{ s.label }}</span>
-    </button>
   </div>
 
   <div v-if="breadcrumbs.length" class="flex items-center flex-wrap gap-[2px] mt-2 px-[6px] py-1 rounded-[8px] bg-hover min-h-7">

@@ -2504,6 +2504,18 @@ button.xc-trace-line[data-status="error"]:hover {
   width: 15px;
   height: 15px;
 }
+/* Border ring instead of a rotating SVG arc: WebKit rasterises the arc unevenly
+   at this size, which makes the spin wobble. A symmetric ring stays stable. */
+.xc-trace-spinner {
+  box-sizing: border-box;
+  width: 13px;
+  height: 13px;
+  border: 1.5px solid var(--border-strong);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: xc-spin 0.8s linear infinite;
+  will-change: transform;
+}
 button.xc-trace-line:not([data-status="error"]):hover .xc-trace-ico {
   color: var(--text-2);
 }

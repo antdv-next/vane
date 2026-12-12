@@ -121,14 +121,7 @@ function onSummaryClick() {
             :height="15"
             aria-hidden="true"
           />
-          <Icon
-            v-else-if="props.summaryStatus === 'running'"
-            icon="lucide:loader-circle"
-            :width="15"
-            :height="15"
-            class="animate-xc-spin"
-            aria-hidden="true"
-          />
+          <span v-else-if="props.summaryStatus === 'running'" class="xc-trace-spinner" aria-hidden="true" />
           <Icon v-else icon="lucide:circle-check" :width="15" :height="15" aria-hidden="true" />
         </slot>
       </span>
@@ -170,8 +163,9 @@ function onSummaryClick() {
               :title="step.code"
               @click="toggleStep(step.id)"
             >
-              <span class="xc-trace-ico" :class="{ 'animate-xc-spin': step.status === 'running' }">
-                <Icon v-if="step.icon" :icon="step.icon" :width="15" :height="15" aria-hidden="true" />
+              <span class="xc-trace-ico">
+                <span v-if="step.status === 'running'" class="xc-trace-spinner" aria-hidden="true" />
+                <Icon v-else-if="step.icon" :icon="step.icon" :width="15" :height="15" aria-hidden="true" />
               </span>
               <span class="xc-trace-title" :class="{ 'shimmer-text': step.status === 'running' }">
                 {{ step.verb }}<template v-if="step.code">{{ " " }}<code>{{ step.code }}</code></template
@@ -194,8 +188,9 @@ function onSummaryClick() {
               </svg>
             </button>
             <div v-else class="xc-trace-line" :data-status="step.status" :title="step.code">
-              <span class="xc-trace-ico" :class="{ 'animate-xc-spin': step.status === 'running' }">
-                <Icon v-if="step.icon" :icon="step.icon" :width="15" :height="15" aria-hidden="true" />
+              <span class="xc-trace-ico">
+                <span v-if="step.status === 'running'" class="xc-trace-spinner" aria-hidden="true" />
+                <Icon v-else-if="step.icon" :icon="step.icon" :width="15" :height="15" aria-hidden="true" />
               </span>
               <span class="xc-trace-title" :class="{ 'shimmer-text': step.status === 'running' }">
                 {{ step.verb }}<template v-if="step.code">{{ " " }}<code>{{ step.code }}</code></template

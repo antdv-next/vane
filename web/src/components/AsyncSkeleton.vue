@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Skeleton } from "antdv-next";
 
-export type AsyncSkeletonVariant = "view" | "panel" | "editor" | "modal" | "chat";
+export type AsyncSkeletonVariant = "view" | "panel" | "editor" | "modal";
 
 withDefaults(
   defineProps<{
@@ -41,30 +41,6 @@ withDefaults(
     <Skeleton active avatar :title="{ width: '32%' }" :paragraph="{ rows: 2, width: ['76%', '52%'] }" />
     <Skeleton active :title="false" :paragraph="{ rows: 4, width: ['92%', '86%', '95%', '60%'] }" />
     <Skeleton active avatar :title="{ width: '28%' }" :paragraph="{ rows: 3, width: ['84%', '72%', '46%'] }" />
-  </div>
-
-  <!-- Conversation / channel history skeleton -->
-  <div
-    v-else-if="variant === 'chat'"
-    class="w-full max-w-[780px] mx-auto px-5 py-6 flex flex-col gap-6"
-    aria-busy="true"
-  >
-    <div class="flex justify-end">
-      <div class="w-[56%] max-w-[360px] rounded-[14px] bg-surface border border-solid border-line px-4 py-3">
-        <Skeleton active :title="false" :paragraph="{ rows: 2, width: ['92%', '64%'] }" />
-      </div>
-    </div>
-    <div class="rounded-[14px] bg-surface border border-solid border-line px-4 py-3.5">
-      <Skeleton active avatar :title="{ width: '26%' }" :paragraph="{ rows: 3, width: ['96%', '88%', '62%'] }" />
-    </div>
-    <div class="flex justify-end">
-      <div class="w-[44%] max-w-[280px] rounded-[14px] bg-surface border border-solid border-line px-4 py-3">
-        <Skeleton active :title="false" :paragraph="{ rows: 1, width: ['86%'] }" />
-      </div>
-    </div>
-    <div class="rounded-[14px] bg-surface border border-solid border-line px-4 py-3.5">
-      <Skeleton active avatar :title="{ width: '22%' }" :paragraph="{ rows: 2, width: ['90%', '72%'] }" />
-    </div>
   </div>
 
   <!-- Code editor / preview loading skeleton -->
