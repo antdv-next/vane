@@ -48,6 +48,7 @@ export interface ScheduledJob {
   schedule: string;
   timezone?: string;
   prompt: string;
+  titleFormat?: string;
   sessionPolicy?: ScheduleSessionPolicy;
   misfirePolicy?: ScheduleMisfirePolicy;
   notifyPolicy?: ScheduleNotifyPolicy;
@@ -75,6 +76,7 @@ export interface ScheduledJobInput {
   schedule: string;
   timezone?: string;
   prompt: string;
+  titleFormat?: string;
   sessionPolicy?: ScheduleSessionPolicy;
   misfirePolicy?: ScheduleMisfirePolicy;
   notifyPolicy?: ScheduleNotifyPolicy;

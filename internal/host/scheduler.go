@@ -780,8 +780,9 @@ func (s *botScheduler) executeBotJob(ctx context.Context, job ScheduledJob, run 
 		}
 	}
 	if !reused {
+		title := formatBotTaskTitle(job.TitleFormat, bot, job, wakeTime)
 		convMeta, err = h.createOpts(bot.AgentID, files.Dir, false, func(m *Meta) {
-			m.Title = cleanTitle(job.Name, 120)
+			m.Title = title
 			m.TitleLocked = true
 			m.BotID = bot.ID
 			m.BotName = bot.Name
@@ -1076,6 +1077,7 @@ func (s *botScheduler) saveJob(in ScheduledJobInput) (ScheduledJob, error) {
 		job.Schedule = spec
 		job.Timezone = tz
 		job.Prompt = strings.TrimSpace(in.Prompt)
+		job.TitleFormat = strings.TrimSpace(in.TitleFormat)
 		job.SessionPolicy = sessionPolicy
 		job.MisfirePolicy = misfirePolicy
 		job.NotifyPolicy = notifyPolicy

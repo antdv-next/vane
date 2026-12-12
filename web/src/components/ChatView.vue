@@ -29,7 +29,7 @@ import {
   isMac,
   newConversationInDir,
   openBotChat,
-  openBots,
+  openBotPanel,
   pin,
   popQueuedToDraft,
   remove,
@@ -245,7 +245,7 @@ function onRailItemSelect(id: string | number) {
 }
 
 function openBotSettings() {
-  openBots("list", meta.value.botId);
+  openBotPanel({ botId: meta.value?.botId });
 }
 
 // Extract a bounded single-line preview without concatenating or regex-scanning
@@ -806,7 +806,7 @@ async function changeDir(path: string) {
                 <span>{{ meta.agentName }}</span>
               </span>
 
-              <Tooltip v-if="meta.botId" :title="`由 Bot「${botDisplayName}」驱动 · 点击管理 Bots`" :mouse-enter-delay="0.35">
+              <Tooltip v-if="meta.botId" :title="`由 Bot「${botDisplayName}」驱动 · 点击打开右侧 Bot 面板`" :mouse-enter-delay="0.35">
                 <button
                   type="button"
                   class="inline-flex items-center gap-[5px] h-[22px] pl-1 pr-2 rounded-full bg-hover border border-solid border-line text-[11px] fw-530 text-ink-2 flex-none cursor-pointer transition-colors duration-140 hover:bg-active hover:text-ink no-drag"

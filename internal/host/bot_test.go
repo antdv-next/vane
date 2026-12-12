@@ -544,3 +544,66 @@ func TestSanitizeSessionTitleAndHealOnLoad(t *testing.T) {
 		t.Fatalf("expected openStore to heal corrupted bot title, got %q", healed.Title)
 	}
 }
+
+func TestFormatBotTaskTitle(t *testing.T) {
+	bot := Bot{ID: "bot-1", Name: "巡检助手"}
+	job := ScheduledJob{ID: "job-1", Name: "日报汇总", Schedule: "daily 09:00"}
+	wake := time.Date(2026, 5, 1, 9, 5, 8, 0, time.Local)
+
+	if got := formatBotTaskTitle("", bot, job, wake); got != "2026-05-01 09:05:08 日报汇总" {
+		t.Fatalf("default format = %q, want %q", got, "2026-05-01 09:05:08 日报汇总")
+	}
+	if got := formatBotTaskTitle("[{bot}] {YYYY}/{MM}/{DD} {HH}:{mm} - {task}", bot, job, wake); got != "[巡检助手] 2026/05/01 09:05 - 日报汇总" {
+		t.Fatalf("custom format = %q", got)
+	}
+	if got := formatBotTaskTitle("YYYY-MM-DD HH:mm:ss {name} ({schedule})", bot, job, wake); got != "2026-05-01 09:05:08 日报汇总 (daily 09:00)" {
+		t.Fatalf("bare token format = %q", got)
+	}
+	enBot := Bot{ID: "bot-2", Name: "HTTP Assistant"}
+	enJob := ScheduledJob{ID: "job-2", Name: "Daily Summary Session", Schedule: "daily 09:00"}
+	if got := formatBotTaskTitle("{YYYY-MM-DD HH:mm:ss} [{bot}] {task}", enBot, enJob, wake); got != "2026-05-01 09:05:08 [HTTP Assistant] Daily Summary Session" {
+		t.Fatalf("english variable preservation = %q", got)
+	}
+}
+
+func TestOpenBotChatSkipsScheduledJobConversation(t *testing.T) {
+	dir := t.TempDir()
+	st, err := openStore(filepath.Join(dir, "sessions"))
+	if err != nil {
+		t.Fatalf("openStore: %v", err)
+	}
+	schedConv, err := st.create("codex", "Codex", dir, func(m *Meta) {
+		m.BotID = "bot-1"
+		m.BotName = "巡检助手"
+		m.ScheduleJobID = "job-1"
+		m.ScheduleJobName = "日报汇总"
+	})
+	if err != nil {
+		t.Fatalf("st.create: %v", err)
+	}
+
+	h := &Host{
+		opts: Options{DataDir: dir},
+		settings: Settings{
+			Bots: []Bot{{
+				ID:      "bot-1",
+				Name:    "巡检助手",
+				AgentID: "codex",
+			}},
+		},
+		agents: []AgentInfo{{ID: "codex", Name: "Codex"}},
+		store:  st,
+		live:   map[string]*liveState{},
+	}
+
+	chat, err := h.openBotChat("bot-1")
+	if err != nil {
+		t.Fatalf("openBotChat: %v", err)
+	}
+	if chat.ID == schedConv.ID {
+		t.Fatalf("openBotChat reused scheduled job conversation %q", schedConv.ID)
+	}
+	if chat.ScheduleJobID != "" {
+		t.Fatalf("expected empty ScheduleJobID on interactive chat, got %q", chat.ScheduleJobID)
+	}
+}

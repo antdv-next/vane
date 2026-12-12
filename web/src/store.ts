@@ -131,6 +131,10 @@ export const store = reactive({
   spaceDialogEditId: null as string | null,
   /** Bot ID whose execution detail modal is open in SpaceBotList (shared so SpaceView can trigger it). */
   spaceInspectBotId: null as string | null,
+  /** Bot ID currently inspected in the right-side BotWorkspacePanel. */
+  botPanelBotId: null as string | null,
+  /** When true, BotWorkspacePanel shows the Bot picker list before entering a specific Bot. */
+  botPanelPicker: false,
   /** Working directory currently shown in the UI; "" means no workspace attached. */
   currentCwd: initialStoredCwd ?? "",
   /** Whether the user has an explicit working-directory preference (including ""). */
@@ -1251,6 +1255,8 @@ function resetHostStateForSwitch() {
   store.spaceDialogOpen = false;
   store.spaceDialogEditId = null;
   store.spaceInspectBotId = null;
+  store.botPanelBotId = null;
+  store.botPanelPicker = false;
   store.turnOutcome = {};
   store.spaceOutcome = {};
 }
@@ -1460,6 +1466,10 @@ export async function refreshModels(agentId: string, cwd = "") {
   }
 }
 
+export function loadConversation(id: string): Promise<void> {
+  return load(id);
+}
+
 function load(id: string): Promise<void> {
   const stream = chatStream(id);
   if (stream.load) return stream.load;
@@ -1527,6 +1537,8 @@ export async function select(id: string | null) {
   if (m) {
     if (m.botId) {
       if (store.navMode !== "bot") store.navMode = "bot";
+      store.botPanelBotId = m.botId;
+      store.botPanelPicker = false;
     } else {
       lastChatId = m.id;
       localStorage.setItem("x-chat.activeChat", m.id);
@@ -1878,6 +1890,10 @@ export function botById(id?: string) {
 
 export function openBots(initialMode: "list" | "create" = "list", botId?: string) {
   closeSidebarOnMobile();
+  if (initialMode === "list") {
+    openBotPanel(botId ? { botId } : { picker: true });
+    return;
+  }
   store.botsInitialMode = initialMode;
   store.botsInitialBotId = botId ?? null;
   store.botsOpen = true;
@@ -1892,6 +1908,25 @@ export async function startBot(botId: string, promptOverride = "") {
   store.navMode = "bot";
   await select(m.id);
   return m;
+}
+
+export interface OpenBotPanelOptions {
+  botId?: string;
+  picker?: boolean;
+}
+
+export function openBotPanel(opts?: OpenBotPanelOptions) {
+  const o: OpenBotPanelOptions = opts ?? {};
+  store.navMode = "bot";
+  store.workspaceOpen = true;
+  if (o.picker) {
+    store.botPanelPicker = true;
+    store.botPanelBotId = null;
+  } else if (o.botId) {
+    store.botPanelBotId = o.botId;
+    store.botPanelPicker = false;
+  }
+  openSingletonTab("botPanel");
 }
 
 export async function openBotChat(botId: string) {

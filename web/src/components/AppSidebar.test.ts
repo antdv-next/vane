@@ -33,7 +33,7 @@ vi.mock("../store", async () => {
     globalNotifCount: computed(() => 0), globalPendingCount: computed(() => 0), toggleNotifPanel: vi.fn(),
     archiveSpace: vi.fn(), archiveSpaceSession: vi.fn(), deleteSpace: vi.fn(), deleteSpaceSession: vi.fn(),
     newConversation: vi.fn(), newConversationInDir: vi.fn(), newSpaceSession: vi.fn(), openBotChat: vi.fn(),
-    openBots: vi.fn(), openSpaceDialog: vi.fn(), pin: vi.fn(), pinSpace: vi.fn(), remove: vi.fn(),
+    openBots: vi.fn(), openBotPanel: vi.fn(), openSpaceDialog: vi.fn(), pin: vi.fn(), pinSpace: vi.fn(), remove: vi.fn(),
     pinProjectDir: vi.fn(), hideProjectDir: vi.fn(), setProjectSort: vi.fn(), reorderProjectDirs: vi.fn(),
     removeWorktree: vi.fn(), rename: vi.fn(), saveSettings: vi.fn(), selectSpace: vi.fn(), selectSpaceSession: vi.fn(),
     setArchived: vi.fn(), setUserAvatar: vi.fn(), spaceOutcomeOf: vi.fn(), switchToRemoteHost: vi.fn(),
@@ -908,7 +908,7 @@ describe("command menu and notifications", () => {
       ["conv:orphan", "Gone", true],
     ]);
     expect(vm.commandActions.map((it) => it.value)).toEqual([
-      "act:new-bot", "act:manage-bots", "act:archive-view", "act:settings", "act:theme",
+      "act:new-bot", "act:archive-view", "act:settings", "act:theme",
       "act:mode-chat", "act:mode-space",
     ]);
     pick(vm.commandActions, "act:new-bot").onSelect?.();
