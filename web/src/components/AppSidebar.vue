@@ -326,7 +326,9 @@ function toggleSection(key: string) {
 
 function collapseAllProjects() {
   const next = new Set(collapsedProjects.value);
-  for (const k of projectGroupKeys.value) next.add(k);
+  for (const k of projectGroupKeys.value) {
+    if (projectHasChats(k)) next.add(k);
+  }
   persistCollapsedProjects(next);
 }
 

@@ -110,6 +110,7 @@ type Sidebar = {
   toggleArchive: (m: Meta) => Promise<void>;
   onConvActiveChange: (key: string) => void;
   onProjectExpand: (keys: string[]) => void;
+  collapseAllProjects: () => void;
   onBotExpand: (keys: string[]) => void;
   toggleBotShowAll: (id: string) => void;
   enterSelectMode: () => void;
@@ -279,6 +280,17 @@ describe("project folder actions", () => {
     store.metas.fresh = meta("fresh", { cwd: "/fresh", updatedAt: 30 });
     await nextTick();
     expect(vm.expandedProjectKeys).toContain("/fresh");
+  });
+
+  it("does not remember an empty project as collapsed on collapse-all", async () => {
+    seedProjects();
+    store.settings!.recentDirs = ["/fresh"];
+    const vm = mountSidebar();
+    vm.collapseAllProjects();
+    expect(vm.expandedProjectKeys).toEqual([]);
+    store.metas.fresh = meta("fresh", { cwd: "/fresh", updatedAt: 30 });
+    await nextTick();
+    expect(vm.expandedProjectKeys).toEqual(["/fresh"]);
   });
 
   it("moves a removed folder's chats into 最近 and hides the folder", async () => {

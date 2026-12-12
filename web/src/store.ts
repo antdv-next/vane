@@ -2236,8 +2236,6 @@ export function addProjectDir(dir: string): Promise<void> {
   });
 }
 
-
-
 export function pinProjectDir(dir: string, pinned: boolean): Promise<void> {
   const clean = normalizeProjectDir(dir);
   if (!clean) return Promise.resolve();
