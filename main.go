@@ -28,6 +28,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -170,6 +171,7 @@ func desktop() {
 	// UI main thread (via mygo.RunOnMain and mygo lifecycle callbacks), which
 	// avoids AB-BA deadlocks between RPC goroutines and OnClosed callbacks.
 	var win *mygo.Window
+	var mainWinOpen atomic.Bool
 	var tray *mygo.Tray
 	var editorWin *mygo.Window
 	var editorAlwaysOnTop bool
@@ -265,9 +267,11 @@ func desktop() {
 			}
 			w := mygo.NewWindow(opts)
 			win = w
+			mainWinOpen.Store(true)
 			w.OnClosed(func() {
 				if win == w {
 					win = nil
+					mainWinOpen.Store(false)
 				}
 				if editorWin != nil && !editorWin.IsDestroyed() {
 					editorWin.Close()
@@ -309,6 +313,7 @@ func desktop() {
 		OpenEditorWindow:     openEditorWindow,
 		CloseEditorWindow:    closeEditorWindow,
 		FocusMainWindow:      focusMainWindow,
+		HasMainWindow:        func() bool { return mainWinOpen.Load() },
 		SetEditorAlwaysOnTop: setEditorAlwaysOnTop,
 		SetEditorDirty:       setEditorDirty,
 		PickFolder: func(ctx context.Context) (string, error) {

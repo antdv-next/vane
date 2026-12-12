@@ -25,7 +25,6 @@ const (
 	scheduleNotifyAlways       = "always"
 	scheduleNotifyNever        = "never"
 	schedulePermInherit        = "inherit"
-	schedulePermAutoAllow      = "auto_allow"
 	schedulePermDenyAndAbort   = "deny_and_abort"
 )
 
@@ -1046,9 +1045,7 @@ func (s *botScheduler) saveJob(in ScheduledJobInput) (ScheduledJob, error) {
 		notifyPolicy = scheduleNotifyOnError
 	}
 	permPolicy := strings.TrimSpace(in.PermissionPolicy)
-	switch permPolicy {
-	case schedulePermAutoAllow, schedulePermDenyAndAbort:
-	default:
+	if permPolicy != schedulePermDenyAndAbort {
 		permPolicy = schedulePermInherit
 	}
 	timeoutSec := in.TimeoutSec

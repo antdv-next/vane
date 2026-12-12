@@ -36,7 +36,7 @@ export interface Bot {
 export type ScheduleSessionPolicy = "new_session" | "reuse_session";
 export type ScheduleMisfirePolicy = "skip" | "run_once";
 export type ScheduleNotifyPolicy = "on_error" | "always" | "never";
-export type SchedulePermissionPolicy = "inherit" | "auto_allow" | "deny_and_abort";
+export type SchedulePermissionPolicy = "inherit" | "deny_and_abort";
 export type ScheduleRunStatus = "" | "running" | "ok" | "error" | "timeout" | "skipped_overlap" | "cancelled";
 
 export interface ScheduledJob {
@@ -188,6 +188,7 @@ export interface SpaceMemberLive {
   status: Status;
   error?: string;
   pending?: number;
+  pendingRequests?: HostEvent[];
   queued?: number;
   activeRunId?: string;
   cancelling?: boolean;
@@ -639,6 +640,21 @@ export interface LiveState {
   usage?: Usage;
   resumed: boolean;
   turnStartedAt?: number;
+  pendingRequests?: HostEvent[];
+}
+
+export interface PendingPermission {
+  scope: "chat" | "bot" | "space";
+  conversationId?: string;
+  spaceId?: string;
+  sessionId?: string;
+  botId?: string;
+  botName?: string;
+  title?: string;
+  agentId?: string;
+  agentName?: string;
+  requestId: string;
+  event: HostEvent;
 }
 
 export interface SkillInfo {
@@ -740,6 +756,7 @@ export interface Bootstrap {
   conversations: Meta[] | null;
   spaces?: Space[] | null;
   schedules?: ScheduledJob[] | null;
+  pendingPermissions?: PendingPermission[] | null;
   nodeVersion: string;
   nodeError?: string;
 }

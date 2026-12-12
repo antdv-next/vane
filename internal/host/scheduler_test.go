@@ -511,72 +511,94 @@ func newFakeSidecarHost(t *testing.T, botAutoAllow bool, onCall func(h *Host, me
 	return h, &calls, &callsMu
 }
 
-func TestSchedulerAutoAllowRestoredOnNewSession(t *testing.T) {
+func TestSchedulerInheritsBotPermissionAndPendingSnapshot(t *testing.T) {
+	permArrived := make(chan struct{})
+	var notifiedConv atomic.Value
 	h, calls, callsMu := newFakeSidecarHost(t, false, func(h *Host, method string, params map[string]any) any {
 		switch method {
 		case "open":
 			return map[string]any{"sessionId": "acp-1", "resumed": false}
 		case "prompt":
 			key, _ := params["key"].(string)
-			go h.agentEvents(key, []Event{
-				{"type": "message_delta", "text": "done"},
-				{"type": "turn_end", "stopReason": "end_turn"},
-			})
+			go func() {
+				h.agentEvents(key, []Event{
+					{
+						"type":      "permission_request",
+						"requestId": "req-wait-1",
+						"toolCall":  map[string]any{"title": "Write file", "kind": "edit"},
+						"options": []map[string]any{
+							{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+							{"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+						},
+					},
+				})
+				close(permArrived)
+			}()
 			return map[string]any{}
 		default:
 			return map[string]any{}
 		}
 	})
+	h.settings.NotifyNeedYou = true
+	h.opts.HasMainWindow = func() bool { return false }
+	h.opts.Notify = func(convID, title, subtitle, body string, sound bool) error {
+		notifiedConv.Store(convID)
+		return nil
+	}
 
+	// Legacy "auto_allow" input must normalize to "inherit" and never escalate past Bot.AutoAllow=false.
 	job, err := h.scheduler.saveJob(ScheduledJobInput{
 		BotID:            "bot-perm",
-		Name:             "AutoAllow New Session",
+		Name:             "Inherit Bot Permission",
 		Enabled:          true,
 		Schedule:         "every 10m",
 		SessionPolicy:    scheduleSessionNew,
-		PermissionPolicy: schedulePermAutoAllow,
+		PermissionPolicy: "auto_allow",
 		NotifyPolicy:     scheduleNotifyNever,
 	})
 	if err != nil {
 		t.Fatalf("saveJob: %v", err)
 	}
+	if job.PermissionPolicy != schedulePermInherit {
+		t.Fatalf("expected legacy auto_allow to normalize to inherit, got %q", job.PermissionPolicy)
+	}
 	if _, err := h.scheduler.runNow(job.ID); err != nil {
 		t.Fatalf("runNow: %v", err)
 	}
+	select {
+	case <-permArrived:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for permission_request")
+	}
+
+	pending := h.listPendingPermissions()
+	if len(pending) != 1 || pending[0].RequestID != "req-wait-1" || pending[0].Scope != "bot" {
+		t.Fatalf("expected 1 bot pending permission snapshot, got %+v", pending)
+	}
+	convID := pending[0].ConversationID
+	if got := notifiedConv.Load(); got != convID {
+		t.Fatalf("expected tray OS notification for conv %s, got %v", convID, got)
+	}
+
+	// Resolve permission and finish turn; pending snapshot must clear.
+	h.agentEvents(convID, []Event{
+		{"type": "permission_resolved", "requestId": "req-wait-1", "optionId": "allow"},
+		{"type": "message_delta", "text": "done"},
+		{"type": "turn_end", "stopReason": "end_turn"},
+	})
 	h.scheduler.wg.Wait()
 
-	afterJob, ok := h.scheduler.store.get(job.ID)
-	if !ok || afterJob.LastStatus != "ok" || afterJob.LastConversationID == "" {
-		t.Fatalf("unexpected job state after run: %+v", afterJob)
+	if left := h.listPendingPermissions(); len(left) != 0 {
+		t.Fatalf("expected pending permissions to clear after resolution, got %+v", left)
 	}
-	meta, ok := h.store.meta(afterJob.LastConversationID)
-	if !ok {
-		t.Fatalf("expected conversation %s to exist", afterJob.LastConversationID)
-	}
-	if h.effectiveAutoAllow(meta) {
-		t.Fatalf("expected effectiveAutoAllow to return to false after scheduled run")
-	}
-
 	callsMu.Lock()
 	defer callsMu.Unlock()
-	var sawOpenTrue, sawRestoreFalse bool
 	for _, c := range *calls {
-		if c.Method == "open" && c.Params["key"] == afterJob.LastConversationID {
+		if c.Method == "open" && c.Params["key"] == convID {
 			if allow, _ := c.Params["autoAllow"].(bool); allow {
-				sawOpenTrue = true
+				t.Fatalf("expected open autoAllow=false (respecting bot AutoAllow=false), calls=%+v", *calls)
 			}
 		}
-		if c.Method == "setAutoAllow" && c.Params["key"] == afterJob.LastConversationID {
-			if allow, ok := c.Params["autoAllow"].(bool); ok && !allow {
-				sawRestoreFalse = true
-			}
-		}
-	}
-	if !sawOpenTrue {
-		t.Fatalf("expected open to run with autoAllow=true during scheduled run, calls=%+v", *calls)
-	}
-	if !sawRestoreFalse {
-		t.Fatalf("expected setAutoAllow(false) to be pushed to live session after new_session run, calls=%+v", *calls)
 	}
 }
 

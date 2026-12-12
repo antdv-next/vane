@@ -158,7 +158,7 @@ type ScheduledJob struct {
 	SessionPolicy          string `json:"sessionPolicy,omitempty"`    // "new_session" | "reuse_session"
 	MisfirePolicy          string `json:"misfirePolicy,omitempty"`    // "skip" | "run_once"
 	NotifyPolicy           string `json:"notifyPolicy,omitempty"`     // "on_error" | "always" | "never"
-	PermissionPolicy       string `json:"permissionPolicy,omitempty"` // "inherit" | "auto_allow" | "deny_and_abort"
+	PermissionPolicy       string `json:"permissionPolicy,omitempty"` // "inherit" | "deny_and_abort"
 	TimeoutSec             int    `json:"timeoutSec,omitempty"`       // default 600s
 	MaxConsecutiveFailures int    `json:"maxConsecutiveFailures"`     // default 3; 0 = no auto-pause
 	NextRunAt              int64  `json:"nextRunAt,omitempty"`        // Unix ms; 0 when disabled or finished
@@ -298,21 +298,22 @@ type SpaceFiles struct {
 
 // SpaceMemberLive reports the live session state of one bot inside a space.
 type SpaceMemberLive struct {
-	BotID        string `json:"botId"`
-	BotName      string `json:"botName"`
-	AgentID      string `json:"agentId"`
-	AgentName    string `json:"agentName"`
-	Model        string `json:"model,omitempty"`
-	ModelValue   string `json:"modelValue,omitempty"`
-	Thought      string `json:"thought,omitempty"`
-	ThoughtValue string `json:"thoughtValue,omitempty"`
-	IsLead       bool   `json:"isLead"`
-	Status       string `json:"status"` // idle | connecting | ready | running | error
-	Error        string `json:"error,omitempty"`
-	Pending      int    `json:"pending,omitempty"`
-	Queued       int    `json:"queued,omitempty"` // invokes waiting in the member's queue
-	ActiveRunID  string `json:"activeRunId,omitempty"`
-	Cancelling   bool   `json:"cancelling,omitempty"` // stop requested; clicking again force-kills session
+	BotID           string  `json:"botId"`
+	BotName         string  `json:"botName"`
+	AgentID         string  `json:"agentId"`
+	AgentName       string  `json:"agentName"`
+	Model           string  `json:"model,omitempty"`
+	ModelValue      string  `json:"modelValue,omitempty"`
+	Thought         string  `json:"thought,omitempty"`
+	ThoughtValue    string  `json:"thoughtValue,omitempty"`
+	IsLead          bool    `json:"isLead"`
+	Status          string  `json:"status"` // idle | connecting | ready | running | error
+	Error           string  `json:"error,omitempty"`
+	Pending         int     `json:"pending,omitempty"`
+	PendingRequests []Event `json:"pendingRequests,omitempty"`
+	Queued          int     `json:"queued,omitempty"` // invokes waiting in the member's queue
+	ActiveRunID     string  `json:"activeRunId,omitempty"`
+	Cancelling      bool    `json:"cancelling,omitempty"` // stop requested; clicking again force-kills session
 }
 
 // SpaceDispatchEntry describes one proposed or active task assigned to a member.
@@ -642,16 +643,35 @@ type Conversation struct {
 
 // LiveState is what the connected agent session offers right now.
 type LiveState struct {
-	Status        string        `json:"status"`
-	Error         string        `json:"error,omitempty"`
-	AgentInfo     *AgentVersion `json:"agentInfo"`
-	Capabilities  Capabilities  `json:"capabilities"`
-	Modes         *Modes        `json:"modes"`
-	ConfigOptions []any         `json:"configOptions"`
-	Commands      []Command     `json:"commands"`
-	Usage         Event         `json:"usage,omitempty"`
-	Resumed       bool          `json:"resumed"`
-	TurnStartedAt int64         `json:"turnStartedAt,omitempty"`
+	Status          string        `json:"status"`
+	Error           string        `json:"error,omitempty"`
+	AgentInfo       *AgentVersion `json:"agentInfo"`
+	Capabilities    Capabilities  `json:"capabilities"`
+	Modes           *Modes        `json:"modes"`
+	ConfigOptions   []any         `json:"configOptions"`
+	Commands        []Command     `json:"commands"`
+	Usage           Event         `json:"usage,omitempty"`
+	Resumed         bool          `json:"resumed"`
+	TurnStartedAt   int64         `json:"turnStartedAt,omitempty"`
+	PendingRequests []Event       `json:"pendingRequests,omitempty"`
+}
+
+// PendingPermission is a snapshot of an unresolved permission_request across
+// Chat, Bot, or Space sessions, delivered in Bootstrap so the global
+// notification panel can display and approve requests without opening each
+// conversation first.
+type PendingPermission struct {
+	Scope          string `json:"scope"` // "chat" | "bot" | "space"
+	ConversationID string `json:"conversationId,omitempty"`
+	SpaceID        string `json:"spaceId,omitempty"`
+	SessionID      string `json:"sessionId,omitempty"`
+	BotID          string `json:"botId,omitempty"`
+	BotName        string `json:"botName,omitempty"`
+	Title          string `json:"title,omitempty"`
+	AgentID        string `json:"agentId,omitempty"`
+	AgentName      string `json:"agentName,omitempty"`
+	RequestID      string `json:"requestId"`
+	Event          Event  `json:"event"`
 }
 
 type AgentVersion struct {
@@ -834,18 +854,19 @@ type TermExit struct {
 
 // Bootstrap is everything the page needs to draw its first frame.
 type Bootstrap struct {
-	Version       string         `json:"version"`
-	Platform      string         `json:"platform"`
-	Mode          string         `json:"mode"` // desktop | web
-	Hostname      string         `json:"hostname,omitempty"`
-	Home          string         `json:"home"`
-	Settings      Settings       `json:"settings"`
-	Agents        []AgentInfo    `json:"agents"`
-	Conversations []Meta         `json:"conversations"`
-	Spaces        []Space        `json:"spaces"`
-	Schedules     []ScheduledJob `json:"schedules"`
-	NodeVersion   string         `json:"nodeVersion"`
-	NodeError     string         `json:"nodeError,omitempty"`
+	Version            string              `json:"version"`
+	Platform           string              `json:"platform"`
+	Mode               string              `json:"mode"` // desktop | web
+	Hostname           string              `json:"hostname,omitempty"`
+	Home               string              `json:"home"`
+	Settings           Settings            `json:"settings"`
+	Agents             []AgentInfo         `json:"agents"`
+	Conversations      []Meta              `json:"conversations"`
+	Spaces             []Space             `json:"spaces"`
+	Schedules          []ScheduledJob      `json:"schedules"`
+	PendingPermissions []PendingPermission `json:"pendingPermissions,omitempty"`
+	NodeVersion        string              `json:"nodeVersion"`
+	NodeError          string              `json:"nodeError,omitempty"`
 }
 
 // DirListing is one directory of the folder picker.

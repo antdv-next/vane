@@ -149,6 +149,7 @@ export interface Bootstrap {
   conversations: Meta[];
   spaces: Space[];
   schedules: ScheduledJob[];
+  pendingPermissions?: PendingPermission[];
   nodeVersion: string;
   nodeError?: string;
 }
@@ -272,6 +273,21 @@ export interface LiveState {
   usage?: Record<string, unknown>;
   resumed: boolean;
   turnStartedAt?: number;
+  pendingRequests?: Record<string, unknown>[];
+}
+
+export interface PendingPermission {
+  scope: string;
+  conversationId?: string;
+  spaceId?: string;
+  sessionId?: string;
+  botId?: string;
+  botName?: string;
+  title?: string;
+  agentId?: string;
+  agentName?: string;
+  requestId: string;
+  event: Record<string, unknown>;
 }
 
 /** Meta describes a conversation in the sidebar. */
@@ -486,7 +502,7 @@ export interface ScheduledJob {
   misfirePolicy?: string;
   /** "on_error" | "always" | "never" */
   notifyPolicy?: string;
-  /** "inherit" | "auto_allow" | "deny_and_abort" */
+  /** "inherit" | "deny_and_abort" */
   permissionPolicy?: string;
   /** default 600s */
   timeoutSec?: number;
@@ -754,6 +770,7 @@ export interface SpaceMemberLive {
   status: string;
   error?: string;
   pending?: number;
+  pendingRequests?: Record<string, unknown>[];
   /** invokes waiting in the member's queue */
   queued?: number;
   activeRunId?: string;

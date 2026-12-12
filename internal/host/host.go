@@ -43,6 +43,7 @@ type Options struct {
 	OpenEditorWindow     func() error
 	CloseEditorWindow    func() error
 	FocusMainWindow      func() error
+	HasMainWindow        func() bool
 	SetEditorAlwaysOnTop func(bool) error
 	SetEditorDirty       func(bool) error
 }
@@ -115,6 +116,166 @@ type live struct {
 	connecting   chan struct{}
 	err          error
 	pending      map[string]bool
+	pendingReqs  map[string]Event
+}
+
+func sortedPendingEvents(m map[string]Event) []Event {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make([]Event, 0, len(m))
+	for _, ev := range m {
+		if ev != nil {
+			out = append(out, ev)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		ti, _ := out[i]["t"].(int64)
+		tj, _ := out[j]["t"].(int64)
+		if ti != tj {
+			return ti < tj
+		}
+		ri, _ := out[i]["requestId"].(string)
+		rj, _ := out[j]["requestId"].(string)
+		return ri < rj
+	})
+	return out
+}
+
+func (h *Host) listPendingPermissions() []PendingPermission {
+	out := []PendingPermission{}
+
+	type convPending struct {
+		convID string
+		reqs   []Event
+	}
+	var convItems []convPending
+	h.liveMu.Lock()
+	for id, l := range h.lives {
+		if len(l.pendingReqs) == 0 {
+			continue
+		}
+		convItems = append(convItems, convPending{
+			convID: id,
+			reqs:   sortedPendingEvents(l.pendingReqs),
+		})
+	}
+	h.liveMu.Unlock()
+
+	for _, item := range convItems {
+		m, ok := h.store.meta(item.convID)
+		if !ok {
+			continue
+		}
+		scope := "chat"
+		if m.BotID != "" {
+			scope = "bot"
+		}
+		for _, ev := range item.reqs {
+			rid, _ := ev["requestId"].(string)
+			if rid == "" {
+				continue
+			}
+			out = append(out, PendingPermission{
+				Scope:          scope,
+				ConversationID: m.ID,
+				BotID:          m.BotID,
+				BotName:        m.BotName,
+				Title:          m.Title,
+				AgentID:        m.AgentID,
+				AgentName:      m.AgentName,
+				RequestID:      rid,
+				Event:          ev,
+			})
+		}
+	}
+
+	if h.spaces != nil {
+		type spacePending struct {
+			spaceID   string
+			sessionID string
+			botID     string
+			reqs      []Event
+		}
+		var spItems []spacePending
+		h.spaceMu.Lock()
+		for runKey, rt := range h.spaceRuntimes {
+			if rt == nil || rt.closing {
+				continue
+			}
+			spaceID, sessionID := splitSpaceRunKey(runKey)
+			for botID, sess := range rt.sessions {
+				if sess == nil || len(sess.pendingReqs) == 0 {
+					continue
+				}
+				spItems = append(spItems, spacePending{
+					spaceID:   spaceID,
+					sessionID: sessionID,
+					botID:     botID,
+					reqs:      sortedPendingEvents(sess.pendingReqs),
+				})
+			}
+		}
+		h.spaceMu.Unlock()
+
+		for _, item := range spItems {
+			sp, ok := h.spaces.get(item.spaceID)
+			if !ok {
+				continue
+			}
+			botName := item.botID
+			agentID := ""
+			agentName := ""
+			if item.botID == spaceLeaderBotID {
+				botName = sp.LeaderName
+				if botName == "" {
+					botName = "超管"
+				}
+				agentID = sp.LeaderAgentID
+			} else if b, bok := h.botByID(item.botID); bok {
+				botName = b.Name
+				agentID = b.AgentID
+			}
+			if a, aok := h.agent(agentID); aok {
+				agentName = a.Name
+			}
+			title := sp.Name
+			for _, sess := range sp.Sessions {
+				if sess.ID == item.sessionID && sess.Name != "" {
+					title = sp.Name + " · " + sess.Name
+					break
+				}
+			}
+			for _, ev := range item.reqs {
+				rid, _ := ev["requestId"].(string)
+				if rid == "" {
+					continue
+				}
+				out = append(out, PendingPermission{
+					Scope:     "space",
+					SpaceID:   item.spaceID,
+					SessionID: item.sessionID,
+					BotID:     item.botID,
+					BotName:   botName,
+					Title:     title,
+					AgentID:   agentID,
+					AgentName: agentName,
+					RequestID: rid,
+					Event:     ev,
+				})
+			}
+		}
+	}
+
+	sort.Slice(out, func(i, j int) bool {
+		ti, _ := out[i].Event["t"].(int64)
+		tj, _ := out[j].Event["t"].(int64)
+		if ti != tj {
+			return ti > tj
+		}
+		return out[i].RequestID < out[j].RequestID
+	})
+	return out
 }
 
 // New opens the data directory and prepares the host. Agents start lazily.
@@ -1201,6 +1362,8 @@ func (h *Host) finishTurn(id string, e Event) {
 		}
 		l.state.TurnStartedAt = 0
 		l.pending = map[string]bool{}
+		l.pendingReqs = nil
+		l.state.PendingRequests = nil
 	}
 	h.liveMu.Unlock()
 	e["t"] = now()
@@ -1256,11 +1419,18 @@ func (h *Host) agentEvents(id string, events []Event) {
 			case "permission_request":
 				if rid, ok := e["requestId"].(string); ok {
 					l.pending[rid] = true
+					if l.pendingReqs == nil {
+						l.pendingReqs = map[string]Event{}
+					}
+					l.pendingReqs[rid] = e
+					l.state.PendingRequests = sortedPendingEvents(l.pendingReqs)
 					liveChanged = true
 				}
 			case "permission_resolved":
 				if rid, ok := e["requestId"].(string); ok {
 					delete(l.pending, rid)
+					delete(l.pendingReqs, rid)
+					l.state.PendingRequests = sortedPendingEvents(l.pendingReqs)
 					liveChanged = true
 				}
 			}
@@ -1323,19 +1493,35 @@ func (h *Host) agentEvents(id string, events []Event) {
 						}(id, rid)
 						continue
 					}
-					if h.remote != nil {
-						detail := ""
-						if tc, ok := ev["toolCall"].(map[string]any); ok {
-							if title, _ := tc["title"].(string); title != "" {
-								detail = title
-							} else if kind, _ := tc["kind"].(string); kind != "" {
-								detail = kind
+					detail := ""
+					if tc, ok := ev["toolCall"].(map[string]any); ok {
+						if title, _ := tc["title"].(string); title != "" {
+							detail = title
+						} else if kind, _ := tc["kind"].(string); kind != "" {
+							detail = kind
+						}
+					}
+					title := ""
+					if m, ok := h.store.meta(id); ok {
+						title = m.Title
+					}
+					// When the main desktop window is closed to tray, no frontend page is
+					// mounted to fire notifyNeedYou; dispatch a native OS notification directly.
+					if h.opts.Notify != nil && (h.opts.HasMainWindow == nil || !h.opts.HasMainWindow()) {
+						settings := h.getSettings()
+						if settings.NotifyNeedYou {
+							nTitle := title
+							if nTitle == "" {
+								nTitle = "x-chat"
 							}
+							nBody := detail
+							if nBody == "" {
+								nBody = "Agent 正在等待你确认工具权限，点击打开审批。"
+							}
+							_ = h.opts.Notify(id, nTitle, "需要你的确认", nBody, settings.NotifySound)
 						}
-						title := ""
-						if m, ok := h.store.meta(id); ok {
-							title = m.Title
-						}
+					}
+					if h.remote != nil {
 						h.remote.notifyRemoteWebhooks("need_you", id, title, detail)
 					}
 				}

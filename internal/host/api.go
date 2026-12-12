@@ -35,6 +35,7 @@ func (a *API) Bootstrap() Bootstrap {
 	for i := range metas {
 		st := h.liveState(metas[i].ID)
 		metas[i].Status = st.Status
+		metas[i].Pending = len(st.PendingRequests)
 	}
 	spaces := []Space{}
 	if h.spaces != nil {
@@ -58,18 +59,19 @@ func (a *API) Bootstrap() Bootstrap {
 		schedules = h.scheduler.listJobs("")
 	}
 	return Bootstrap{
-		Version:       h.opts.Version,
-		Platform:      runtime.GOOS,
-		Mode:          h.opts.Mode,
-		Hostname:      hostname,
-		Home:          home,
-		Settings:      h.getSettings(),
-		Agents:        agents,
-		Conversations: metas,
-		Spaces:        spaces,
-		Schedules:     schedules,
-		NodeVersion:   nodeVersion,
-		NodeError:     nodeErr,
+		Version:            h.opts.Version,
+		Platform:           runtime.GOOS,
+		Mode:               h.opts.Mode,
+		Hostname:           hostname,
+		Home:               home,
+		Settings:           h.getSettings(),
+		Agents:             agents,
+		Conversations:      metas,
+		Spaces:             spaces,
+		Schedules:          schedules,
+		PendingPermissions: h.listPendingPermissions(),
+		NodeVersion:        nodeVersion,
+		NodeError:          nodeErr,
 	}
 }
 

@@ -50,6 +50,7 @@ import type {
   HostEvent,
   LiveState,
   Meta,
+  PendingPermission,
   Push,
   RemoteStatus,
   ScheduledJob,
@@ -108,6 +109,10 @@ export const store = reactive({
   activeId: null as string | null,
   /** Persistent bot scheduled jobs */
   schedules: [] as ScheduledJob[],
+  /** Unresolved permission_request snapshots across Chat, Bot, and Space sessions. */
+  pendingPermissions: [] as PendingPermission[],
+  /** Right-side global notification & approval panel open state (mutually exclusive with workspaceOpen). */
+  notifPanelOpen: false,
   /** Multi-bot collaboration spaces */
   spaces: {} as Record<string, Space>,
   activeSpaceId: null as string | null,
@@ -870,6 +875,7 @@ function onPush(p: Push) {
       chatStream(p.conversationId).liveVersion++;
       const prev = store.lives[p.conversationId]?.status;
       store.lives[p.conversationId] = p.live;
+      syncConversationPendingPermissions(p.conversationId, p.live.pendingRequests);
       captureModels(store.metas[p.conversationId]?.agentId, p.live.configOptions);
       if (p.live.status === "running") {
         delete store.turnOutcome[p.conversationId];
@@ -902,6 +908,9 @@ function onPush(p: Push) {
       delete store.queues[p.conversationId];
       delete store.drafts[p.conversationId];
       delete store.draftAttachments[p.conversationId];
+      store.pendingPermissions = store.pendingPermissions.filter(
+        (item) => item.conversationId !== p.conversationId,
+      );
       steerPending.delete(p.conversationId);
       manualStop.delete(p.conversationId);
       if (store.activeId === p.conversationId) {
@@ -1008,11 +1017,15 @@ function onPush(p: Push) {
         store.spaceMembers[p.sessionId] = p.spaceMembers ?? [];
         store.spacePendingDispatches[p.sessionId] = p.spacePendingDispatches ?? [];
         store.spaceQueuedTasks[p.sessionId] = p.spaceQueuedTasks ?? [];
+        syncSpacePendingPermissions(p.spaceId, p.sessionId, p.spaceMembers ?? []);
       }
       return;
     case "space_session_removed": {
       const sid = p.sessionId;
       evictSpaceSession(sid);
+      store.pendingPermissions = store.pendingPermissions.filter(
+        (item) => !(item.scope === "space" && item.spaceId === p.spaceId && item.sessionId === sid),
+      );
       const sp = store.spaces[p.spaceId];
       if (sp) {
         sp.sessions = (sp.sessions ?? []).filter((s) => s.id !== sid);
@@ -1030,6 +1043,9 @@ function onPush(p: Push) {
         evictSpaceSession(s.id);
       }
       delete store.spaces[p.spaceId];
+      store.pendingPermissions = store.pendingPermissions.filter(
+        (item) => !(item.scope === "space" && item.spaceId === p.spaceId),
+      );
       if (store.activeSpaceId === p.spaceId) {
         store.activeSpaceId = null;
         store.activeSpaceSessionId = null;
@@ -1100,6 +1116,7 @@ async function reload() {
   for (const sp of boot.spaces ?? []) spaces[sp.id] = sp;
   store.spaces = spaces;
   store.schedules = boot.schedules ?? [];
+  store.pendingPermissions = boot.pendingPermissions ?? [];
   // Every warm transcript may have missed batches, not only the active one.
   const ids = new Set(Object.keys(store.transcripts));
   if (store.activeId) ids.add(store.activeId);
@@ -1218,6 +1235,8 @@ function resetHostStateForSwitch() {
   store.queues = {};
   store.loading = {};
   store.schedules = [];
+  store.pendingPermissions = [];
+  store.notifPanelOpen = false;
   store.spaces = {};
   store.spaceTranscripts = {};
   store.spaceTranscriptSessions = {};
@@ -1965,6 +1984,117 @@ export const runScheduleNow = (id: string) => api.runScheduleNow(id);
 export const listScheduleRuns = (jobId: string, limit = 20) => api.listScheduleRuns(jobId, limit);
 
 // --------------------------------------------------------------- navigation & spaces
+
+watch(
+  () => store.workspaceOpen,
+  (open) => {
+    if (open && store.notifPanelOpen) store.notifPanelOpen = false;
+  },
+);
+
+function syncConversationPendingPermissions(convId: string, reqs?: HostEvent[]) {
+  const rest = store.pendingPermissions.filter((item) => item.conversationId !== convId);
+  if (!reqs?.length) {
+    if (rest.length !== store.pendingPermissions.length) {
+      store.pendingPermissions = rest;
+    }
+    return;
+  }
+  const m = store.metas[convId];
+  const scope: "chat" | "bot" = m?.botId ? "bot" : "chat";
+  const next: PendingPermission[] = [];
+  for (const ev of reqs) {
+    if (ev.type !== "permission_request" || !ev.requestId) continue;
+    next.push({
+      scope,
+      conversationId: convId,
+      botId: m?.botId,
+      botName: m?.botName,
+      title: m?.title,
+      agentId: m?.agentId,
+      agentName: m?.agentName,
+      requestId: ev.requestId,
+      event: ev,
+    });
+  }
+  store.pendingPermissions = [...next, ...rest];
+}
+
+function syncSpacePendingPermissions(spaceId: string, sessionId: string, members: SpaceMemberLive[]) {
+  const rest = store.pendingPermissions.filter(
+    (item) => !(item.scope === "space" && item.spaceId === spaceId && item.sessionId === sessionId),
+  );
+  const sp = store.spaces[spaceId];
+  const sessName = sp?.sessions?.find((s) => s.id === sessionId)?.name;
+  const title = sp ? (sessName ? `${sp.name} · ${sessName}` : sp.name) : "协作空间";
+  const next: PendingPermission[] = [];
+  for (const member of members) {
+    for (const ev of member.pendingRequests ?? []) {
+      if (ev.type !== "permission_request" || !ev.requestId) continue;
+      next.push({
+        scope: "space",
+        spaceId,
+        sessionId,
+        botId: member.botId,
+        botName: member.botName,
+        title,
+        agentId: member.agentId,
+        agentName: member.agentName,
+        requestId: ev.requestId,
+        event: ev,
+      });
+    }
+  }
+  if (!next.length && rest.length === store.pendingPermissions.length) return;
+  store.pendingPermissions = [...next, ...rest];
+}
+
+export function toggleNotifPanel(open?: boolean) {
+  const next = open === undefined ? !store.notifPanelOpen : open;
+  store.notifPanelOpen = next;
+  if (next) store.workspaceOpen = false;
+}
+
+export function markAllGlobalNotifsRead() {
+  for (const [id, outcome] of Object.entries(store.turnOutcome)) {
+    if (outcome === "unseen") store.turnOutcome[id] = "done";
+  }
+  for (const [id, outcome] of Object.entries(store.spaceOutcome)) {
+    if (outcome === "unseen") store.spaceOutcome[id] = "done";
+  }
+}
+
+export const globalPendingCount = computed(() => {
+  let dispatches = 0;
+  for (const list of Object.values(store.spacePendingDispatches)) {
+    dispatches += list.length;
+  }
+  return store.pendingPermissions.length + dispatches;
+});
+
+export const globalNotifCount = computed(() => {
+  let n = globalPendingCount.value;
+  for (const m of Object.values(store.metas)) {
+    if (m.archived) continue;
+    const outcome = store.turnOutcome[m.id];
+    const status = store.lives[m.id]?.status ?? m.status;
+    if (outcome === "unseen" || outcome === "error" || status === "error") {
+      n += 1;
+    }
+  }
+  for (const sp of Object.values(store.spaces)) {
+    if (sp.archived) continue;
+    for (const s of sp.sessions ?? []) {
+      if (s.archived) continue;
+      const outcome = store.spaceOutcome[s.id];
+      const members = store.spaceMembers[s.id] ?? [];
+      if (outcome === "unseen" || outcome === "error" || members.some((m) => m.status === "error")) {
+        n += 1;
+      }
+    }
+  }
+  return n;
+});
 
 export function setNavMode(mode: NavMode) {
   store.navMode = mode;

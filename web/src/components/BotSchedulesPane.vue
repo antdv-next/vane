@@ -14,7 +14,9 @@ import {
 import { App, Button, Input, InputNumber, Modal, Select, Switch, Tooltip, message } from "antdv-next";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import {
+  botById,
   deleteSchedule,
+  isPiAgent,
   listScheduleRuns,
   refreshSchedules,
   runScheduleNow,
@@ -254,6 +256,14 @@ function openCreate() {
   editorOpen.value = true;
 }
 
+const currentBotPermSummary = computed(() => {
+  const bot = botById(props.botId);
+  if (!bot) return "跟随全局权限";
+  if (isPiAgent(bot.agentId) || bot.autoAllow === true) return "完全权限（后台自动执行）";
+  if (bot.autoAllow === false) return "人工确认（遇需审批权限会暂停并推送通知）";
+  return "跟随全局权限";
+});
+
 function openEdit(job: ScheduledJob) {
   editingId.value = job.id;
   formName.value = job.name;
@@ -265,7 +275,7 @@ function openEdit(job: ScheduledJob) {
   formSessionPolicy.value = job.sessionPolicy || "new_session";
   formMisfirePolicy.value = job.misfirePolicy || "skip";
   formNotifyPolicy.value = job.notifyPolicy || "on_error";
-  formPermissionPolicy.value = job.permissionPolicy || "inherit";
+  formPermissionPolicy.value = job.permissionPolicy === "deny_and_abort" ? "deny_and_abort" : "inherit";
   formTimeoutSec.value = job.timeoutSec || 600;
   formMaxFailures.value = job.maxConsecutiveFailures ?? 3;
   editorOpen.value = true;
@@ -426,8 +436,7 @@ function triggerLabel(t: ScheduleRun["trigger"]): string {
 function policySummary(job: ScheduledJob): string {
   const parts: string[] = [];
   parts.push(job.sessionPolicy === "reuse_session" ? "复用会话" : "独立会话");
-  if (job.permissionPolicy === "auto_allow") parts.push("自动允许");
-  else if (job.permissionPolicy === "deny_and_abort") parts.push("遇权限中止");
+  if (job.permissionPolicy === "deny_and_abort") parts.push("遇权限中止");
   if (job.misfirePolicy === "run_once") parts.push("休眠补跑");
   return parts.join(" · ");
 }
@@ -783,19 +792,14 @@ const cronPresets = [
               v-model:value="formPermissionPolicy"
               size="small"
               :options="[
-                { value: 'inherit', label: '跟随 Bot 默认权限' },
-                { value: 'auto_allow', label: '自动允许（无人值守）' },
-                { value: 'deny_and_abort', label: '遇高危权限直接中止' },
+                { value: 'inherit', label: '跟随 Bot 权限' },
+                { value: 'deny_and_abort', label: '遇需审批权限直接中止' },
               ]"
             />
           </div>
 
-          <div
-            v-if="formPermissionPolicy === 'auto_allow'"
-            class="sm:col-span-2 flex items-start gap-2 rounded-[8px] px-2.5 py-2 bg-warn-soft text-warn text-[11.5px] leading-[1.45]"
-          >
-            <WarningOutlined class="text-[12px] mt-[2px] flex-none" />
-            <span>此任务运行期间将自动批准所有权限请求（会覆盖 Bot 与全局的「每次询问」设置），任务结束后自动恢复原权限。</span>
+          <div class="sm:col-span-2 text-[11px] text-ink-3 leading-[1.45] px-0.5">
+            定时任务受 Bot 自身权限控制：当前为 <span class="text-ink-2 fw-550">{{ currentBotPermSummary }}</span>（可在 Bot「配置」中修改）。
           </div>
 
           <div class="flex flex-col gap-1">

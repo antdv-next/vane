@@ -1093,6 +1093,7 @@ type spaceMemberSession struct {
 	connectErr        error
 	cancelRequestedAt int64
 	pending           map[string]bool
+	pendingReqs       map[string]Event
 	activeRun         *spaceRun
 	lastRun           *spaceRun
 	queue             []*spaceInvoke
@@ -2303,6 +2304,7 @@ func (h *Host) spaceMembersLive(sp Space, sessionID string) []SpaceMemberLive {
 				item.Status = sess.status
 				item.Error = sess.errMsg
 				item.Pending = len(sess.pending)
+				item.PendingRequests = sortedPendingEvents(sess.pendingReqs)
 				item.Queued = len(sess.queue)
 				if sess.model != "" {
 					item.Model = sess.model
@@ -4450,6 +4452,10 @@ func (h *Host) spaceAgentEvents(spaceID, sessionID, botID string, events []Event
 			if sess != nil {
 				if rid, ok := e["requestId"].(string); ok {
 					sess.pending[rid] = true
+					if sess.pendingReqs == nil {
+						sess.pendingReqs = map[string]Event{}
+					}
+					sess.pendingReqs[rid] = e
 					liveChanged = true
 				}
 			}
@@ -4457,6 +4463,7 @@ func (h *Host) spaceAgentEvents(spaceID, sessionID, botID string, events []Event
 			if sess != nil {
 				if rid, ok := e["requestId"].(string); ok {
 					delete(sess.pending, rid)
+					delete(sess.pendingReqs, rid)
 					liveChanged = true
 				}
 			}
@@ -4473,6 +4480,46 @@ func (h *Host) spaceAgentEvents(spaceID, sessionID, botID string, events []Event
 
 	if len(keep) > 0 {
 		h.emitSpace(spaceRunKey(spaceID, sessionID), keep...)
+		if h.opts.Notify != nil && (h.opts.HasMainWindow == nil || !h.opts.HasMainWindow()) {
+			settings := h.getSettings()
+			if settings.NotifyNeedYou {
+				settled := map[string]bool{}
+				for _, ev := range keep {
+					if t, _ := ev["type"].(string); t == "permission_resolved" {
+						if rid, _ := ev["requestId"].(string); rid != "" {
+							settled[rid] = true
+						}
+					}
+				}
+				for _, ev := range keep {
+					if t, _ := ev["type"].(string); t == "permission_request" {
+						rid, _ := ev["requestId"].(string)
+						if resolved, _ := ev["resolved"].(bool); !resolved && !settled[rid] {
+							detail := ""
+							if tc, ok := ev["toolCall"].(map[string]any); ok {
+								if title, _ := tc["title"].(string); title != "" {
+									detail = title
+								} else if kind, _ := tc["kind"].(string); kind != "" {
+									detail = kind
+								}
+							}
+							if detail == "" {
+								detail = "协作空间成员正在等待你确认工具权限，点击打开审批。"
+							}
+							spTitle := "协作空间"
+							if sp, ok := h.spaces.get(spaceID); ok && sp.Name != "" {
+								spTitle = sp.Name
+							}
+							target := "space:" + spaceID
+							if sessionID != "" {
+								target += "/" + sessionID
+							}
+							_ = h.opts.Notify(target, spTitle, "需要你的确认", detail, settings.NotifySound)
+						}
+					}
+				}
+			}
+		}
 	}
 	if turnEnd != nil {
 		h.finishSpaceRun(spaceID, sessionID, botID, turnEnd)
@@ -4526,6 +4573,7 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 			}
 			sess.cancelRequestedAt = 0
 			sess.pending = map[string]bool{}
+			sess.pendingReqs = nil
 			if run != nil && run.textBuf.Len() > 0 {
 				sess.autoRetryUsed = false
 			}

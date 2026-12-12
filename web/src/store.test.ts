@@ -686,3 +686,35 @@ describe("project directories", () => {
     expect(mocks.api.saveSettings).not.toHaveBeenCalled();
   });
 });
+
+describe("global notifications and pending permissions", () => {
+  it("tracks pending permissions, mutual panel exclusion, and read state across chat/bot/space", async () => {
+    mod.store.workspaceOpen = true;
+    mod.toggleNotifPanel(true);
+    expect(mod.store.notifPanelOpen).toBe(true);
+    expect(mod.store.workspaceOpen).toBe(false);
+
+    mod.store.metas = {
+      c1: { id: "c1", title: "Bot Run", agentId: "a", agentName: "A", botId: "b1", cwd: "", status: "running", createdAt: 1, updatedAt: 2 },
+    };
+    mod.store.pendingPermissions = [
+      {
+        scope: "bot",
+        conversationId: "c1",
+        botId: "b1",
+        botName: "Bot",
+        title: "Bot Run",
+        requestId: "req-1",
+        event: { type: "permission_request", requestId: "req-1", options: [] },
+      },
+    ];
+    mod.store.turnOutcome = { c1: "unseen" };
+    expect(mod.globalPendingCount.value).toBe(1);
+    expect(mod.globalNotifCount.value).toBe(2);
+
+    mod.markAllGlobalNotifsRead();
+    expect(mod.store.turnOutcome.c1).toBe("done");
+    expect(mod.globalPendingCount.value).toBe(1);
+    expect(mod.globalNotifCount.value).toBe(1);
+  });
+});
