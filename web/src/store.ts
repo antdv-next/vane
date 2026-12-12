@@ -852,14 +852,15 @@ function onPush(p: Push) {
           notifyNeedYou(notifyCtxFor(p.conversationId), detail);
         } else if (ev.type === "turn_end") {
           const reason = String((ev as { stopReason?: string }).stopReason ?? "");
+          const isScheduledTurn = Boolean((ev as { scheduled?: boolean }).scheduled);
           const errMsg =
             (ev as { error?: string }).error || (reason === "max_tokens" ? "回答超长被截断" : undefined);
           if (reason === "error" || reason === "max_tokens" || reason === "refusal" || Boolean(errMsg)) {
             store.turnOutcome[p.conversationId] = "error";
-            notifyTurnDone(notifyCtxFor(p.conversationId), "error", errMsg);
+            if (!isScheduledTurn) notifyTurnDone(notifyCtxFor(p.conversationId), "error", errMsg);
           } else if (reason === "end_turn") {
             store.turnOutcome[p.conversationId] = store.activeId === p.conversationId ? "done" : "unseen";
-            notifyTurnDone(notifyCtxFor(p.conversationId), "done");
+            if (!isScheduledTurn) notifyTurnDone(notifyCtxFor(p.conversationId), "done");
           }
         }
       }
@@ -908,20 +909,12 @@ function onPush(p: Push) {
       }
       return;
     case "focus":
-      if (p.conversationId?.startsWith("space:")) {
-        const rest = p.conversationId.slice("space:".length);
-        const slash = rest.indexOf("/");
-        const spaceId = slash >= 0 ? rest.slice(0, slash) : rest;
-        const sessionId = slash >= 0 ? rest.slice(slash + 1) : "";
-        if (spaceId && store.spaces[spaceId]) {
-          if (sessionId) void selectSpaceSession(spaceId, sessionId);
-          else void selectSpace(spaceId, true);
-        }
+      if (!p.conversationId) return;
+      if (!store.ready) {
+        pendingFocusTarget = p.conversationId;
         return;
       }
-      if (p.conversationId && store.metas[p.conversationId]) {
-        void select(p.conversationId);
-      }
+      applyFocusTarget(p.conversationId);
       return;
     case "settings":
       settingsVersion++;
@@ -1266,6 +1259,11 @@ async function bootCurrentTransport(targetConvId = "") {
   }
   if (!current()) return;
   store.ready = true;
+  if (pendingFocusTarget) {
+    const focusTarget = pendingFocusTarget;
+    pendingFocusTarget = null;
+    applyFocusTarget(focusTarget);
+  }
   store.remoteStandby = false;
   if (store.agents.length === 0) setTimeout(() => { if (current()) void refreshAgents(); }, 1500);
   if (!isRemoteActive()) {
@@ -1910,24 +1908,56 @@ export async function refreshSchedules(botId = "") {
   return list;
 }
 
-export async function saveSchedule(input: ScheduledJobInput) {
-  const job = await api.saveSchedule(input);
+let pendingFocusTarget: string | null = null;
+
+function applyFocusTarget(target: string) {
+  if (target.startsWith("space:")) {
+    const rest = target.slice("space:".length);
+    const slash = rest.indexOf("/");
+    const spaceId = slash >= 0 ? rest.slice(0, slash) : rest;
+    const sessionId = slash >= 0 ? rest.slice(slash + 1) : "";
+    if (spaceId && store.spaces[spaceId]) {
+      if (sessionId) void selectSpaceSession(spaceId, sessionId);
+      else void selectSpace(spaceId, true);
+    }
+    return;
+  }
+  if (store.metas[target]) {
+    void select(target);
+  }
+}
+
+function upsertScheduleIfFresh(job: ScheduledJob) {
   const idx = store.schedules.findIndex((j) => j.id === job.id);
-  if (idx >= 0) store.schedules.splice(idx, 1, job);
-  else store.schedules.push(job);
+  if (idx >= 0) {
+    if (job.updatedAt >= (store.schedules[idx]?.updatedAt ?? 0)) {
+      store.schedules.splice(idx, 1, job);
+    }
+  } else {
+    store.schedules.push(job);
+  }
+}
+
+export async function saveSchedule(input: ScheduledJobInput) {
+  const generation = hostGeneration;
+  const job = await api.saveSchedule(input);
+  if (generation !== hostGeneration) return job;
+  upsertScheduleIfFresh(job);
   return job;
 }
 
 export async function deleteSchedule(id: string) {
+  const generation = hostGeneration;
   await api.deleteSchedule(id);
+  if (generation !== hostGeneration) return;
   store.schedules = store.schedules.filter((j) => j.id !== id);
 }
 
 export async function toggleSchedule(id: string, enabled: boolean) {
+  const generation = hostGeneration;
   const job = await api.toggleSchedule(id, enabled);
-  const idx = store.schedules.findIndex((j) => j.id === job.id);
-  if (idx >= 0) store.schedules.splice(idx, 1, job);
-  else store.schedules.push(job);
+  if (generation !== hostGeneration) return job;
+  upsertScheduleIfFresh(job);
   return job;
 }
 

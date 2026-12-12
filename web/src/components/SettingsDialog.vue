@@ -160,8 +160,17 @@ const managedRows = computed(() =>
   }),
 );
 const inspectedCount = computed(() =>
-  MANAGED_AGENT_SPECS.reduce((acc, spec) => acc + (resultsById.value[spec.id] ? 1 : 0), 0),
+  MANAGED_AGENT_SPECS.reduce(
+    (acc, spec) => acc + (!inspectingIds.value[spec.id] && resultsById.value[spec.id] ? 1 : 0),
+    0,
+  ),
 );
+const agentOpVersion: Record<string, number> = {};
+function bumpAgentVersion(id: string): number {
+  const next = (agentOpVersion[id] ?? 0) + 1;
+  agentOpVersion[id] = next;
+  return next;
+}
 const inspectedResults = computed(() =>
   MANAGED_AGENT_SPECS.map((s) => resultsById.value[s.id]).filter((r): r is AgentUpdateResult => Boolean(r)),
 );
@@ -295,8 +304,9 @@ const unsubAgentUpdate = onAgentUpdate((p) => {
   }
   if (!p.result) return;
   const updated = p.result;
-  patchReportResult(updated);
   if (p.stage === "inspecting") {
+    if (isAgentUpdating(updated.id)) return;
+    patchReportResult(updated);
     if (inspectingIds.value[updated.id]) {
       inspectingIds.value = { ...inspectingIds.value, [updated.id]: false };
     }
@@ -305,6 +315,7 @@ const unsubAgentUpdate = onAgentUpdate((p) => {
     }
     return;
   }
+  patchReportResult(updated);
   if (updated.status === "updated") {
     clearInstallLog(updated.id);
     if (upgradingAll.value) void refreshAgents();
@@ -344,9 +355,11 @@ function footerNoteOf(r: AgentUpdateResult): string {
 
 async function inspectOne(agentId: string) {
   if (inspectingIds.value[agentId] || isAgentUpdating(agentId)) return;
+  const ver = bumpAgentVersion(agentId);
   inspectingIds.value = { ...inspectingIds.value, [agentId]: true };
   try {
     const report = await api.inspectAgentUpdates({ only: [agentId], bump: miseBump.value });
+    if (agentOpVersion[agentId] !== ver) return;
     const hit = report.results?.[0];
     if (hit) {
       patchReportResult(hit);
@@ -360,42 +373,59 @@ async function inspectOne(agentId: string) {
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e));
   } finally {
-    inspectingIds.value = { ...inspectingIds.value, [agentId]: false };
+    if (agentOpVersion[agentId] === ver) {
+      inspectingIds.value = { ...inspectingIds.value, [agentId]: false };
+    }
   }
 }
 
 async function inspectUpdates() {
   if (inspectingAll.value) return;
   inspectingAll.value = true;
+  const snapVersions: Record<string, number> = {};
   const nextInspecting: Record<string, boolean> = { ...inspectingIds.value };
   for (const spec of MANAGED_AGENT_SPECS) {
-    if (!isAgentUpdating(spec.id)) nextInspecting[spec.id] = true;
+    if (!isAgentUpdating(spec.id) && !inspectingIds.value[spec.id]) {
+      snapVersions[spec.id] = bumpAgentVersion(spec.id);
+      nextInspecting[spec.id] = true;
+    }
   }
   inspectingIds.value = nextInspecting;
   try {
     const report = await api.inspectAgentUpdates({ bump: miseBump.value });
     const merged = { ...resultsById.value };
+    const nextErrors = { ...installErrorById.value };
     for (const r of report.results ?? []) {
+      const snap = snapVersions[r.id];
+      if (snap === undefined || agentOpVersion[r.id] !== snap || isAgentUpdating(r.id)) {
+        continue;
+      }
       merged[r.id] = r;
+      delete nextErrors[r.id];
       if (r.status === "up-to-date" || r.status === "ahead" || r.status === "updated") {
         delete store.agentUpdateLogsById[r.id];
       }
     }
     resultsById.value = merged;
+    installErrorById.value = nextErrors;
     reportWarnings.value = report.warnings ?? [];
-    installErrorById.value = {};
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e));
   } finally {
     inspectingAll.value = false;
-    const cleared: Record<string, boolean> = {};
-    for (const spec of MANAGED_AGENT_SPECS) cleared[spec.id] = false;
+    const cleared = { ...inspectingIds.value };
+    for (const [id, snap] of Object.entries(snapVersions)) {
+      if (agentOpVersion[id] === snap) {
+        cleared[id] = false;
+      }
+    }
     inspectingIds.value = cleared;
   }
 }
 
 async function upgradeOne(item: AgentUpdateResult) {
   if (upgradingIds.value[item.id] || upgradingAll.value) return;
+  bumpAgentVersion(item.id);
   upgradingIds.value = { ...upgradingIds.value, [item.id]: true };
   clearInstallLog(item.id);
   const started = Date.now();
@@ -449,6 +479,9 @@ async function upgradeOne(item: AgentUpdateResult) {
     const nextStarted = { ...opStartedAt.value };
     delete nextStarted[item.id];
     opStartedAt.value = nextStarted;
+    const nextLast = { ...lastLogAt.value };
+    delete nextLast[item.id];
+    lastLogAt.value = nextLast;
   }
 }
 
@@ -519,12 +552,19 @@ async function upgradeAll() {
     }
     const nextStarted = { ...opStartedAt.value };
     delete nextStarted.__batch__;
+    const nextLast = { ...lastLogAt.value };
     for (const id of Object.keys(nextStarted)) {
       if (!upgradingIds.value[id] && !installingIds.value[id] && !uninstallingIds.value[id]) {
         delete nextStarted[id];
       }
     }
+    for (const id of Object.keys(nextLast)) {
+      if (!upgradingIds.value[id] && !installingIds.value[id] && !uninstallingIds.value[id]) {
+        delete nextLast[id];
+      }
+    }
     opStartedAt.value = nextStarted;
+    lastLogAt.value = nextLast;
   }
 }
 
@@ -559,6 +599,7 @@ function installMenuFor(item: AgentUpdateResult) {
 
 async function installOne(item: AgentUpdateResult, channel: AgentUpdateChannel) {
   if (isAgentUpdating(item.id) || upgradingAll.value) return;
+  bumpAgentVersion(item.id);
   installingIds.value = { ...installingIds.value, [item.id]: true };
   clearInstallLog(item.id);
   const started = Date.now();
@@ -594,6 +635,9 @@ async function installOne(item: AgentUpdateResult, channel: AgentUpdateChannel) 
     const nextStarted = { ...opStartedAt.value };
     delete nextStarted[item.id];
     opStartedAt.value = nextStarted;
+    const nextLast = { ...lastLogAt.value };
+    delete nextLast[item.id];
+    lastLogAt.value = nextLast;
   }
 }
 
@@ -613,6 +657,7 @@ async function confirmUninstall() {
   const item = uninstallTarget.value;
   uninstallTarget.value = null;
   if (!item || isAgentUpdating(item.id) || upgradingAll.value) return;
+  bumpAgentVersion(item.id);
   uninstallingIds.value = { ...uninstallingIds.value, [item.id]: true };
   store.agentUpdateProgressById[item.id] = {
     stage: "uninstalling",
@@ -686,8 +731,24 @@ async function testNotify() {
 async function save() {
   if (!local.value) return;
   saving.value = true;
+  const prevAgents = store.settings?.agents ?? {};
+  const nextAgents = local.value.agents ?? {};
   try {
     await saveSettings({ ...local.value, bots: store.settings?.bots ?? [] });
+    // Clear cached model lists for any agent whose launch command/args/env changed.
+    const allIds = new Set([...Object.keys(prevAgents), ...Object.keys(nextAgents)]);
+    for (const id of allIds) {
+      const a = prevAgents[id];
+      const b = nextAgents[id];
+      if (
+        (a?.command ?? "") !== (b?.command ?? "") ||
+        JSON.stringify(a?.args ?? []) !== JSON.stringify(b?.args ?? []) ||
+        JSON.stringify(a?.env ?? {}) !== JSON.stringify(b?.env ?? {})
+      ) {
+        delete store.cachedModels[id];
+        delete store.probeErrors[id];
+      }
+    }
     store.themePreview = null;
     message.success("已保存");
     emit("update:open", false);
@@ -772,10 +833,12 @@ function codebuddySiteOf(): CodeBuddySite {
   if (!env || !Object.prototype.hasOwnProperty.call(env, "CODEBUDDY_INTERNET_ENVIRONMENT")) {
     return "auto";
   }
-  return env.CODEBUDDY_INTERNET_ENVIRONMENT === "internal" ? "internal" : "intl";
+  const v = (env.CODEBUDDY_INTERNET_ENVIRONMENT ?? "").trim().toLowerCase();
+  return v === "internal" || v === "cn" || v === "china" ? "internal" : "intl";
 }
 
 function setCodebuddySite(site: CodeBuddySite) {
+  const prev = codebuddySiteOf();
   const curEnv = { ...(overrideOf("codebuddy").env ?? {}) };
   if (site === "auto") {
     delete curEnv.CODEBUDDY_INTERNET_ENVIRONMENT;
@@ -785,6 +848,11 @@ function setCodebuddySite(site: CodeBuddySite) {
     curEnv.CODEBUDDY_INTERNET_ENVIRONMENT = "";
   }
   setOverride("codebuddy", { env: curEnv });
+  if (prev !== site && local.value?.chatModels?.codebuddy) {
+    const nextModels = { ...local.value.chatModels };
+    delete nextModels.codebuddy;
+    local.value.chatModels = nextModels;
+  }
 }
 
 const navGroups = [
@@ -979,9 +1047,8 @@ const activeNav = computed(() => {
                 <div class="flex items-center justify-between gap-2">
                   <div class="flex items-center gap-1 text-[11.5px] text-ink-2 flex-none">
                     <span>默认启动模型</span>
-                    <Tooltip title="刷新该 Agent 的可用模型列表">
+                    <Tooltip v-if="a.available" title="刷新该 Agent 的可用模型列表">
                       <button
-                        v-if="a.available"
                         type="button"
                         class="inline-grid place-items-center w-5 h-5 border-0 p-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer transition-colors hover:bg-active hover:text-ink disabled:opacity-45 disabled:cursor-not-allowed"
                         :disabled="Boolean(store.probingModels[a.id])"
@@ -1034,6 +1101,8 @@ const activeNav = computed(() => {
                       ]"
                       :key="opt.value"
                       type="button"
+                      role="radio"
+                      :aria-checked="codebuddySiteOf() === opt.value"
                       class="h-[22px] px-2.5 border-0 rounded-[5px] text-[11.5px] cursor-pointer whitespace-nowrap transition-colors"
                       :class="
                         codebuddySiteOf() === opt.value
@@ -1121,7 +1190,7 @@ const activeNav = computed(() => {
                 size="small"
                 type="primary"
                 :loading="upgradingAll"
-                :disabled="anyUpgrading"
+                :disabled="inspectingAll || anyUpgrading"
                 @click="upgradeAll"
               >
                 {{ batchActionLabel }}
@@ -1278,7 +1347,7 @@ const activeNav = computed(() => {
                       v-else-if="row.result.installChannels && row.result.installChannels.length === 1"
                       size="small"
                       :loading="Boolean(installingIds[row.id])"
-                      :disabled="upgradingAll || Boolean(inspectingIds[row.id])"
+                      :disabled="upgradingAll || Boolean(inspectingIds[row.id]) || isAgentUpdating(row.id)"
                       @click="installOne(row.result, row.result.installChannels[0])"
                     >
                       {{ installErrorOf(row.id) ? "重试安装" : "安装" }} ({{ channelText(row.result.installChannels[0]) }})

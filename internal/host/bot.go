@@ -230,8 +230,13 @@ func parseCronField(expr string, minVal, maxVal int, allowSunday7 bool) (uint64,
 			}
 			if strings.Contains(part, "/") {
 				lo, hi = v, maxVal
-				if allowSunday7 && hi == 7 {
-					hi = 6
+				if allowSunday7 {
+					if lo == 7 {
+						lo = 0
+					}
+					if hi == 7 {
+						hi = 6
+					}
 				}
 			} else {
 				lo, hi = v, v
@@ -306,8 +311,8 @@ func parseBotSchedule(spec string) (botSchedule, error) {
 		return botSchedule{kind: botScheduleDaily, hour: hh, minute: mm}, nil
 	case "every":
 		d, err := time.ParseDuration(arg)
-		if err != nil || d < time.Minute {
-			return botSchedule{}, fmt.Errorf("无效的周期间隔 %q（至少 1m，如 every 30m、every 2h）", spec)
+		if err != nil || d < time.Minute || d > 365*24*time.Hour {
+			return botSchedule{}, fmt.Errorf("无效的周期间隔 %q（支持 1m 至 8760h，如 every 30m、every 2h）", spec)
 		}
 		return botSchedule{kind: botScheduleInterval, interval: d}, nil
 	default:
@@ -427,14 +432,12 @@ func (h *Host) effectiveAutoAllow(m Meta) bool {
 	if isPiAgentID(m.AgentID) {
 		return true
 	}
-	if m.ScheduleJobID != "" && h.scheduler != nil {
-		if job, ok := h.scheduler.store.get(m.ScheduleJobID); ok {
-			switch job.PermissionPolicy {
-			case schedulePermAutoAllow:
-				return true
-			case schedulePermDenyAndAbort:
-				return false
-			}
+	if h.scheduler != nil {
+		switch h.scheduler.permissionPolicyForConversation(m.ID) {
+		case schedulePermAutoAllow:
+			return true
+		case schedulePermDenyAndAbort:
+			return false
 		}
 	}
 	if m.BotID != "" {

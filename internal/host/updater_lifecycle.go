@@ -153,7 +153,7 @@ func auInstall(
 		channel == auChannelMise && spec.NpmPackage != "" &&
 		len(spec.MiseTools) > 0 && strings.HasPrefix(spec.MiseTools[0], "npm:") &&
 		strings.Contains(strings.ToLower(res.Stderr+"\n"+res.Stdout), "no versions found") {
-		if resolved := auFetchVersion(ctx, nil, spec.NpmPackage, "latest"); resolved != "" {
+		if resolved := auFetchVersion(ctx, nil, spec.NpmPackage, "latest"); resolved != "" && auExactSemverRe.MatchString(resolved) {
 			retryArgv := []string{argv[0], "use", "-g", spec.MiseTools[0] + "@" + resolved}
 			res = streamInstall(retryArgv, fmt.Sprintf("mise @latest 未匹配到稳定版，改用 npm latest 预览版 %s 安装…", resolved))
 		}
@@ -211,8 +211,17 @@ func (h *Host) beginInstall(agentID string, cancel context.CancelFunc) bool {
 	}
 	h.installMu.Lock()
 	defer h.installMu.Unlock()
-	if _, busy := h.installs[key]; busy {
-		return false
+	if key == auBatchOpKey {
+		if len(h.installs) > 0 {
+			return false
+		}
+	} else {
+		if _, busy := h.installs[key]; busy {
+			return false
+		}
+		if _, batchBusy := h.installs[auBatchOpKey]; batchBusy {
+			return false
+		}
 	}
 	h.installs[key] = cancel
 	return true

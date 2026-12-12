@@ -4,17 +4,31 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
-	scheduleFileVersion   = 1
-	maxScheduleRunsPerJob = 100
+	scheduleFileVersion    = 1
+	maxScheduleRunsPerJob  = 100
+	maxScheduleRunErrorLen = 2000
 )
+
+func validateScheduleJobID(jobID string) (string, error) {
+	id := strings.TrimSpace(jobID)
+	if id == "" || id == "." || id == ".." {
+		return "", errors.New("无效的定时任务 ID")
+	}
+	if strings.ContainsAny(id, "/\\\x00") || filepath.Base(id) != id {
+		return "", fmt.Errorf("无效的定时任务 ID：%s", jobID)
+	}
+	return id, nil
+}
 
 type scheduleDiskFile struct {
 	Version      int             `json:"version"`
@@ -54,7 +68,12 @@ func openScheduleStore(dir string) (*scheduleStore, error) {
 	}
 	var disk scheduleDiskFile
 	if err := json.Unmarshal(b, &disk); err != nil {
-		logf("读取 schedules.json 失败，将使用空列表: %v", err)
+		backup := fmt.Sprintf("%s.corrupt-%d", st.jobsPath(), time.Now().Unix())
+		if werr := writeAtomic(backup, b); werr == nil {
+			logf("读取 schedules.json 失败，已备份至 %s 并使用空列表: %v", backup, err)
+		} else {
+			logf("读取 schedules.json 失败，将使用空列表: %v", err)
+		}
 		return st, nil
 	}
 	for _, bid := range disk.MigratedBots {
@@ -63,10 +82,17 @@ func openScheduleStore(dir string) (*scheduleStore, error) {
 		}
 	}
 	for _, j := range disk.Jobs {
-		if j != nil && strings.TrimSpace(j.ID) != "" {
-			cp := *j
-			st.jobs[cp.ID] = &cp
+		if j == nil {
+			continue
 		}
+		id, err := validateScheduleJobID(j.ID)
+		if err != nil {
+			logf("忽略无效定时任务 ID (%q): %v", j.ID, err)
+			continue
+		}
+		cp := *j
+		cp.ID = id
+		st.jobs[cp.ID] = &cp
 	}
 	return st, nil
 }
@@ -142,41 +168,72 @@ func (s *scheduleStore) get(id string) (ScheduledJob, bool) {
 }
 
 func (s *scheduleStore) put(job ScheduledJob) error {
+	id, err := validateScheduleJobID(job.ID)
+	if err != nil {
+		return err
+	}
+	job.ID = id
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	prev, hadPrev := s.jobs[id]
 	cp := job
-	s.jobs[cp.ID] = &cp
-	return s.saveLocked()
+	s.jobs[id] = &cp
+	if err := s.saveLocked(); err != nil {
+		if hadPrev {
+			s.jobs[id] = prev
+		} else {
+			delete(s.jobs, id)
+		}
+		return err
+	}
+	return nil
 }
 
 func (s *scheduleStore) update(id string, fn func(*ScheduledJob)) (ScheduledJob, bool, error) {
+	cleanID, err := validateScheduleJobID(id)
+	if err != nil {
+		return ScheduledJob{}, false, nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	j, ok := s.jobs[id]
+	j, ok := s.jobs[cleanID]
 	if !ok {
 		return ScheduledJob{}, false, nil
 	}
+	before := *j
 	fn(j)
 	cp := *j
-	return cp, true, s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		*j = before
+		return ScheduledJob{}, true, err
+	}
+	return cp, true, nil
 }
 
 func (s *scheduleStore) remove(id string) (bool, error) {
+	cleanID, err := validateScheduleJobID(id)
+	if err != nil {
+		return false, err
+	}
 	s.mu.Lock()
-	_, ok := s.jobs[id]
+	prev, ok := s.jobs[cleanID]
 	if !ok {
 		s.mu.Unlock()
 		return false, nil
 	}
-	delete(s.jobs, id)
-	err := s.saveLocked()
+	delete(s.jobs, cleanID)
+	if err := s.saveLocked(); err != nil {
+		s.jobs[cleanID] = prev
+		s.mu.Unlock()
+		return false, err
+	}
 	s.mu.Unlock()
 	if s.dir != "" {
 		s.runsMu.Lock()
-		_ = os.Remove(s.runsPath(id))
+		_ = os.Remove(s.runsPath(cleanID))
 		s.runsMu.Unlock()
 	}
-	return true, err
+	return true, nil
 }
 
 func (s *scheduleStore) isBotMigrated(botID string) bool {
@@ -242,12 +299,22 @@ func (s *scheduleStore) writeRunsLocked(jobID string, runs []ScheduleRun) error 
 // upsertRun appends a new run or updates an existing run with the same ID,
 // keeping the last maxScheduleRunsPerJob entries on disk.
 func (s *scheduleStore) upsertRun(run ScheduleRun) error {
-	if strings.TrimSpace(run.JobID) == "" || strings.TrimSpace(run.ID) == "" {
+	jobID, err := validateScheduleJobID(run.JobID)
+	if err != nil || strings.TrimSpace(run.ID) == "" {
+		return nil
+	}
+	run.JobID = jobID
+	run.Error = truncateRunes(run.Error, maxScheduleRunErrorLen)
+	// Skip writing if the job was already deleted so finishing runs don't recreate orphaned .jsonl files.
+	s.mu.Lock()
+	_, exists := s.jobs[jobID]
+	s.mu.Unlock()
+	if !exists {
 		return nil
 	}
 	s.runsMu.Lock()
 	defer s.runsMu.Unlock()
-	runs := s.readRunsLocked(run.JobID)
+	runs := s.readRunsLocked(jobID)
 	replaced := false
 	for i := range runs {
 		if runs[i].ID == run.ID {
@@ -259,19 +326,47 @@ func (s *scheduleStore) upsertRun(run ScheduleRun) error {
 	if !replaced {
 		runs = append(runs, run)
 	}
-	return s.writeRunsLocked(run.JobID, runs)
+	return s.writeRunsLocked(jobID, runs)
+}
+
+func (s *scheduleStore) reconcileRunningRuns(jobID string, nowMs int64, errMsg string) {
+	cleanID, err := validateScheduleJobID(jobID)
+	if err != nil || s.dir == "" {
+		return
+	}
+	s.runsMu.Lock()
+	defer s.runsMu.Unlock()
+	runs := s.readRunsLocked(cleanID)
+	changed := false
+	for i := range runs {
+		if runs[i].Status == "running" {
+			runs[i].Status = "error"
+			runs[i].Error = truncateRunes(errMsg, maxScheduleRunErrorLen)
+			runs[i].FinishedAt = nowMs
+			if nowMs >= runs[i].StartedAt {
+				runs[i].DurationMs = nowMs - runs[i].StartedAt
+			}
+			changed = true
+		}
+	}
+	if changed {
+		_ = s.writeRunsLocked(cleanID, runs)
+	}
 }
 
 // listRuns returns the most recent runs for jobID in reverse chronological order.
 func (s *scheduleStore) listRuns(jobID string, limit int) []ScheduleRun {
-	if strings.TrimSpace(jobID) == "" {
+	cleanID, err := validateScheduleJobID(jobID)
+	if err != nil {
 		return []ScheduleRun{}
 	}
-	if limit <= 0 || limit > maxScheduleRunsPerJob {
+	if limit <= 0 {
 		limit = 50
+	} else if limit > maxScheduleRunsPerJob {
+		limit = maxScheduleRunsPerJob
 	}
 	s.runsMu.Lock()
-	runs := s.readRunsLocked(jobID)
+	runs := s.readRunsLocked(cleanID)
 	s.runsMu.Unlock()
 	if len(runs) == 0 {
 		return []ScheduleRun{}

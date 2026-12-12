@@ -366,8 +366,16 @@ func auDiscoverMise(env []string, cwd string) *auMise {
 		"/usr/local/bin/mise",
 		filepath.Join(home, ".local", "share", "mise", "bin", "mise"),
 	}
+	if runtime.GOOS != "windows" {
+		if _, _, xdg := envLookup(env, "XDG_DATA_HOME"); xdg != "" {
+			candidates = append(candidates, filepath.Join(xdg, "mise", "bin", "mise"))
+		}
+	}
 	if runtime.GOOS == "windows" {
-		localAppData := os.Getenv("LOCALAPPDATA")
+		_, _, localAppData := envLookup(env, "LOCALAPPDATA")
+		if localAppData == "" {
+			localAppData = os.Getenv("LOCALAPPDATA")
+		}
 		if localAppData == "" {
 			localAppData = filepath.Join(home, "AppData", "Local")
 		}
@@ -533,10 +541,7 @@ func auCollectSystemFacts(ctx context.Context, env []string) auSystemFacts {
 		}
 	}
 
-	_, _, miseDataDir := envLookup(env, "MISE_DATA_DIR")
-	if miseDataDir == "" {
-		miseDataDir = auDefaultMiseDataDir(home)
-	}
+	miseDataDir := auResolveMiseDataDir(env, home)
 	miseDataDir = auNormalizeRoot(miseDataDir)
 
 	_, _, bunInstall := envLookup(env, "BUN_INSTALL")
@@ -558,6 +563,24 @@ func auCollectSystemFacts(ctx context.Context, env []string) auSystemFacts {
 		PnpmRoots:    pnpmRoots,
 		BrewPrefixes: brewPrefixes,
 	}
+}
+
+// auResolveMiseDataDir resolves mise's data directory from MISE_DATA_DIR,
+// XDG_DATA_HOME (Unix) / LOCALAPPDATA (Windows), or platform defaults.
+func auResolveMiseDataDir(env []string, home string) string {
+	if _, _, dir := envLookup(env, "MISE_DATA_DIR"); dir != "" {
+		return dir
+	}
+	if runtime.GOOS != "windows" {
+		if _, _, xdg := envLookup(env, "XDG_DATA_HOME"); xdg != "" {
+			return filepath.Join(xdg, "mise")
+		}
+		return auDefaultMiseDataDir(home)
+	}
+	if _, _, localAppData := envLookup(env, "LOCALAPPDATA"); localAppData != "" {
+		return filepath.Join(localAppData, "mise")
+	}
+	return auDefaultMiseDataDir(home)
 }
 
 // auDefaultMiseDataDir is mise's data dir when MISE_DATA_DIR is unset:
@@ -1242,7 +1265,11 @@ func auUpgrade(ctx context.Context, env []string, opts AgentUpdateOptions, onPro
 			Line:      "$ " + strings.Join(r.Command, " "),
 		})
 
-		res := auRunCmdStream(ctx, env, home, auInstallTimeout, r.Command, func(line string) {
+		cmd := append([]string(nil), r.Command...)
+		if r.Channel == auChannelMise && mise != nil && len(cmd) > 0 {
+			cmd[0] = mise.Bin
+		}
+		res := auRunCmdStream(ctx, env, home, auInstallTimeout, cmd, func(line string) {
 			emit(AgentUpdateProgress{
 				Stage:     "upgrading",
 				AgentID:   r.ID,
@@ -1255,7 +1282,13 @@ func auUpgrade(ctx context.Context, env []string, opts AgentUpdateOptions, onPro
 			})
 		})
 		if res.Canceled || ctx.Err() != nil {
-			return nil, fmt.Errorf("已取消更新 %s", r.Agent)
+			if miseRan && mise != nil {
+				reshimCtx, reshimCancel := context.WithTimeout(context.Background(), 15*time.Second)
+				_ = mise.reshim(reshimCtx)
+				reshimCancel()
+			}
+			report.Summary = auBuildSummary(report.Results)
+			return report, fmt.Errorf("已取消更新 %s", r.Agent)
 		}
 		if res.TimedOut || res.Code != 0 {
 			var note string

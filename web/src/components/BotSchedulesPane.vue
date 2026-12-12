@@ -12,7 +12,7 @@ import {
   WarningOutlined,
 } from "@antdv-next/icons";
 import { App, Button, Input, InputNumber, Modal, Select, Switch, Tooltip, message } from "antdv-next";
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import {
   deleteSchedule,
   listScheduleRuns,
@@ -76,6 +76,16 @@ const formPermissionPolicy = ref<SchedulePermissionPolicy>("inherit");
 const formTimeoutSec = ref<number>(600);
 const formMaxFailures = ref<number>(3);
 
+let refreshSeq = 0;
+const pendingTimers = new Set<number>();
+
+onBeforeUnmount(() => {
+  for (const id of pendingTimers) {
+    window.clearTimeout(id);
+  }
+  pendingTimers.clear();
+});
+
 watch(
   () => props.botId,
   (id) => {
@@ -85,20 +95,39 @@ watch(
   { immediate: true },
 );
 
+// Auto-refresh expanded run histories when a job's status/lastRunAt updates via push.
+watch(
+  () => jobs.value.map((j) => `${j.id}:${j.lastStatus ?? ""}:${j.lastRunAt ?? 0}`).join("|"),
+  () => {
+    for (const jobId of Object.keys(expandedHistoryIds.value)) {
+      if (expandedHistoryIds.value[jobId]) {
+        void loadRuns(jobId);
+      }
+    }
+  },
+);
+
 async function onRefresh() {
-  if (!props.botId || refreshing.value) return;
+  const botId = props.botId;
+  if (!botId) return;
+  const seq = ++refreshSeq;
   refreshing.value = true;
   try {
-    await refreshSchedules(props.botId);
+    await refreshSchedules(botId);
+    if (seq !== refreshSeq) return;
     for (const jobId of Object.keys(expandedHistoryIds.value)) {
       if (expandedHistoryIds.value[jobId]) {
         void loadRuns(jobId);
       }
     }
   } catch (e) {
-    message.error(e instanceof Error ? e.message : String(e));
+    if (seq === refreshSeq) {
+      message.error(e instanceof Error ? e.message : String(e));
+    }
   } finally {
-    refreshing.value = false;
+    if (seq === refreshSeq) {
+      refreshing.value = false;
+    }
   }
 }
 
@@ -125,6 +154,22 @@ function defaultOnceTime(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function parseGoDurationToMinutes(raw: string): number | null {
+  const re = /(\d+(?:\.\d+)?)(h|m|s)/g;
+  let totalSec = 0;
+  let matchedLen = 0;
+  for (const m of raw.matchAll(re)) {
+    const val = Number(m[1]);
+    if (!Number.isFinite(val)) return null;
+    if (m[2] === "h") totalSec += val * 3600;
+    else if (m[2] === "m") totalSec += val * 60;
+    else totalSec += val;
+    matchedLen += m[0].length;
+  }
+  if (matchedLen !== raw.length || totalSec < 60) return null;
+  return Math.max(1, Math.round(totalSec / 60));
+}
+
 function parseSpecIntoForm(spec: string) {
   const s = (spec || "").trim();
   const lower = s.toLowerCase();
@@ -134,12 +179,24 @@ function parseSpecIntoForm(spec: string) {
     return;
   }
   if (lower.startsWith("every ")) {
-    const raw = s.slice(6).trim().toLowerCase();
-    const m = raw.match(/^(\d+)\s*([mh])$/);
+    const raw = s.slice(6).trim().toLowerCase().replace(/\s+/g, "");
+    const m = raw.match(/^(\d+)([mh])$/);
     if (m) {
       formMode.value = "interval";
       formIntervalNum.value = Math.max(1, Number(m[1]));
       formIntervalUnit.value = m[2] === "h" ? "h" : "m";
+      return;
+    }
+    const mins = parseGoDurationToMinutes(raw);
+    if (mins !== null) {
+      formMode.value = "interval";
+      if (mins % 60 === 0) {
+        formIntervalNum.value = mins / 60;
+        formIntervalUnit.value = "h";
+      } else {
+        formIntervalNum.value = mins;
+        formIntervalUnit.value = "m";
+      }
       return;
     }
   }
@@ -165,21 +222,27 @@ function buildScheduleSpec(): string {
       return `every ${Math.max(1, Math.round(formIntervalNum.value || 30))}${formIntervalUnit.value}`;
     case "cron":
       return formCronExpr.value.trim();
-    case "once":
-      return `at ${formOnceAt.value.trim()}`;
+    case "once": {
+      const target = formOnceAt.value.trim();
+      return target ? `at ${target}` : "";
+    }
   }
 }
 
-function openCreate() {
-  editingId.value = "";
-  formName.value = "";
-  formEnabled.value = true;
+function resetScheduleModeFields() {
   formMode.value = "daily";
   formDailyTime.value = "09:00";
   formIntervalNum.value = 30;
   formIntervalUnit.value = "m";
   formCronExpr.value = "0 9 * * 1-5";
   formOnceAt.value = defaultOnceTime();
+}
+
+function openCreate() {
+  editingId.value = "";
+  formName.value = "";
+  formEnabled.value = true;
+  resetScheduleModeFields();
   formTimezone.value = "";
   formPrompt.value = "";
   formSessionPolicy.value = "new_session";
@@ -195,6 +258,7 @@ function openEdit(job: ScheduledJob) {
   editingId.value = job.id;
   formName.value = job.name;
   formEnabled.value = job.enabled;
+  resetScheduleModeFields();
   parseSpecIntoForm(job.schedule);
   formTimezone.value = job.timezone || "";
   formPrompt.value = job.prompt || "";
@@ -213,7 +277,7 @@ async function onSave() {
     message.warning("请输入定时任务名称");
     return;
   }
-  const schedule = buildScheduleSpec();
+  const schedule = buildScheduleSpec().trim();
   if (!schedule || schedule === "at") {
     message.warning("请填写有效的调度规则");
     return;
@@ -261,10 +325,20 @@ async function onRunNow(job: ScheduledJob) {
   if (runningIds.value[job.id]) return;
   runningIds.value[job.id] = true;
   try {
-    await runScheduleNow(job.id);
+    const run = await runScheduleNow(job.id);
     message.success(`已触发「${job.name}」执行`);
     if (expandedHistoryIds.value[job.id]) {
-      setTimeout(() => void loadRuns(job.id), 400);
+      if (run?.id) {
+        const existing = runsByJob.value[job.id] ?? [];
+        runsByJob.value[job.id] = [run, ...existing.filter((r) => r.id !== run.id)].slice(0, 20);
+      }
+      const timerId = window.setTimeout(() => {
+        pendingTimers.delete(timerId);
+        if (expandedHistoryIds.value[job.id]) {
+          void loadRuns(job.id);
+        }
+      }, 400);
+      pendingTimers.add(timerId);
     }
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e));
@@ -336,6 +410,10 @@ function runStatusMeta(status: ScheduleRun["status"]): { label: string; cls: str
       return { label: "失败", cls: "bg-err-soft text-err" };
     case "skipped_overlap":
       return { label: "跳过重叠", cls: "bg-hover text-ink-3" };
+    case "cancelled":
+      return { label: "已中止", cls: "bg-hover text-ink-3" };
+    default:
+      return { label: status || "未知", cls: "bg-hover text-ink-3" };
   }
 }
 

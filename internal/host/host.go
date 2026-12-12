@@ -443,22 +443,34 @@ func normalizeCodeBuddyRegionValue(raw string) (string, bool) {
 func detectCodeBuddySettingsRegion(env []string) (string, bool) {
 	cfgDir := ""
 	home := ""
+	userProfile := ""
 	for _, kv := range env {
 		k, v, ok := strings.Cut(kv, "=")
 		if !ok {
 			continue
 		}
-		switch k {
-		case "CODEBUDDY_CONFIG_DIR":
+		switch {
+		case strings.EqualFold(k, "CODEBUDDY_CONFIG_DIR"):
 			cfgDir = strings.TrimSpace(v)
-		case "HOME":
+		case strings.EqualFold(k, "HOME"):
 			home = strings.TrimSpace(v)
+		case strings.EqualFold(k, "USERPROFILE"):
+			userProfile = strings.TrimSpace(v)
 		}
 	}
-	if cfgDir == "" {
-		if home == "" {
-			home, _ = os.UserHomeDir()
+	if home == "" {
+		home = userProfile
+	}
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	if cfgDir != "" {
+		if cfgDir == "~" && home != "" {
+			cfgDir = home
+		} else if (strings.HasPrefix(cfgDir, "~/") || strings.HasPrefix(cfgDir, `~\`)) && home != "" {
+			cfgDir = filepath.Join(home, cfgDir[2:])
 		}
+	} else {
 		if home == "" {
 			return "", false
 		}
@@ -501,11 +513,12 @@ func (h *Host) effectiveAgentEnv(a AgentInfo) map[string]string {
 		hasShellRegion := false
 		for _, kv := range env {
 			k, v, ok := strings.Cut(kv, "=")
-			if !ok || !strings.HasPrefix(k, "CODEBUDDY_") {
+			if !ok || !strings.HasPrefix(strings.ToUpper(k), "CODEBUDDY_") {
 				continue
 			}
-			if k == "CODEBUDDY_INTERNET_ENVIRONMENT" && v != "" {
+			if strings.EqualFold(k, "CODEBUDDY_INTERNET_ENVIRONMENT") {
 				hasShellRegion = true
+				k = "CODEBUDDY_INTERNET_ENVIRONMENT"
 			}
 			if out == nil {
 				out = map[string]string{}
@@ -1281,28 +1294,36 @@ func (h *Host) agentEvents(id string, events []Event) {
 	h.liveMu.Unlock()
 	if len(keep) > 0 {
 		h.emit(id, keep...)
-		if h.remote != nil {
-			settled := map[string]bool{}
-			for _, ev := range keep {
-				if t, _ := ev["type"].(string); t == "permission_resolved" {
-					if rid, _ := ev["requestId"].(string); rid != "" {
-						settled[rid] = true
-					}
+		settled := map[string]bool{}
+		for _, ev := range keep {
+			if t, _ := ev["type"].(string); t == "permission_resolved" {
+				if rid, _ := ev["requestId"].(string); rid != "" {
+					settled[rid] = true
 				}
 			}
-			denyScheduled := h.scheduler != nil && h.scheduler.permissionPolicyForConversation(id) == schedulePermDenyAndAbort
-			for _, ev := range keep {
-				if t, _ := ev["type"].(string); t == "permission_request" {
-					rid, _ := ev["requestId"].(string)
-					if resolved, _ := ev["resolved"].(bool); !resolved && !settled[rid] {
-						if denyScheduled && rid != "" {
-							go func(convID, reqID string) {
+		}
+		denyScheduled := h.scheduler != nil && h.scheduler.permissionPolicyForConversation(id) == schedulePermDenyAndAbort
+		for _, ev := range keep {
+			if t, _ := ev["type"].(string); t == "permission_request" {
+				rid, _ := ev["requestId"].(string)
+				if resolved, _ := ev["resolved"].(bool); !resolved && !settled[rid] {
+					if denyScheduled {
+						go func(convID, reqID string) {
+							if sc, err := h.sidecar(); err == nil && sc != nil && sc.alive() {
 								ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-								defer cancel()
-								_ = h.callLive(ctx, convID, "permission", map[string]any{"requestId": reqID})
-							}(id, rid)
-							continue
-						}
+								if reqID != "" {
+									_ = sc.call(ctx, "permission", map[string]any{"key": convID, "requestId": reqID}, nil)
+								}
+								_ = sc.call(ctx, "cancel", map[string]any{"key": convID}, nil)
+								cancel()
+							}
+							if h.scheduler != nil {
+								h.scheduler.abortActiveConversation(convID, "触发高危权限请求，已按策略中止")
+							}
+						}(id, rid)
+						continue
+					}
+					if h.remote != nil {
 						detail := ""
 						if tc, ok := ev["toolCall"].(map[string]any); ok {
 							if title, _ := tc["title"].(string); title != "" {
@@ -1322,8 +1343,12 @@ func (h *Host) agentEvents(id string, events []Event) {
 		}
 	}
 	if turnEnd != nil {
+		wasScheduled := h.scheduler != nil && h.scheduler.hasActiveScheduledRun(id)
+		if wasScheduled {
+			turnEnd["scheduled"] = true
+		}
 		h.finishTurn(id, turnEnd)
-		if h.remote != nil {
+		if h.remote != nil && !wasScheduled {
 			reason, _ := turnEnd["stopReason"].(string)
 			errMsg, _ := turnEnd["error"].(string)
 			if reason == "end_turn" || reason == "error" || reason == "max_tokens" || reason == "refusal" || errMsg != "" {
@@ -1376,6 +1401,31 @@ func (h *Host) callLive(ctx context.Context, id, method string, params map[strin
 	return sc.call(ctx, method, params, nil)
 }
 
+func (h *Host) syncAutoAllowForConversation(id string) {
+	if id == "" {
+		return
+	}
+	h.liveMu.Lock()
+	_, isLive := h.lives[id]
+	h.liveMu.Unlock()
+	if !isLive {
+		return
+	}
+	m, ok := h.store.meta(id)
+	if !ok {
+		return
+	}
+	h.scMu.Lock()
+	sc := h.sc
+	h.scMu.Unlock()
+	if sc == nil || !sc.alive() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	_ = sc.call(ctx, "setAutoAllow", map[string]any{"key": id, "autoAllow": h.effectiveAutoAllow(m)}, nil)
+	cancel()
+}
+
 func (h *Host) remove(id string) {
 	h.liveMu.Lock()
 	_, wasLive := h.lives[id]
@@ -1387,6 +1437,10 @@ func (h *Host) remove(id string) {
 			_ = sc.call(ctx, "close", map[string]any{"key": id}, nil)
 			cancel()
 		}
+	}
+	h.releaseBotRun(id)
+	if h.scheduler != nil {
+		h.scheduler.onSessionClosed(id, "对话已删除")
 	}
 	h.store.remove(id)
 	h.opts.Push(Push{Kind: "removed", ConversationID: id})

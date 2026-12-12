@@ -491,7 +491,7 @@ export interface ScheduledJob {
   /** default 600s */
   timeoutSec?: number;
   /** default 3; 0 = no auto-pause */
-  maxConsecutiveFailures?: number;
+  maxConsecutiveFailures: number;
   /** Unix ms; 0 when disabled or finished */
   nextRunAt?: number;
   lastRunAt?: number;

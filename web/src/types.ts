@@ -37,7 +37,7 @@ export type ScheduleSessionPolicy = "new_session" | "reuse_session";
 export type ScheduleMisfirePolicy = "skip" | "run_once";
 export type ScheduleNotifyPolicy = "on_error" | "always" | "never";
 export type SchedulePermissionPolicy = "inherit" | "auto_allow" | "deny_and_abort";
-export type ScheduleRunStatus = "" | "running" | "ok" | "error" | "timeout" | "skipped_overlap";
+export type ScheduleRunStatus = "" | "running" | "ok" | "error" | "timeout" | "skipped_overlap" | "cancelled";
 
 export interface ScheduledJob {
   id: string;
@@ -53,7 +53,7 @@ export interface ScheduledJob {
   notifyPolicy?: ScheduleNotifyPolicy;
   permissionPolicy?: SchedulePermissionPolicy;
   timeoutSec?: number;
-  maxConsecutiveFailures?: number;
+  maxConsecutiveFailures: number;
   nextRunAt?: number;
   lastRunAt?: number;
   lastStatus?: ScheduleRunStatus;

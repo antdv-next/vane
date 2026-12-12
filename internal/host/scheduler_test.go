@@ -2,7 +2,11 @@ package host
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -275,4 +279,133 @@ func TestSchedulerOverlapAndCircuitBreaker(t *testing.T) {
 	if !reEnabled.Enabled || reEnabled.AutoPaused || reEnabled.ConsecutiveFailures != 0 || reEnabled.NextRunAt == 0 {
 		t.Fatalf("unexpected re-enabled state: %+v", reEnabled)
 	}
+}
+
+func TestSchedulerSecurityDSTAndLifecycleFixes(t *testing.T) {
+	t.Run("path traversal blocked in listRuns and deleteJob", func(t *testing.T) {
+		dir := t.TempDir()
+		secret := filepath.Join(dir, "secret.jsonl")
+		if err := os.WriteFile(secret, []byte(`{"id":"r1","jobId":"x","status":"ok"}`+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		st, err := openScheduleStore(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sched := newBotScheduler(nil, st)
+		if runs := sched.listRuns("../secret", 10); len(runs) != 0 {
+			t.Fatalf("expected path traversal to return empty, got %+v", runs)
+		}
+		if err := sched.deleteJob("../secret"); err == nil {
+			t.Fatalf("expected deleteJob to reject path traversal ID")
+		}
+		if _, err := os.Stat(secret); err != nil {
+			t.Fatalf("secret file must remain intact: %v", err)
+		}
+	})
+
+	t.Run("DST spring-forward daily and fall-back cron", func(t *testing.T) {
+		ny, err := resolveScheduleLocation("America/New_York")
+		if err != nil {
+			t.Fatalf("load America/New_York: %v", err)
+		}
+		// Spring-forward: 2026-03-08 02:30 normalizes to 03:30 EDT; next day must stay 02:30 EDT, not 03:30 EDT.
+		daily, err := parseScheduleSpec("daily 02:30", ny)
+		if err != nil {
+			t.Fatal(err)
+		}
+		atSpring := time.Date(2026, 3, 8, 3, 30, 0, 0, ny)
+		nextDay, ok := daily.nextRunAfter(atSpring, ny)
+		if !ok || nextDay.Hour() != 2 || nextDay.Minute() != 30 || nextDay.Day() != 9 {
+			t.Fatalf("daily spring-forward next = %v, want 2026-03-09 02:30", nextDay)
+		}
+
+		// Fall-back: 2026-11-01 01:30 EDT must NOT double-fire at 01:30 EST one hour later.
+		cron, err := parseScheduleSpec("30 1 * * *", ny)
+		if err != nil {
+			t.Fatal(err)
+		}
+		firstFallBack := time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC).In(ny) // 01:30 EDT (UTC-4)
+		nextCron, ok := cron.nextRunAfter(firstFallBack, ny)
+		if !ok || nextCron.Day() != 2 || nextCron.Hour() != 1 || nextCron.Minute() != 30 {
+			t.Fatalf("cron fall-back next = %v, want 2026-11-02 01:30", nextCron)
+		}
+	})
+
+	t.Run("impossible cron rejected and maxConsecutiveFailures 0 serialized", func(t *testing.T) {
+		st, err := openScheduleStore(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		sched := newBotScheduler(nil, st)
+		if _, err := sched.saveJob(ScheduledJobInput{
+			BotID:    "bot-1",
+			Name:     "Feb 31",
+			Enabled:  true,
+			Schedule: "0 9 31 2 *",
+		}); err == nil {
+			t.Fatalf("expected impossible cron 0 9 31 2 * to be rejected")
+		}
+		zero := 0
+		job, err := sched.saveJob(ScheduledJobInput{
+			BotID:                  "bot-1",
+			Name:                   "No pause",
+			Enabled:                true,
+			Schedule:               "every 10m",
+			MaxConsecutiveFailures: &zero,
+		})
+		if err != nil {
+			t.Fatalf("saveJob: %v", err)
+		}
+		raw, err := json.Marshal(job)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), `"maxConsecutiveFailures":0`) {
+			t.Fatalf("expected maxConsecutiveFailures:0 in JSON, got %s", string(raw))
+		}
+	})
+
+	t.Run("Stop cancels active run without tripping circuit breaker and deleteJobsByBot cleans up", func(t *testing.T) {
+		st, err := openScheduleStore(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		sched := newBotScheduler(nil, st)
+		started := make(chan struct{})
+		sched.executor = func(ctx context.Context, job ScheduledJob, run *ScheduleRun) (string, string, error) {
+			close(started)
+			<-ctx.Done()
+			return "", "", ctx.Err()
+		}
+		maxFail := 1
+		job, err := sched.saveJob(ScheduledJobInput{
+			BotID:                  "bot-del",
+			Name:                   "Shutdown job",
+			Enabled:                true,
+			Schedule:               "every 10m",
+			MaxConsecutiveFailures: &maxFail,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sched.runNow(job.ID); err != nil {
+			t.Fatal(err)
+		}
+		<-started
+		sched.Stop()
+
+		after, ok := st.get(job.ID)
+		if !ok {
+			t.Fatalf("job disappeared")
+		}
+		if after.ConsecutiveFailures != 0 || after.AutoPaused || after.LastStatus != "cancelled" {
+			t.Fatalf("expected cancelled without failure count on Stop, got %+v", after)
+		}
+
+		sched.deleteJobsByBot("bot-del")
+		if left := sched.listJobs("bot-del"); len(left) != 0 {
+			t.Fatalf("expected deleteJobsByBot to remove all jobs, got %+v", left)
+		}
+	})
 }

@@ -26,7 +26,7 @@ import {
   resolveModelLabel,
   resolveThoughtLabel,
 } from "../modelOptions";
-import { isPiAgent, openBotChat, probeModels, refreshAgents, refreshModels, saveSettings, schedulesOfBot, select, store } from "../store";
+import { isPiAgent, openBotChat, probeModels, refreshAgents, refreshModels, saveSettings, select, store } from "../store";
 import type { Bot, BotFiles, Meta } from "../types";
 import BotAvatar from "./BotAvatar.vue";
 import BotAvatarPicker from "./BotAvatarPicker.vue";
@@ -360,12 +360,24 @@ async function openRun(m: Meta) {
 
 function enabledScheduleCount(botId?: string | null): number {
   if (!botId) return 0;
-  return schedulesOfBot(botId).filter((j) => j.enabled).length;
+  let n = 0;
+  for (const j of store.schedules) {
+    if (j.botId === botId && j.enabled) n++;
+  }
+  return n;
 }
 
 async function openScheduleConversation(convId: string) {
+  if (!store.metas[convId]) {
+    message.warning("该会话已被删除");
+    return;
+  }
   emit("update:open", false);
-  await select(convId);
+  try {
+    await select(convId);
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  }
 }
 
 function startCreate(fromList = false) {

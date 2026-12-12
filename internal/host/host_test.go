@@ -374,11 +374,28 @@ func TestCodeBuddyEnvCompatibility(t *testing.T) {
 		t.Fatalf("intl env = %#v, want explicit empty override", gotIntl)
 	}
 
-	// When shell has no CODEBUDDY_INTERNET_ENVIRONMENT, keeps it unset ("" -> sidecar unsets) to match CLI.
-	hNoRegion := &Host{envLoaded: true, env: []string{"PATH=/usr/bin"}}
+	// When shell has no CODEBUDDY_INTERNET_ENVIRONMENT and no settings.json region, keeps it unset ("" -> sidecar unsets).
+	emptyCfgDir := t.TempDir()
+	hNoRegion := &Host{envLoaded: true, env: []string{"PATH=/usr/bin", "CODEBUDDY_CONFIG_DIR=" + emptyCfgDir}}
 	gotUnset := hNoRegion.effectiveAgentEnv(AgentInfo{ID: "codebuddy"})
 	if v, ok := gotUnset["CODEBUDDY_INTERNET_ENVIRONMENT"]; !ok || v != "" {
 		t.Fatalf("unset env = %#v, want explicit empty unset signal", gotUnset)
+	}
+
+	// Falls back to settings.json when shell omits CODEBUDDY_INTERNET_ENVIRONMENT.
+	cnCfgDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cnCfgDir, "settings.json"), []byte(`{"env":{"CODEBUDDY_INTERNET_ENVIRONMENT":"internal"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hFromFile := &Host{envLoaded: true, env: []string{"PATH=/usr/bin", "CODEBUDDY_CONFIG_DIR=" + cnCfgDir}}
+	if got := hFromFile.effectiveAgentEnv(AgentInfo{ID: "codebuddy"})["CODEBUDDY_INTERNET_ENVIRONMENT"]; got != "internal" {
+		t.Fatalf("settings.json fallback = %q, want internal", got)
+	}
+
+	// Explicit empty shell CODEBUDDY_INTERNET_ENVIRONMENT="" wins over settings.json.
+	hExplicitEmpty := &Host{envLoaded: true, env: []string{"PATH=/usr/bin", "CODEBUDDY_CONFIG_DIR=" + cnCfgDir, "CODEBUDDY_INTERNET_ENVIRONMENT="}}
+	if v, ok := hExplicitEmpty.effectiveAgentEnv(AgentInfo{ID: "codebuddy"})["CODEBUDDY_INTERNET_ENVIRONMENT"]; !ok || v != "" {
+		t.Fatalf("explicit empty shell env = %q (ok=%v), want empty", v, ok)
 	}
 }
 

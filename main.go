@@ -7,6 +7,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	_ "embed"
@@ -14,6 +15,9 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"io/fs"
 	"log"
 	"net"
@@ -43,6 +47,60 @@ var packageJSON []byte
 
 //go:embed resources/icon.png
 var trayIconPNG []byte
+
+// resizeTrayIconPNG downsamples the embedded app icon to a square PNG suitable
+// for system trays (Windows rejects PNGs > 256px; mygo recommends 32x32).
+func resizeTrayIconPNG(src []byte, size int) []byte {
+	img, err := png.Decode(bytes.NewReader(src))
+	if err != nil {
+		return src
+	}
+	b := img.Bounds()
+	if b.Dx() <= size && b.Dy() <= size {
+		return src
+	}
+	dst := image.NewNRGBA(image.Rect(0, 0, size, size))
+	srcW, srcH := b.Dx(), b.Dy()
+	for y := 0; y < size; y++ {
+		y0 := b.Min.Y + y*srcH/size
+		y1 := b.Min.Y + (y+1)*srcH/size
+		if y1 <= y0 {
+			y1 = y0 + 1
+		}
+		for x := 0; x < size; x++ {
+			x0 := b.Min.X + x*srcW/size
+			x1 := b.Min.X + (x+1)*srcW/size
+			if x1 <= x0 {
+				x1 = x0 + 1
+			}
+			var rSum, gSum, bSum, aSum, count uint64
+			for sy := y0; sy < y1; sy++ {
+				for sx := x0; sx < x1; sx++ {
+					r, g, bl, a := img.At(sx, sy).RGBA()
+					rSum += uint64(r)
+					gSum += uint64(g)
+					bSum += uint64(bl)
+					aSum += uint64(a)
+					count++
+				}
+			}
+			if count == 0 || aSum == 0 {
+				continue
+			}
+			// Convert averaged premultiplied 16-bit RGBA back to non-premultiplied 8-bit NRGBA.
+			a8 := uint8((aSum / count) >> 8)
+			r8 := uint8(min(255, (rSum*255+aSum/2)/aSum))
+			g8 := uint8(min(255, (gSum*255+aSum/2)/aSum))
+			b8 := uint8(min(255, (bSum*255+aSum/2)/aSum))
+			dst.SetNRGBA(x, y, color.NRGBA{R: r8, G: g8, B: b8, A: a8})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, dst); err != nil {
+		return src
+	}
+	return buf.Bytes()
+}
 
 func appVersion() string {
 	var metadata struct {
@@ -108,138 +166,136 @@ func desktop() {
 	// installed cannot update themselves; the window says why.
 	mygo.Use(updater.Plugin)
 	data, cache := dataDirs()
-	var winMu sync.Mutex
+	// All desktop window/tray references are read and mutated strictly on the
+	// UI main thread (via mygo.RunOnMain and mygo lifecycle callbacks), which
+	// avoids AB-BA deadlocks between RPC goroutines and OnClosed callbacks.
 	var win *mygo.Window
 	var tray *mygo.Tray
-	var editorMu sync.Mutex
 	var editorWin *mygo.Window
 	var editorAlwaysOnTop bool
 	var h *host.Host
-
-	openEditorWindow := func() error {
-		editorMu.Lock()
-		existing := editorWin
-		pinTop := editorAlwaysOnTop
-		if existing != nil && !existing.IsDestroyed() {
-			editorMu.Unlock()
-			if existing.IsMinimized() {
-				existing.Restore()
-			}
-			existing.Show()
-			existing.Focus()
-			return nil
-		}
-		opts := mygo.WindowOptions{
-			Title:             "代码编辑器 · x-chat",
-			URL:               "/?window=editor",
-			Width:             920,
-			Height:            680,
-			MinWidth:          480,
-			MinHeight:         340,
-			TitleBarStyle:     mygo.TitleBarHiddenInset,
-			HideWindowButtons: runtime.GOOS != "darwin",
-			AlwaysOnTop:       pinTop,
-			StateKey:          "workspace-editor",
-			BackgroundColor:   windowBackgroundColor(h),
-		}
-		if runtime.GOOS == "darwin" {
-			opts.TrafficLightPosition = &mygo.Point{X: 14, Y: 14}
-		}
-		ew := mygo.NewWindow(opts)
-		editorWin = ew
-		editorMu.Unlock()
-
-		ew.OnClosed(func() {
-			editorMu.Lock()
-			if editorWin == ew {
-				editorWin = nil
-			}
-			editorMu.Unlock()
+	var closeHostOnce sync.Once
+	closeHost := func() {
+		closeHostOnce.Do(func() {
 			if h != nil {
-				h.MarkEditorClosed()
+				h.Close()
 			}
 		})
-		ew.Show()
-		ew.Focus()
+	}
+
+	openEditorWindow := func() error {
+		mygo.RunOnMain(func() {
+			if editorWin != nil && !editorWin.IsDestroyed() {
+				if editorWin.IsMinimized() {
+					editorWin.Restore()
+				}
+				editorWin.Show()
+				editorWin.Focus()
+				return
+			}
+			opts := mygo.WindowOptions{
+				Title:             "代码编辑器 · x-chat",
+				URL:               "/?window=editor",
+				Width:             920,
+				Height:            680,
+				MinWidth:          480,
+				MinHeight:         340,
+				TitleBarStyle:     mygo.TitleBarHiddenInset,
+				HideWindowButtons: runtime.GOOS != "darwin",
+				AlwaysOnTop:       editorAlwaysOnTop,
+				StateKey:          "workspace-editor",
+				BackgroundColor:   windowBackgroundColor(h),
+			}
+			if runtime.GOOS == "darwin" {
+				opts.TrafficLightPosition = &mygo.Point{X: 14, Y: 14}
+			}
+			ew := mygo.NewWindow(opts)
+			editorWin = ew
+			ew.OnClosed(func() {
+				if editorWin == ew {
+					editorWin = nil
+				}
+				if h != nil {
+					go h.MarkEditorClosed()
+				}
+			})
+			ew.Show()
+			ew.Focus()
+		})
 		return nil
 	}
 
 	closeEditorWindow := func() error {
-		editorMu.Lock()
-		ew := editorWin
-		editorMu.Unlock()
-		if ew != nil && !ew.IsDestroyed() {
-			ew.Close()
-		}
+		mygo.RunOnMain(func() {
+			if editorWin != nil && !editorWin.IsDestroyed() {
+				editorWin.Close()
+			}
+		})
 		return nil
 	}
 
 	focusMainWindow := func() error {
-		winMu.Lock()
-		existing := win
-		if existing != nil && !existing.IsDestroyed() {
-			winMu.Unlock()
-			if existing.IsMinimized() {
-				existing.Restore()
+		mygo.RunOnMain(func() {
+			if win != nil && !win.IsDestroyed() {
+				if win.IsMinimized() {
+					win.Restore()
+				}
+				win.Show()
+				win.Focus()
+				mygo.App.Focus()
+				return
 			}
-			existing.Show()
-			existing.Focus()
+			opts := mygo.WindowOptions{
+				Title:         "x-chat",
+				URL:           "/",
+				Width:         1200,
+				Height:        800,
+				MinWidth:      860,
+				MinHeight:     540,
+				TitleBarStyle: mygo.TitleBarHiddenInset,
+				// The page draws the window controls, except on macOS where the
+				// traffic lights are the ones users expect (the page keeps clear of
+				// them with --titlebar padding).
+				HideWindowButtons: runtime.GOOS != "darwin",
+				StateKey:          "main",
+				BackgroundColor:   windowBackgroundColor(h),
+			}
+			if runtime.GOOS == "darwin" {
+				opts.TrafficLightPosition = &mygo.Point{X: 18, Y: 18}
+			}
+			w := mygo.NewWindow(opts)
+			win = w
+			w.OnClosed(func() {
+				if win == w {
+					win = nil
+				}
+				if editorWin != nil && !editorWin.IsDestroyed() {
+					editorWin.Close()
+				}
+			})
+			w.Show()
+			w.Focus()
 			mygo.App.Focus()
-			return nil
-		}
-		opts := mygo.WindowOptions{
-			Title:         "x-chat",
-			URL:           "/",
-			Width:         1200,
-			Height:        800,
-			MinWidth:      860,
-			MinHeight:     540,
-			TitleBarStyle: mygo.TitleBarHiddenInset,
-			// The page draws the window controls, except on macOS where the
-			// traffic lights are the ones users expect (the page keeps clear of
-			// them with --titlebar padding).
-			HideWindowButtons: runtime.GOOS != "darwin",
-			BackgroundColor:   windowBackgroundColor(h),
-		}
-		if runtime.GOOS == "darwin" {
-			opts.TrafficLightPosition = &mygo.Point{X: 18, Y: 18}
-		}
-		w := mygo.NewWindow(opts)
-		win = w
-		winMu.Unlock()
-
-		w.OnClosed(func() {
-			winMu.Lock()
-			if win == w {
-				win = nil
-			}
-			winMu.Unlock()
-			_ = closeEditorWindow()
 		})
-		w.Show()
-		w.Focus()
-		mygo.App.Focus()
 		return nil
 	}
 
 	setEditorAlwaysOnTop := func(v bool) error {
-		editorMu.Lock()
-		editorAlwaysOnTop = v
-		ew := editorWin
-		editorMu.Unlock()
-		if ew != nil && !ew.IsDestroyed() {
-			ew.SetAlwaysOnTop(v)
-		}
+		mygo.RunOnMain(func() {
+			editorAlwaysOnTop = v
+			if editorWin != nil && !editorWin.IsDestroyed() {
+				editorWin.SetAlwaysOnTop(v)
+			}
+		})
 		return nil
 	}
 
 	setEditorDirty := func(v bool) error {
-		editorMu.Lock()
-		ew := editorWin
-		editorMu.Unlock()
-		if ew != nil && !ew.IsDestroyed() {
-			ew.SetDocumentEdited(v)
-		}
+		mygo.RunOnMain(func() {
+			if editorWin != nil && !editorWin.IsDestroyed() {
+				editorWin.SetDocumentEdited(v)
+			}
+		})
 		return nil
 	}
 
@@ -301,10 +357,15 @@ func desktop() {
 	// of its own, and this is what serves the page then.
 	mygo.SetFrontend(webdist.FS())
 
-	// Keep the host (and background bot scheduler) alive when the main window is closed.
-	mygo.App.OnWindowAllClosed(func() {})
+	// Keep the host (and background bot scheduler) alive when the main window is closed,
+	// provided the user still has a way to reopen it (system tray or macOS Dock).
+	mygo.App.OnWindowAllClosed(func() {
+		if tray == nil && runtime.GOOS != "darwin" {
+			mygo.App.Quit()
+		}
+	})
 	mygo.App.OnActivate(func(hasVisibleWindows bool) {
-		if !hasVisibleWindows {
+		if !hasVisibleWindows || win == nil || win.IsDestroyed() {
 			_ = focusMainWindow()
 		}
 	})
@@ -316,7 +377,7 @@ func desktop() {
 		_ = focusMainWindow()
 		if t, err := mygo.NewTray(mygo.TrayOptions{
 			ID:      "x-chat",
-			Icon:    trayIconPNG,
+			Icon:    resizeTrayIconPNG(trayIconPNG, 32),
 			ToolTip: "x-chat",
 			Menu: mygo.NewMenu([]*mygo.MenuItem{
 				{Label: "显示主窗口", Click: func(*mygo.MenuItem, *mygo.Window) { _ = focusMainWindow() }},
@@ -326,7 +387,9 @@ func desktop() {
 		}); err != nil {
 			log.Printf("x-chat: 创建系统托盘失败: %v", err)
 		} else {
-			t.OnClick(func() { _ = focusMainWindow() })
+			if runtime.GOOS == "windows" {
+				t.OnClick(func() { _ = focusMainWindow() })
+			}
 			tray = t
 		}
 		if runtime.GOOS == "darwin" {
@@ -339,12 +402,12 @@ func desktop() {
 			tray.Destroy()
 			tray = nil
 		}
-		h.Close()
+		closeHost()
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
-	h.Close()
+	closeHost()
 }
 
 func appMenu() *mygo.Menu {

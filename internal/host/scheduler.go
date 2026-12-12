@@ -7,25 +7,26 @@ import (
 	"strings"
 	"sync"
 	"time"
+	_ "time/tzdata"
 )
 
 const (
-	defaultScheduleTimeoutSec   = 600
-	defaultScheduleMaxFailures  = 3
-	defaultScheduleConcurrency  = 3
-	scheduleMisfireThreshold    = 2 * time.Minute
-	scheduleHeartbeatInterval   = 30 * time.Second
-	scheduleTargetBot           = "bot"
-	scheduleSessionNew          = "new_session"
-	scheduleSessionReuse        = "reuse_session"
-	scheduleMisfireSkip         = "skip"
-	scheduleMisfireRunOnce      = "run_once"
-	scheduleNotifyOnError       = "on_error"
-	scheduleNotifyAlways        = "always"
-	scheduleNotifyNever         = "never"
-	schedulePermInherit         = "inherit"
-	schedulePermAutoAllow       = "auto_allow"
-	schedulePermDenyAndAbort    = "deny_and_abort"
+	defaultScheduleTimeoutSec  = 600
+	defaultScheduleMaxFailures = 3
+	defaultScheduleConcurrency = 3
+	scheduleMisfireThreshold   = 2 * time.Minute
+	scheduleHeartbeatInterval  = 30 * time.Second
+	scheduleTargetBot          = "bot"
+	scheduleSessionNew         = "new_session"
+	scheduleSessionReuse       = "reuse_session"
+	scheduleMisfireSkip        = "skip"
+	scheduleMisfireRunOnce     = "run_once"
+	scheduleNotifyOnError      = "on_error"
+	scheduleNotifyAlways       = "always"
+	scheduleNotifyNever        = "never"
+	schedulePermInherit        = "inherit"
+	schedulePermAutoAllow      = "auto_allow"
+	schedulePermDenyAndAbort   = "deny_and_abort"
 )
 
 type parsedScheduleKind int
@@ -120,8 +121,8 @@ func parseScheduleSpec(spec string, loc *time.Location) (parsedSchedule, error) 
 			cronDOM:     domMask,
 			cronMonth:   monMask,
 			cronDOW:     dowMask,
-			cronDOMStar: fields[2] == "*",
-			cronDOWStar: fields[4] == "*",
+			cronDOMStar: fields[2] == "*" || strings.HasPrefix(fields[2], "*/"),
+			cronDOWStar: fields[4] == "*" || strings.HasPrefix(fields[4], "*/"),
 		}, nil
 	}
 
@@ -170,13 +171,15 @@ func (p parsedSchedule) nextRunAfter(from time.Time, loc *time.Location) (time.T
 	case parsedScheduleDaily:
 		cand := time.Date(ref.Year(), ref.Month(), ref.Day(), p.hour, p.minute, 0, 0, loc)
 		if !cand.After(ref) {
-			cand = cand.AddDate(0, 0, 1)
+			cand = time.Date(ref.Year(), ref.Month(), ref.Day()+1, p.hour, p.minute, 0, 0, loc)
 		}
 		return cand, true
 	case parsedScheduleCron:
 		// Start at the next whole minute strictly after ref.
 		t := ref.Truncate(time.Minute).Add(time.Minute)
-		limit := t.AddDate(4, 0, 0)
+		limit := t.AddDate(8, 0, 0)
+		refY, refM, refD := ref.Date()
+		refH, refMin := ref.Hour(), ref.Minute()
 		for t.Before(limit) {
 			if (p.cronMonth & (1 << uint(t.Month()))) == 0 {
 				t = time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, loc)
@@ -191,6 +194,13 @@ func (p parsedSchedule) nextRunAfter(from time.Time, loc *time.Location) (time.T
 				continue
 			}
 			if (p.cronMin & (1 << uint(t.Minute()))) == 0 {
+				t = t.Add(time.Minute)
+				continue
+			}
+			// Guard against DST fall-back repeating the exact same local wall-clock
+			// minute (e.g. 01:30 EDT -> 01:30 EST) and double-firing a cron job.
+			y, m, d := t.Date()
+			if y == refY && m == refM && d == refD && t.Hour() == refH && t.Minute() == refMin {
 				t = t.Add(time.Minute)
 				continue
 			}
@@ -219,17 +229,20 @@ func computeNextRunMs(spec, tz string, from time.Time) (int64, parsedScheduleKin
 }
 
 type activeScheduleRun struct {
-	jobID  string
-	runID  string
-	convID string
-	doneCh chan scheduleTurnOutcome
-	once   sync.Once
+	jobID            string
+	runID            string
+	convID           string
+	permissionPolicy string
+	doneCh           chan scheduleTurnOutcome
+	once             sync.Once
 }
 
 type scheduleTurnOutcome struct {
-	status string // ok | error
+	status string // ok | error | cancelled
 	errMsg string
 }
+
+var errScheduleCancelled = errors.New("定时任务已中止")
 
 func (a *activeScheduleRun) finish(out scheduleTurnOutcome) {
 	a.once.Do(func() {
@@ -251,11 +264,12 @@ type botScheduler struct {
 
 	sem chan struct{}
 
-	mu          sync.Mutex
-	activeJobs  map[string]string
-	activeConvs map[string]*activeScheduleRun
-	started     bool
-	stoppedFlag bool
+	mu            sync.Mutex
+	activeJobs    map[string]string
+	activeCancels map[string]context.CancelFunc
+	activeConvs   map[string]*activeScheduleRun
+	started       bool
+	stoppedFlag   bool
 
 	wakeCh  chan struct{}
 	stopCh  chan struct{}
@@ -265,18 +279,25 @@ type botScheduler struct {
 
 func newBotScheduler(h *Host, st *scheduleStore) *botScheduler {
 	s := &botScheduler{
-		h:           h,
-		store:       st,
-		clock:       time.Now,
-		sem:         make(chan struct{}, defaultScheduleConcurrency),
-		activeJobs:  map[string]string{},
-		activeConvs: map[string]*activeScheduleRun{},
-		wakeCh:      make(chan struct{}, 1),
-		stopCh:      make(chan struct{}),
-		stopped:     make(chan struct{}),
+		h:             h,
+		store:         st,
+		clock:         time.Now,
+		sem:           make(chan struct{}, defaultScheduleConcurrency),
+		activeJobs:    map[string]string{},
+		activeCancels: map[string]context.CancelFunc{},
+		activeConvs:   map[string]*activeScheduleRun{},
+		wakeCh:        make(chan struct{}, 1),
+		stopCh:        make(chan struct{}),
+		stopped:       make(chan struct{}),
 	}
 	s.executor = s.executeBotJob
 	return s
+}
+
+func (s *botScheduler) isStopping() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stoppedFlag
 }
 
 func (s *botScheduler) Start() {
@@ -366,16 +387,19 @@ func (s *botScheduler) migrateLegacyBotSchedules() {
 
 func (s *botScheduler) reconcileOnStartup() {
 	nowTime := s.clock()
+	nowMs := nowTime.UnixMilli()
+	const interruptedMsg = "宿主重启导致上次定时执行中断"
 	for _, j := range s.store.list("") {
+		s.store.reconcileRunningRuns(j.ID, nowMs, interruptedMsg)
 		changed := false
 		_, _, _ = s.store.update(j.ID, func(cur *ScheduledJob) {
 			if cur.LastStatus == "running" {
 				cur.LastStatus = "error"
-				cur.LastError = "宿主重启导致上次定时执行中断"
+				cur.LastError = interruptedMsg
 				changed = true
 			}
 			if cur.Enabled && cur.NextRunAt == 0 {
-				if nextMs, _, err := computeNextRunMs(cur.Schedule, cur.Timezone, nowTime); err == nil {
+				if nextMs, _, err := computeNextRunMs(cur.Schedule, cur.Timezone, nowTime); err == nil && nextMs > 0 {
 					cur.NextRunAt = nextMs
 					changed = true
 				}
@@ -458,17 +482,33 @@ func (s *botScheduler) tick(nowTime time.Time) {
 		if !j.Enabled || j.NextRunAt <= 0 || nowMs < j.NextRunAt {
 			continue
 		}
-		missedBy := time.Duration(nowMs-j.NextRunAt) * time.Millisecond
-		isMisfire := missedBy > scheduleMisfireThreshold
 
-		nextMs, kind, err := computeNextRunMs(j.Schedule, j.Timezone, nowTime)
-		if err != nil {
-			logf("定时任务 %s 计算下次执行时间失败: %v", j.ID, err)
-			continue
-		}
-
-		// Always advance NextRunAt (or disable one-shot) before dispatching to guarantee at-most-once per window.
+		// Atomically re-check eligibility and advance NextRunAt (or disable on
+		// corrupted schedule / expired one-shot) so concurrent toggle/edit/delete
+		// cannot race with dispatch and corrupted jobs cannot busy-loop.
+		var (
+			claimed   bool
+			disabled  bool
+			isMisfire bool
+		)
 		updated, ok, _ := s.store.update(j.ID, func(cur *ScheduledJob) {
+			if !cur.Enabled || cur.NextRunAt <= 0 || nowMs < cur.NextRunAt {
+				return
+			}
+			missedBy := time.Duration(nowMs-cur.NextRunAt) * time.Millisecond
+			isMisfire = missedBy > scheduleMisfireThreshold
+
+			nextMs, kind, err := computeNextRunMs(cur.Schedule, cur.Timezone, nowTime)
+			if err != nil {
+				logf("定时任务 %s 计算下次执行时间失败，已自动停用: %v", cur.ID, err)
+				cur.Enabled = false
+				cur.NextRunAt = 0
+				cur.LastStatus = "error"
+				cur.LastError = err.Error()
+				cur.UpdatedAt = nowMs
+				disabled = true
+				return
+			}
 			if kind == parsedScheduleOnce || nextMs == 0 {
 				cur.Enabled = false
 				cur.NextRunAt = 0
@@ -476,11 +516,15 @@ func (s *botScheduler) tick(nowTime time.Time) {
 				cur.NextRunAt = nextMs
 			}
 			cur.UpdatedAt = nowMs
+			claimed = true
 		})
-		if !ok {
+		if !ok || (!claimed && !disabled) {
 			continue
 		}
 		s.pushJob(updated)
+		if !claimed {
+			continue
+		}
 
 		if isMisfire && updated.MisfirePolicy != scheduleMisfireRunOnce {
 			continue
@@ -552,6 +596,7 @@ func (s *botScheduler) dispatchAsync(job ScheduledJob, trigger string) (Schedule
 		defer func() {
 			s.mu.Lock()
 			delete(s.activeJobs, job.ID)
+			delete(s.activeCancels, job.ID)
 			s.mu.Unlock()
 		}()
 
@@ -560,7 +605,7 @@ func (s *botScheduler) dispatchAsync(job ScheduledJob, trigger string) (Schedule
 		case s.sem <- struct{}{}:
 			defer func() { <-s.sem }()
 		case <-s.stopCh:
-			s.finalizeRun(job, run, "", "", "error", "宿主正在关闭")
+			s.finalizeRun(job, run, "", "", "cancelled", "宿主正在关闭")
 			return
 		}
 
@@ -570,6 +615,15 @@ func (s *botScheduler) dispatchAsync(job ScheduledJob, trigger string) (Schedule
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
+
+		s.mu.Lock()
+		if s.stoppedFlag {
+			s.mu.Unlock()
+			s.finalizeRun(job, run, "", "", "cancelled", "宿主正在关闭")
+			return
+		}
+		s.activeCancels[job.ID] = cancel
+		s.mu.Unlock()
 
 		// Cancel execution if host shuts down.
 		stopWatch := make(chan struct{})
@@ -586,10 +640,17 @@ func (s *botScheduler) dispatchAsync(job ScheduledJob, trigger string) (Schedule
 		status := "ok"
 		errMsg := ""
 		if err != nil {
-			if errors.Is(err, context.DeadlineExceeded) {
+			switch {
+			case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
 				status = "timeout"
 				errMsg = fmt.Sprintf("执行超时（超过 %d 秒已自动中止）", int(timeout.Seconds()))
-			} else {
+			case s.isStopping():
+				status = "cancelled"
+				errMsg = "宿主正在关闭"
+			case errors.Is(err, errScheduleCancelled) || errors.Is(err, context.Canceled):
+				status = "cancelled"
+				errMsg = err.Error()
+			default:
 				status = "error"
 				errMsg = err.Error()
 			}
@@ -643,7 +704,7 @@ func (s *botScheduler) finalizeRun(job ScheduledJob, run ScheduleRun, convID, su
 		s.pushJob(updatedJob)
 	}
 
-	if hasJob {
+	if hasJob && status != "cancelled" {
 		s.notifyCompletion(updatedJob, run, autoPausedNow)
 	}
 }
@@ -708,10 +769,13 @@ func (s *botScheduler) executeBotJob(ctx context.Context, job ScheduledJob, run 
 	}
 
 	wakeTime := s.clock()
+	if loc, lerr := resolveScheduleLocation(job.Timezone); lerr == nil && loc != nil {
+		wakeTime = wakeTime.In(loc)
+	}
 	var convMeta Meta
 	reused := false
 	if job.SessionPolicy == scheduleSessionReuse && job.ReuseConversationID != "" {
-		if existing, ok := h.store.meta(job.ReuseConversationID); ok && !existing.Archived && existing.BotID == bot.ID {
+		if existing, ok := h.store.meta(job.ReuseConversationID); ok && !existing.Archived && existing.BotID == bot.ID && existing.AgentID == bot.AgentID {
 			convMeta = existing
 			reused = true
 		}
@@ -742,20 +806,27 @@ func (s *botScheduler) executeBotJob(ctx context.Context, job ScheduledJob, run 
 	_ = s.store.upsertRun(*run)
 
 	active := &activeScheduleRun{
-		jobID:  job.ID,
-		runID:  run.ID,
-		convID: convMeta.ID,
-		doneCh: make(chan scheduleTurnOutcome, 1),
+		jobID:            job.ID,
+		runID:            run.ID,
+		convID:           convMeta.ID,
+		permissionPolicy: job.PermissionPolicy,
+		doneCh:           make(chan scheduleTurnOutcome, 1),
 	}
 	s.mu.Lock()
 	s.activeConvs[convMeta.ID] = active
 	s.mu.Unlock()
+	if reused {
+		h.syncAutoAllowForConversation(convMeta.ID)
+	}
 	defer func() {
 		s.mu.Lock()
 		if s.activeConvs[convMeta.ID] == active {
 			delete(s.activeConvs, convMeta.ID)
 		}
 		s.mu.Unlock()
+		if reused {
+			h.syncAutoAllowForConversation(convMeta.ID)
+		}
 	}()
 
 	task := strings.TrimSpace(job.Prompt)
@@ -781,17 +852,28 @@ func (s *botScheduler) executeBotJob(ctx context.Context, job ScheduledJob, run 
 	select {
 	case out := <-active.doneCh:
 		summary := s.extractLastSummary(convMeta.ID)
-		if out.status != "ok" {
+		if ctx.Err() != nil {
+			return convMeta.ID, summary, ctx.Err()
+		}
+		switch out.status {
+		case "ok":
+			return convMeta.ID, summary, nil
+		case "cancelled":
+			return convMeta.ID, summary, errScheduleCancelled
+		default:
 			if out.errMsg == "" {
 				out.errMsg = "定时执行异常结束"
 			}
 			return convMeta.ID, summary, errors.New(out.errMsg)
 		}
-		return convMeta.ID, summary, nil
 	case <-ctx.Done():
-		cancelCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = h.callLive(cancelCtx, convMeta.ID, "cancel", map[string]any{})
-		cancel()
+		if h.liveState(convMeta.ID).Status == "running" {
+			if sc, scErr := h.sidecar(); scErr == nil && sc != nil && sc.alive() {
+				cancelCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_ = sc.call(cancelCtx, "cancel", map[string]any{"key": convMeta.ID}, nil)
+				cancel()
+			}
+		}
 		return convMeta.ID, s.extractLastSummary(convMeta.ID), ctx.Err()
 	}
 }
@@ -834,6 +916,10 @@ func (s *botScheduler) onTurnFinished(convID string, ev Event) {
 	}
 	reason, _ := ev["stopReason"].(string)
 	errMsg, _ := ev["error"].(string)
+	if reason == "cancelled" || reason == "canceled" {
+		active.finish(scheduleTurnOutcome{status: "cancelled", errMsg: "任务已中止"})
+		return
+	}
 	if reason == "error" || reason == "refusal" || errMsg != "" {
 		if errMsg == "" {
 			errMsg = "Agent 返回错误（" + reason + "）"
@@ -842,6 +928,29 @@ func (s *botScheduler) onTurnFinished(convID string, ev Event) {
 		return
 	}
 	active.finish(scheduleTurnOutcome{status: "ok"})
+}
+
+func (s *botScheduler) abortActiveConversation(convID, errMsg string) {
+	if s == nil || convID == "" {
+		return
+	}
+	s.mu.Lock()
+	active := s.activeConvs[convID]
+	s.mu.Unlock()
+	if active == nil {
+		return
+	}
+	active.finish(scheduleTurnOutcome{status: "error", errMsg: errMsg})
+}
+
+func (s *botScheduler) hasActiveScheduledRun(convID string) bool {
+	if s == nil || convID == "" {
+		return false
+	}
+	s.mu.Lock()
+	_, ok := s.activeConvs[convID]
+	s.mu.Unlock()
+	return ok
 }
 
 func (s *botScheduler) onSessionClosed(convID, reason string) {
@@ -862,17 +971,16 @@ func (s *botScheduler) onSessionClosed(convID, reason string) {
 }
 
 func (s *botScheduler) permissionPolicyForConversation(convID string) string {
-	if s == nil || s.h == nil || convID == "" {
+	if s == nil || convID == "" {
 		return ""
 	}
-	m, ok := s.h.store.meta(convID)
-	if !ok || m.ScheduleJobID == "" {
+	s.mu.Lock()
+	active := s.activeConvs[convID]
+	s.mu.Unlock()
+	if active == nil {
 		return ""
 	}
-	if j, ok := s.store.get(m.ScheduleJobID); ok {
-		return j.PermissionPolicy
-	}
-	return ""
+	return active.permissionPolicy
 }
 
 func (s *botScheduler) pushJob(job ScheduledJob) {
@@ -923,6 +1031,9 @@ func (s *botScheduler) saveJob(in ScheduledJobInput) (ScheduledJob, error) {
 	if kind == parsedScheduleOnce && in.Enabled && nextMs == 0 {
 		return ScheduledJob{}, errors.New("一次性定时时间必须晚于当前时间")
 	}
+	if kind == parsedScheduleCron && nextMs == 0 {
+		return ScheduledJob{}, errors.New("Cron 表达式无法匹配任何有效日期")
+	}
 
 	sessionPolicy := strings.TrimSpace(in.SessionPolicy)
 	if sessionPolicy != scheduleSessionReuse {
@@ -964,78 +1075,121 @@ func (s *botScheduler) saveJob(in ScheduledJobInput) (ScheduledJob, error) {
 
 	nowMs := nowTime.UnixMilli()
 	id := strings.TrimSpace(in.ID)
+	apply := func(job *ScheduledJob) {
+		job.TargetType = scheduleTargetBot
+		job.BotID = botID
+		job.Name = name
+		job.Enabled = in.Enabled
+		job.Schedule = spec
+		job.Timezone = tz
+		job.Prompt = strings.TrimSpace(in.Prompt)
+		job.SessionPolicy = sessionPolicy
+		job.MisfirePolicy = misfirePolicy
+		job.NotifyPolicy = notifyPolicy
+		job.PermissionPolicy = permPolicy
+		job.TimeoutSec = timeoutSec
+		job.MaxConsecutiveFailures = maxFailures
+		job.UpdatedAt = nowMs
+		if job.Enabled {
+			job.NextRunAt = nextMs
+			job.AutoPaused = false
+			job.ConsecutiveFailures = 0
+		} else {
+			job.NextRunAt = 0
+		}
+	}
+
 	var job ScheduledJob
 	if id != "" {
-		if existing, ok := s.store.get(id); ok {
-			job = existing
-		} else {
-			return ScheduledJob{}, fmt.Errorf("定时任务不存在：%s", id)
+		cleanID, verr := validateScheduleJobID(id)
+		if verr != nil {
+			return ScheduledJob{}, verr
 		}
+		updated, ok, err := s.store.update(cleanID, apply)
+		if err != nil {
+			return ScheduledJob{}, err
+		}
+		if !ok {
+			return ScheduledJob{}, fmt.Errorf("定时任务不存在：%s", cleanID)
+		}
+		job = updated
 	} else {
 		job = ScheduledJob{
 			ID:        "job-" + newID(),
 			CreatedAt: nowMs,
 		}
+		apply(&job)
+		if err := s.store.put(job); err != nil {
+			return ScheduledJob{}, err
+		}
 	}
 
-	job.TargetType = scheduleTargetBot
-	job.BotID = botID
-	job.Name = name
-	job.Enabled = in.Enabled
-	job.Schedule = spec
-	job.Timezone = tz
-	job.Prompt = strings.TrimSpace(in.Prompt)
-	job.SessionPolicy = sessionPolicy
-	job.MisfirePolicy = misfirePolicy
-	job.NotifyPolicy = notifyPolicy
-	job.PermissionPolicy = permPolicy
-	job.TimeoutSec = timeoutSec
-	job.MaxConsecutiveFailures = maxFailures
-	job.UpdatedAt = nowMs
-	if job.Enabled {
-		job.NextRunAt = nextMs
-		job.AutoPaused = false
-		job.ConsecutiveFailures = 0
-	} else {
-		job.NextRunAt = 0
-	}
-
-	if err := s.store.put(job); err != nil {
-		return ScheduledJob{}, err
-	}
 	s.pushJob(job)
 	s.wake()
 	return job, nil
 }
 
-func (s *botScheduler) deleteJob(id string) error {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return errors.New("定时任务 ID 不能为空")
+func (s *botScheduler) cancelActiveJob(id string) {
+	s.mu.Lock()
+	cancel := s.activeCancels[id]
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
 	}
-	removed, err := s.store.remove(id)
+}
+
+func (s *botScheduler) deleteJob(id string) error {
+	cleanID, err := validateScheduleJobID(id)
+	if err != nil {
+		return err
+	}
+	s.cancelActiveJob(cleanID)
+	removed, err := s.store.remove(cleanID)
 	if err != nil {
 		return err
 	}
 	if !removed {
-		return fmt.Errorf("定时任务不存在：%s", id)
+		return fmt.Errorf("定时任务不存在：%s", cleanID)
 	}
-	s.pushRemoved(id)
+	s.pushRemoved(cleanID)
 	s.wake()
 	return nil
 }
 
+func (s *botScheduler) deleteJobsByBot(botID string) {
+	if s == nil || s.store == nil {
+		return
+	}
+	botID = strings.TrimSpace(botID)
+	if botID == "" {
+		return
+	}
+	jobs := s.store.list(botID)
+	if len(jobs) == 0 {
+		return
+	}
+	for _, j := range jobs {
+		s.cancelActiveJob(j.ID)
+		if removed, err := s.store.remove(j.ID); err == nil && removed {
+			s.pushRemoved(j.ID)
+		}
+	}
+	s.wake()
+}
+
 func (s *botScheduler) toggleJob(id string, enabled bool) (ScheduledJob, error) {
-	id = strings.TrimSpace(id)
-	existing, ok := s.store.get(id)
+	cleanID, err := validateScheduleJobID(id)
+	if err != nil {
+		return ScheduledJob{}, err
+	}
+	existing, ok := s.store.get(cleanID)
 	if !ok {
-		return ScheduledJob{}, fmt.Errorf("定时任务不存在：%s", id)
+		return ScheduledJob{}, fmt.Errorf("定时任务不存在：%s", cleanID)
 	}
 	nowTime := s.clock()
 	var nextMs int64
 	if enabled {
 		var kind parsedScheduleKind
-		var err error
 		nextMs, kind, err = computeNextRunMs(existing.Schedule, existing.Timezone, nowTime)
 		if err != nil {
 			return ScheduledJob{}, err
@@ -1043,8 +1197,11 @@ func (s *botScheduler) toggleJob(id string, enabled bool) (ScheduledJob, error) 
 		if kind == parsedScheduleOnce && nextMs == 0 {
 			return ScheduledJob{}, errors.New("一次性定时时间已过期，请修改时间后再启用")
 		}
+		if kind == parsedScheduleCron && nextMs == 0 {
+			return ScheduledJob{}, errors.New("Cron 表达式无法匹配任何有效日期")
+		}
 	}
-	updated, _, err := s.store.update(id, func(j *ScheduledJob) {
+	updated, ok, err := s.store.update(cleanID, func(j *ScheduledJob) {
 		j.Enabled = enabled
 		j.UpdatedAt = nowTime.UnixMilli()
 		if enabled {
@@ -1058,19 +1215,28 @@ func (s *botScheduler) toggleJob(id string, enabled bool) (ScheduledJob, error) 
 	if err != nil {
 		return ScheduledJob{}, err
 	}
+	if !ok {
+		return ScheduledJob{}, fmt.Errorf("定时任务不存在：%s", cleanID)
+	}
 	s.pushJob(updated)
 	s.wake()
 	return updated, nil
 }
 
 func (s *botScheduler) runNow(id string) (ScheduleRun, error) {
-	id = strings.TrimSpace(id)
-	job, ok := s.store.get(id)
+	cleanID, err := validateScheduleJobID(id)
+	if err != nil {
+		return ScheduleRun{}, err
+	}
+	job, ok := s.store.get(cleanID)
 	if !ok {
-		return ScheduleRun{}, fmt.Errorf("定时任务不存在：%s", id)
+		return ScheduleRun{}, fmt.Errorf("定时任务不存在：%s", cleanID)
 	}
 	run, started := s.dispatchAsync(job, "manual")
 	if !started {
+		if s.isStopping() {
+			return run, errors.New("定时调度器正在关闭")
+		}
 		return run, errors.New("该定时任务正在执行中，请稍候")
 	}
 	return run, nil
