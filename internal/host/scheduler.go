@@ -591,7 +591,7 @@ func (s *botScheduler) dispatchAsync(job ScheduledJob, trigger string) (Schedule
 		s.pushJob(updated)
 	}
 
-	go func() {
+	go func(run ScheduleRun) {
 		defer s.wg.Done()
 		defer func() {
 			s.mu.Lock()
@@ -656,7 +656,7 @@ func (s *botScheduler) dispatchAsync(job ScheduledJob, trigger string) (Schedule
 			}
 		}
 		s.finalizeRun(job, run, convID, summary, status, errMsg)
-	}()
+	}(run)
 
 	return run, true
 }
@@ -815,18 +815,14 @@ func (s *botScheduler) executeBotJob(ctx context.Context, job ScheduledJob, run 
 	s.mu.Lock()
 	s.activeConvs[convMeta.ID] = active
 	s.mu.Unlock()
-	if reused {
-		h.syncAutoAllowForConversation(convMeta.ID)
-	}
+	h.syncAutoAllowForConversation(convMeta.ID)
 	defer func() {
 		s.mu.Lock()
 		if s.activeConvs[convMeta.ID] == active {
 			delete(s.activeConvs, convMeta.ID)
 		}
 		s.mu.Unlock()
-		if reused {
-			h.syncAutoAllowForConversation(convMeta.ID)
-		}
+		h.syncAutoAllowForConversation(convMeta.ID)
 	}()
 
 	task := strings.TrimSpace(job.Prompt)

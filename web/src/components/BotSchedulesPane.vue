@@ -790,6 +790,14 @@ const cronPresets = [
             />
           </div>
 
+          <div
+            v-if="formPermissionPolicy === 'auto_allow'"
+            class="sm:col-span-2 flex items-start gap-2 rounded-[8px] px-2.5 py-2 bg-warn-soft text-warn text-[11.5px] leading-[1.45]"
+          >
+            <WarningOutlined class="text-[12px] mt-[2px] flex-none" />
+            <span>此任务运行期间将自动批准所有权限请求（会覆盖 Bot 与全局的「每次询问」设置），任务结束后自动恢复原权限。</span>
+          </div>
+
           <div class="flex flex-col gap-1">
             <label class="text-[12px] fw-560 text-ink">完成通知</label>
             <Select

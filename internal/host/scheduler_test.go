@@ -1,11 +1,14 @@
 package host
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -408,4 +411,241 @@ func TestSchedulerSecurityDSTAndLifecycleFixes(t *testing.T) {
 			t.Fatalf("expected deleteJobsByBot to remove all jobs, got %+v", left)
 		}
 	})
+}
+
+type fakeSidecarCall struct {
+	Method string
+	Params map[string]any
+}
+
+func newFakeSidecarHost(t *testing.T, botAutoAllow bool, onCall func(h *Host, method string, params map[string]any) any) (*Host, *[]fakeSidecarCall, *sync.Mutex) {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := openStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.flush)
+	schedStore, err := openScheduleStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pr, pw := io.Pipe()
+	sc := &sidecarProc{
+		stdin:   pw,
+		pending: map[int64]chan rpcResponse{},
+		dead:    make(chan struct{}),
+	}
+	binDir := t.TempDir()
+	binName := "codex"
+	if runtime.GOOS == "windows" {
+		binName = "codex.exe"
+	}
+	fakeBin := filepath.Join(binDir, binName)
+	if err := os.WriteFile(fakeBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	botAllow := botAutoAllow
+	h := &Host{
+		store:     st,
+		opts:      Options{DataDir: dir, Push: func(Push) {}},
+		envLoaded: true,
+		env:       []string{"PATH=" + binDir + string(os.PathListSeparator) + "/bin:/usr/bin"},
+		presets:   []preset{{ID: "codex", Name: "Codex", Command: fakeBin, Probe: "codex"}},
+		lives:     map[string]*live{},
+		sc:        sc,
+		settings: Settings{
+			AutoAllow: false,
+			Bots: []Bot{
+				{
+					ID:        "bot-perm",
+					Name:      "PermBot",
+					AgentID:   "codex",
+					AutoAllow: &botAllow,
+				},
+			},
+		},
+	}
+	h.scheduler = newBotScheduler(h, schedStore)
+
+	var callsMu sync.Mutex
+	var calls []fakeSidecarCall
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		scanner := bufio.NewScanner(pr)
+		scanner.Buffer(make([]byte, 0, 16*1024), 1024*1024)
+		for scanner.Scan() {
+			var req struct {
+				ID     int64          `json:"id"`
+				Method string         `json:"method"`
+				Params map[string]any `json:"params"`
+			}
+			if err := json.Unmarshal(scanner.Bytes(), &req); err != nil {
+				continue
+			}
+			callsMu.Lock()
+			calls = append(calls, fakeSidecarCall{Method: req.Method, Params: req.Params})
+			callsMu.Unlock()
+
+			var res any = map[string]any{}
+			if onCall != nil {
+				res = onCall(h, req.Method, req.Params)
+			}
+			raw, _ := json.Marshal(res)
+			sc.mu.Lock()
+			ch := sc.pending[req.ID]
+			delete(sc.pending, req.ID)
+			sc.mu.Unlock()
+			if ch != nil {
+				ch <- rpcResponse{Result: raw}
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		_ = pw.Close()
+		_ = pr.Close()
+		<-done
+	})
+	return h, &calls, &callsMu
+}
+
+func TestSchedulerAutoAllowRestoredOnNewSession(t *testing.T) {
+	h, calls, callsMu := newFakeSidecarHost(t, false, func(h *Host, method string, params map[string]any) any {
+		switch method {
+		case "open":
+			return map[string]any{"sessionId": "acp-1", "resumed": false}
+		case "prompt":
+			key, _ := params["key"].(string)
+			go h.agentEvents(key, []Event{
+				{"type": "message_delta", "text": "done"},
+				{"type": "turn_end", "stopReason": "end_turn"},
+			})
+			return map[string]any{}
+		default:
+			return map[string]any{}
+		}
+	})
+
+	job, err := h.scheduler.saveJob(ScheduledJobInput{
+		BotID:            "bot-perm",
+		Name:             "AutoAllow New Session",
+		Enabled:          true,
+		Schedule:         "every 10m",
+		SessionPolicy:    scheduleSessionNew,
+		PermissionPolicy: schedulePermAutoAllow,
+		NotifyPolicy:     scheduleNotifyNever,
+	})
+	if err != nil {
+		t.Fatalf("saveJob: %v", err)
+	}
+	if _, err := h.scheduler.runNow(job.ID); err != nil {
+		t.Fatalf("runNow: %v", err)
+	}
+	h.scheduler.wg.Wait()
+
+	afterJob, ok := h.scheduler.store.get(job.ID)
+	if !ok || afterJob.LastStatus != "ok" || afterJob.LastConversationID == "" {
+		t.Fatalf("unexpected job state after run: %+v", afterJob)
+	}
+	meta, ok := h.store.meta(afterJob.LastConversationID)
+	if !ok {
+		t.Fatalf("expected conversation %s to exist", afterJob.LastConversationID)
+	}
+	if h.effectiveAutoAllow(meta) {
+		t.Fatalf("expected effectiveAutoAllow to return to false after scheduled run")
+	}
+
+	callsMu.Lock()
+	defer callsMu.Unlock()
+	var sawOpenTrue, sawRestoreFalse bool
+	for _, c := range *calls {
+		if c.Method == "open" && c.Params["key"] == afterJob.LastConversationID {
+			if allow, _ := c.Params["autoAllow"].(bool); allow {
+				sawOpenTrue = true
+			}
+		}
+		if c.Method == "setAutoAllow" && c.Params["key"] == afterJob.LastConversationID {
+			if allow, ok := c.Params["autoAllow"].(bool); ok && !allow {
+				sawRestoreFalse = true
+			}
+		}
+	}
+	if !sawOpenTrue {
+		t.Fatalf("expected open to run with autoAllow=true during scheduled run, calls=%+v", *calls)
+	}
+	if !sawRestoreFalse {
+		t.Fatalf("expected setAutoAllow(false) to be pushed to live session after new_session run, calls=%+v", *calls)
+	}
+}
+
+func TestSchedulerDenyAndAbortDeterministicError(t *testing.T) {
+	cancelHandled := make(chan struct{})
+	var cancelOnce sync.Once
+	h, calls, callsMu := newFakeSidecarHost(t, false, func(h *Host, method string, params map[string]any) any {
+		switch method {
+		case "open":
+			return map[string]any{"sessionId": "acp-2", "resumed": false}
+		case "prompt":
+			key, _ := params["key"].(string)
+			go h.agentEvents(key, []Event{
+				{"type": "permission_request", "requestId": "req-1", "toolCall": map[string]any{"title": "bash"}},
+			})
+			return map[string]any{}
+		case "cancel":
+			key, _ := params["key"].(string)
+			// Immediately emit turn_end{cancelled} to exercise the race with abortActiveConversation.
+			h.agentEvents(key, []Event{{"type": "turn_end", "stopReason": "cancelled"}})
+			cancelOnce.Do(func() { close(cancelHandled) })
+			return map[string]any{}
+		default:
+			return map[string]any{}
+		}
+	})
+
+	job, err := h.scheduler.saveJob(ScheduledJobInput{
+		BotID:            "bot-perm",
+		Name:             "DenyAndAbort Job",
+		Enabled:          true,
+		Schedule:         "every 10m",
+		SessionPolicy:    scheduleSessionNew,
+		PermissionPolicy: schedulePermDenyAndAbort,
+		NotifyPolicy:     scheduleNotifyNever,
+	})
+	if err != nil {
+		t.Fatalf("saveJob: %v", err)
+	}
+	if _, err := h.scheduler.runNow(job.ID); err != nil {
+		t.Fatalf("runNow: %v", err)
+	}
+	h.scheduler.wg.Wait()
+	select {
+	case <-cancelHandled:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for cancel RPC")
+	}
+
+	afterJob, ok := h.scheduler.store.get(job.ID)
+	if !ok {
+		t.Fatalf("job missing")
+	}
+	if afterJob.LastStatus != "error" || !strings.Contains(afterJob.LastError, "已按策略中止") || afterJob.ConsecutiveFailures != 1 {
+		t.Fatalf("expected deterministic error + failure increment on deny_and_abort, got %+v", afterJob)
+	}
+
+	callsMu.Lock()
+	defer callsMu.Unlock()
+	var sawDismiss, sawCancel bool
+	for _, c := range *calls {
+		if c.Method == "permission" && c.Params["requestId"] == "req-1" {
+			sawDismiss = true
+		}
+		if c.Method == "cancel" {
+			sawCancel = true
+		}
+	}
+	if !sawDismiss || !sawCancel {
+		t.Fatalf("expected both permission dismiss and cancel RPCs, calls=%+v", *calls)
+	}
 }

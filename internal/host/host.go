@@ -1308,6 +1308,9 @@ func (h *Host) agentEvents(id string, events []Event) {
 				rid, _ := ev["requestId"].(string)
 				if resolved, _ := ev["resolved"].(bool); !resolved && !settled[rid] {
 					if denyScheduled {
+						if h.scheduler != nil {
+							h.scheduler.abortActiveConversation(id, "触发高危权限请求，已按策略中止")
+						}
 						go func(convID, reqID string) {
 							if sc, err := h.sidecar(); err == nil && sc != nil && sc.alive() {
 								ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1316,9 +1319,6 @@ func (h *Host) agentEvents(id string, events []Event) {
 								}
 								_ = sc.call(ctx, "cancel", map[string]any{"key": convID}, nil)
 								cancel()
-							}
-							if h.scheduler != nil {
-								h.scheduler.abortActiveConversation(convID, "触发高危权限请求，已按策略中止")
 							}
 						}(id, rid)
 						continue
