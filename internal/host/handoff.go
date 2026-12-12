@@ -68,6 +68,10 @@ func (h *Host) switchAgent(ctx context.Context, id, agentID, modelConfigID, mode
 		}
 	}
 
+	if target.ID == "codebuddy" {
+		h.refreshEnvIfLoaded()
+	}
+
 	prevName := m.AgentName
 	hasHistory := h.hasConversationMessages(id)
 
@@ -77,6 +81,7 @@ func (h *Host) switchAgent(ctx context.Context, id, agentID, modelConfigID, mode
 		mm.AcpSessionID = ""
 		mm.ModelConfigID = modelConfigID
 		mm.ModelValue = modelValue
+		h.applyChatModelDefault(mm)
 		mm.PendingHandoff = hasHistory
 		// The handoff summary already carries the same transcript a fork would
 		// inject; keeping both would send two context blocks on the next prompt.

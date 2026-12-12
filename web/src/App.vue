@@ -15,6 +15,7 @@ import AppSidebar from "./components/AppSidebar.vue";
 import ChatView from "./components/ChatView.vue";
 import NewChat from "./components/NewChat.vue";
 import RemotePairToast from "./components/RemotePairToast.vue";
+import SettingsDialog from "./components/SettingsDialog.vue";
 import SplashLogo from "./components/SplashLogo.vue";
 import { api, inApp } from "./api";
 import { openEditRemoteHost, remoteState } from "./remote/hosts";
@@ -41,17 +42,18 @@ const BotsDialog = defineSkeletonAsyncComponent(() => import("./components/BotsD
 const BotWelcome = defineSkeletonAsyncComponent(() => import("./components/BotWelcome.vue"), "view");
 const EditHostModal = defineSkeletonAsyncComponent(() => import("./components/EditHostModal.vue"), "modal");
 const PairHostModal = defineSkeletonAsyncComponent(() => import("./components/PairHostModal.vue"), "modal");
-const SettingsDialog = defineSkeletonAsyncComponent(() => import("./components/SettingsDialog.vue"), "modal");
 const SpaceDialog = defineSkeletonAsyncComponent(() => import("./components/SpaceDialog.vue"), "modal");
 const SpaceView = defineSkeletonAsyncComponent(() => import("./components/SpaceView.vue"), "view");
 const SpaceWelcome = defineSkeletonAsyncComponent(() => import("./components/SpaceWelcome.vue"), "view");
 const FloatingCodeWindow = defineAsyncComponent(() => import("./components/FloatingCodeWindow.vue"));
 const WorkspacePanel = defineSkeletonAsyncComponent(() => import("./components/WorkspacePanel.vue"), "panel");
+const NotificationPanel = defineSkeletonAsyncComponent(() => import("./components/NotificationPanel.vue"), "panel");
 
 const settingsMounted = ref(store.settingsOpen);
 const botsMounted = ref(store.botsOpen);
 const spaceDialogMounted = ref(store.spaceDialogOpen);
 const workspaceMounted = ref(store.workspaceOpen);
+const notifPanelMounted = ref(store.notifPanelOpen);
 const pairModalMounted = ref(remoteState.pairModalOpen);
 const editHostModalMounted = ref(Boolean(remoteState.editingHostId));
 // A fast boot never shows the logo: it would flash for a frame and cut the draw short.
@@ -61,6 +63,7 @@ watch(() => store.settingsOpen, (open) => { if (open) settingsMounted.value = tr
 watch(() => store.botsOpen, (open) => { if (open) botsMounted.value = true; });
 watch(() => store.spaceDialogOpen, (open) => { if (open) spaceDialogMounted.value = true; });
 watch(() => store.workspaceOpen, (open) => { if (open) workspaceMounted.value = true; });
+watch(() => store.notifPanelOpen, (open) => { if (open) notifPanelMounted.value = true; });
 watch(() => remoteState.pairModalOpen, (open) => { if (open) pairModalMounted.value = true; });
 watch(() => remoteState.editingHostId, (id) => { if (id) editHostModalMounted.value = true; });
 
@@ -398,6 +401,17 @@ onBeforeUnmount(() => {
                     :open="store.workspaceOpen"
                     :cwd="activeWorkspaceCwd"
                     @close="store.workspaceOpen = false"
+                  />
+                  <div
+                    v-if="isMobile && store.notifPanelOpen"
+                    class="fixed inset-0 z-39 bg-[var(--avatar-mask)] backdrop-blur-[2px]"
+                    aria-hidden="true"
+                    @click="store.notifPanelOpen = false"
+                  />
+                  <NotificationPanel
+                    v-if="notifPanelMounted"
+                    :open="store.notifPanelOpen"
+                    @close="store.notifPanelOpen = false"
                   />
                 </main>
                 <SettingsDialog v-if="settingsMounted" v-model:open="store.settingsOpen" />

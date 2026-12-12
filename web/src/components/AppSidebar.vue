@@ -10,7 +10,7 @@ import {
   PushpinOutlined,
   SettingOutlined,
 } from "@antdv-next/icons";
-import { Button, Checkbox, Dropdown, Empty, Input, Modal, Popover, Tooltip, message } from "antdv-next";
+import { Button, Checkbox, Dropdown, Empty, Input, Modal, Tooltip, message } from "antdv-next";
 import { Icon, addCollection, type IconifyJSON } from "@iconify/vue";
 import { useDraggable } from "vue-draggable-plus";
 import rawLucide from "virtual:iconify-lucide";
@@ -23,6 +23,8 @@ import {
   botById,
   deleteSpace,
   deleteSpaceSession,
+  globalNotifCount,
+  globalPendingCount,
   hasTrafficLights,
   hideProjectDir,
   isArchived,
@@ -54,6 +56,7 @@ import {
   spaceOutcomeOf,
   store,
   switchToRemoteHost,
+  toggleNotifPanel,
   type NavMode,
   type ProjectSort,
 } from "../store";
@@ -127,8 +130,7 @@ function isSpaceGone(spaceId: string): boolean {
   return !store.spaces[spaceId];
 }
 
-// Chat toolbar: command menu trigger, notification popover, section collapse
-const bellOpen = ref(false);
+// Chat toolbar: section collapse and project picker
 const collapsedSections = ref<Set<string>>(new Set());
 const projectPickerOpen = ref(false);
 
@@ -330,94 +332,6 @@ function collapseAllProjects() {
     if (projectHasChats(k)) next.add(k);
   }
   persistCollapsedProjects(next);
-}
-
-interface PanelNotif {
-  id: string;
-  spaceId?: string;
-  kind: "need" | "err" | "ok";
-  title: string;
-  status: string;
-  at: number;
-  /** Leading icon mirrors the row it points at: agent logo in chat mode, Bot / leader avatar otherwise. */
-  agentId?: string;
-  agentName?: string;
-  avatar?: string;
-  avatarName?: string;
-}
-
-const NOTIF_META: Record<PanelNotif["kind"], { status: string }> = {
-  need: { status: "待确认" },
-  err: { status: "失败" },
-  ok: { status: "已完成" },
-};
-
-function spaceLeaderAvatar(sp: Space): { avatar: string; avatarName: string } {
-  const dedicated = sp.leaderMode === "agent" || (!sp.leaderMode && Boolean(sp.leaderAgentId));
-  if (dedicated) return { avatar: sp.leaderAvatar || "", avatarName: sp.leaderName || "超管" };
-  const lead = botById(sp.leadBotId);
-  return { avatar: lead?.avatar || "", avatarName: lead?.name || "超管" };
-}
-
-const panelNotifs = computed<PanelNotif[]>(() => {
-  const out: PanelNotif[] = [];
-  if (store.navMode === "space") {
-    for (const sp of sortedSpaces.value) {
-      if (sp.archived) continue;
-      for (const s of activeSpaceSessions(sp)) {
-        const status = spaceSessionStatusKind(s);
-        if (status !== "need" && status !== "err" && status !== "unseen") continue;
-        const kind = status === "unseen" ? "ok" : status;
-        out.push({
-          id: s.id,
-          spaceId: sp.id,
-          kind,
-          ...NOTIF_META[kind],
-          title: s.name || "未命名会话",
-          at: s.updatedAt,
-          ...spaceLeaderAvatar(sp),
-        });
-      }
-    }
-  } else {
-    const wantBot = store.navMode === "bot";
-    for (const m of sortedMetas.value) {
-      if (Boolean(m.botId) !== wantBot || isArchived(m.id) || !hasConversationContent(m) || isRowDisabled(m)) continue;
-      const status = store.lives[m.id]?.status ?? m.status;
-      const outcome = store.turnOutcome[m.id];
-      const kind: PanelNotif["kind"] | null =
-        (m.pending ?? 0) > 0 ? "need" : status === "error" || outcome === "error" ? "err" : outcome === "unseen" ? "ok" : null;
-      if (!kind) continue;
-      const bot = wantBot ? botById(m.botId) : undefined;
-      out.push({
-        id: m.id,
-        kind,
-        ...NOTIF_META[kind],
-        title: m.title || "新对话",
-        at: m.updatedAt,
-        ...(bot
-          ? { avatar: bot.avatar || "", avatarName: bot.name }
-          : { agentId: m.agentId, agentName: m.agentName }),
-      });
-    }
-  }
-  return out.sort((a, b) => b.at - a.at).slice(0, 12);
-});
-
-function openNotif(n: PanelNotif) {
-  bellOpen.value = false;
-  if (n.spaceId) void selectSpaceSession(n.spaceId, n.id);
-  else void select(n.id);
-}
-
-function markAllNotifsRead() {
-  for (const [id, outcome] of Object.entries(store.turnOutcome)) {
-    if (outcome === "unseen") store.turnOutcome[id] = "done";
-  }
-  for (const [id, outcome] of Object.entries(store.spaceOutcome)) {
-    if (outcome === "unseen") store.spaceOutcome[id] = "done";
-  }
-  bellOpen.value = false;
 }
 
 const groupMode = computed<"time" | "project">(() =>
@@ -1630,7 +1544,6 @@ watch(
   () => store.navMode,
   () => {
     if (selecting.value) exitSelectMode();
-    bellOpen.value = false;
   },
 );
 
@@ -2429,42 +2342,6 @@ watch(
           </Button>
         </Tooltip>
 
-        <Popover
-          v-if="store.settings?.notifyInApp !== false"
-          v-model:open="bellOpen"
-          trigger="click"
-          placement="bottomRight"
-          :arrow="false"
-        >
-          <template #content>
-            <div class="xc-notifs">
-              <div class="xc-notifs-title">通知</div>
-              <div v-if="!panelNotifs.length" class="xc-notifs-empty">没有新通知</div>
-              <button
-                v-for="n in panelNotifs"
-                :key="n.id"
-                type="button"
-                class="xc-ntf"
-                @click="openNotif(n)"
-              >
-                <span class="xc-ntf-ic">
-                  <ProviderIcon v-if="n.agentId" :id="n.agentId" :name="n.agentName" :size="13" />
-                  <BotAvatar v-else :avatar="n.avatar" :name="n.avatarName" :size="16" :halo="false" />
-                </span>
-                <span class="xc-ntf-t">{{ n.title }}</span>
-                <span class="xc-ntf-st" :class="n.kind"><i class="xc-ntf-dot" />{{ n.status }}</span>
-                <span class="xc-ntf-time mono">{{ ago(n.at) }}</span>
-              </button>
-              <div class="xc-notifs-div" />
-              <button type="button" class="xc-notifs-action" @click="markAllNotifsRead">全部标为已读</button>
-            </div>
-          </template>
-          <Button type="text" class="xc-conv-tb" aria-label="通知">
-            <Icon icon="lucide:bell" :width="15" :height="15" />
-            <span v-if="panelNotifs.length" class="xc-conv-badge">{{ panelNotifs.length }}</span>
-          </Button>
-        </Popover>
-
         <Tooltip :title="showArchived ? '返回对话' : '归档'" :mouse-enter-delay="0.3">
           <Button
             type="text"
@@ -2704,42 +2581,6 @@ watch(
           </Button>
         </Tooltip>
 
-        <Popover
-          v-if="store.settings?.notifyInApp !== false"
-          v-model:open="bellOpen"
-          trigger="click"
-          placement="bottomRight"
-          :arrow="false"
-        >
-          <template #content>
-            <div class="xc-notifs">
-              <div class="xc-notifs-title">通知</div>
-              <div v-if="!panelNotifs.length" class="xc-notifs-empty">没有新通知</div>
-              <button
-                v-for="n in panelNotifs"
-                :key="n.id"
-                type="button"
-                class="xc-ntf"
-                @click="openNotif(n)"
-              >
-                <span class="xc-ntf-ic">
-                  <ProviderIcon v-if="n.agentId" :id="n.agentId" :name="n.agentName" :size="13" />
-                  <BotAvatar v-else :avatar="n.avatar" :name="n.avatarName" :size="16" :halo="false" />
-                </span>
-                <span class="xc-ntf-t">{{ n.title }}</span>
-                <span class="xc-ntf-st" :class="n.kind"><i class="xc-ntf-dot" />{{ n.status }}</span>
-                <span class="xc-ntf-time mono">{{ ago(n.at) }}</span>
-              </button>
-              <div class="xc-notifs-div" />
-              <button type="button" class="xc-notifs-action" @click="markAllNotifsRead">全部标为已读</button>
-            </div>
-          </template>
-          <Button type="text" class="xc-conv-tb" aria-label="通知">
-            <Icon icon="lucide:bell" :width="15" :height="15" />
-            <span v-if="panelNotifs.length" class="xc-conv-badge">{{ panelNotifs.length }}</span>
-          </Button>
-        </Popover>
-
         <Tooltip :title="showArchivedBots ? '返回 Bot' : '归档'" :mouse-enter-delay="0.3">
           <Button
             type="text"
@@ -2879,42 +2720,6 @@ watch(
             <Icon icon="lucide:search" :width="15" :height="15" />
           </Button>
         </Tooltip>
-
-        <Popover
-          v-if="store.settings?.notifyInApp !== false"
-          v-model:open="bellOpen"
-          trigger="click"
-          placement="bottomRight"
-          :arrow="false"
-        >
-          <template #content>
-            <div class="xc-notifs">
-              <div class="xc-notifs-title">通知</div>
-              <div v-if="!panelNotifs.length" class="xc-notifs-empty">没有新通知</div>
-              <button
-                v-for="n in panelNotifs"
-                :key="n.id"
-                type="button"
-                class="xc-ntf"
-                @click="openNotif(n)"
-              >
-                <span class="xc-ntf-ic">
-                  <ProviderIcon v-if="n.agentId" :id="n.agentId" :name="n.agentName" :size="13" />
-                  <BotAvatar v-else :avatar="n.avatar" :name="n.avatarName" :size="16" :halo="false" />
-                </span>
-                <span class="xc-ntf-t">{{ n.title }}</span>
-                <span class="xc-ntf-st" :class="n.kind"><i class="xc-ntf-dot" />{{ n.status }}</span>
-                <span class="xc-ntf-time mono">{{ ago(n.at) }}</span>
-              </button>
-              <div class="xc-notifs-div" />
-              <button type="button" class="xc-notifs-action" @click="markAllNotifsRead">全部标为已读</button>
-            </div>
-          </template>
-          <Button type="text" class="xc-conv-tb" aria-label="通知">
-            <Icon icon="lucide:bell" :width="15" :height="15" />
-            <span v-if="panelNotifs.length" class="xc-conv-badge">{{ panelNotifs.length }}</span>
-          </Button>
-        </Popover>
 
         <Tooltip :title="showArchivedSpaces ? '返回协作空间' : '归档'" :mouse-enter-delay="0.3">
           <Button
@@ -3299,6 +3104,46 @@ watch(
           </button>
         </Dropdown>
         <input id="avatar-file-input" type="file" accept="image/*" hidden @change="onAvatarPick" />
+
+        <Tooltip
+          v-if="store.settings?.notifyInApp !== false"
+          :title="
+            globalPendingCount > 0
+              ? `通知中心 · ${globalPendingCount} 项待审批`
+              : globalNotifCount > 0
+                ? `通知中心 · ${globalNotifCount} 条未读`
+                : '通知中心'
+          "
+          :mouse-enter-delay="0.35"
+        >
+          <button
+            type="button"
+            class="relative inline-grid place-items-center w-7 h-7 rounded-[8px] border border-solid bg-transparent cursor-pointer transition-all duration-140 ease-xc active:scale-[0.94] p-0"
+            :class="
+              store.notifPanelOpen
+                ? 'bg-active border-line-strong text-ink'
+                : globalPendingCount > 0
+                  ? 'border-transparent text-warn hover:bg-warn-soft hover:border-line'
+                  : 'border-transparent text-ink-3 hover:bg-hover hover:border-line hover:text-ink'
+            "
+            aria-label="通知中心"
+            :aria-pressed="store.notifPanelOpen"
+            @click="toggleNotifPanel()"
+          >
+            <Icon :icon="globalPendingCount > 0 ? 'lucide:bell-ring' : 'lucide:bell'" :width="15" :height="15" />
+            <span
+              v-if="globalNotifCount > 0"
+              class="absolute -top-[2px] -right-[2px] min-w-[14px] h-[14px] px-[3px] rounded-full text-[9.5px] font-mono leading-[14px] text-center fw-600"
+              :class="
+                globalPendingCount > 0
+                  ? 'bg-warn text-ink-inv'
+                  : 'bg-ink-solid text-ink-inv'
+              "
+            >
+              {{ globalNotifCount > 99 ? "99+" : globalNotifCount }}
+            </span>
+          </button>
+        </Tooltip>
 
         <span class="flex-1" />
 

@@ -13,20 +13,23 @@ import {
   ReloadOutlined,
   SettingOutlined,
 } from "@antdv-next/icons";
-import { Button, Dropdown, Input, Modal, Slider, Switch, Tag, Tooltip, message } from "antdv-next";
+import { Button, Dropdown, Input, Modal, Select, Skeleton, Slider, Switch, Tag, Tooltip, message } from "antdv-next";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { api } from "../api";
+import { creditOf, flattenModels, isFreeCredit, resolveModelLabel } from "../modelOptions";
 import { sendTestNotification } from "../notify";
 import {
   CHAT_WIDTH_DEFAULT,
   CHAT_WIDTH_MAX,
   CHAT_WIDTH_MIN,
   onAgentUpdate,
+  probeModels,
   refreshAgents,
+  refreshModels,
   saveSettings,
   store,
 } from "../store";
-import type { AgentUpdateChannel, AgentUpdateReport, AgentUpdateResult, CustomAgent, Settings } from "../types";
+import type { AgentUpdateChannel, AgentUpdateResult, CustomAgent, Settings } from "../types";
 import ProviderIcon from "./ProviderIcon.vue";
 import RemoteSettingsPane from "./RemoteSettingsPane.vue";
 
@@ -38,9 +41,11 @@ const local = ref<Settings | null>(null);
 const saving = ref(false);
 const editingCmd = ref<Record<string, boolean>>({});
 
-// Agent CLI updater state
-const updateReport = ref<AgentUpdateReport | null>(null);
-const inspectingUpdates = ref(false);
+// Agent CLI updater state (per-agent progressive inspection & update)
+const resultsById = ref<Record<string, AgentUpdateResult>>({});
+const reportWarnings = ref<string[]>([]);
+const inspectingAll = ref(false);
+const inspectingIds = ref<Record<string, boolean>>({});
 const upgradingAll = ref(false);
 const upgradingIds = ref<Record<string, boolean>>({});
 const installingIds = ref<Record<string, boolean>>({});
@@ -75,7 +80,7 @@ watch(
       store.themePreview = null;
       editingCmd.value = {};
       void refreshAgents();
-      if (tab.value === "updates" && !updateReport.value) {
+      if (tab.value === "updates" && inspectedCount.value === 0 && !inspectingAll.value) {
         void inspectUpdates();
       }
     } else if (!open) {
@@ -121,7 +126,7 @@ function onWidthSlide(value: number | number[]) {
 
 watch(tab, (next) => {
   store.settingsActiveTab = next;
-  if (props.open && next === "updates" && !updateReport.value && !inspectingUpdates.value) {
+  if (props.open && next === "updates" && inspectedCount.value === 0 && !inspectingAll.value) {
     void inspectUpdates();
   }
 });
@@ -142,16 +147,41 @@ const MANAGED_AGENT_SPECS = [
 
 const agents = computed(() => store.agents);
 const appLogo = `${import.meta.env.BASE_URL}favicon.svg`;
-const initialManagedAgents = computed(() =>
+const managedRows = computed(() =>
   MANAGED_AGENT_SPECS.map((spec) => {
     const known = store.agents.find((a) => a.id === spec.id);
-    return { id: spec.id, agent: known?.name || spec.agent };
+    const result = resultsById.value[spec.id] ?? null;
+    return {
+      id: spec.id,
+      agent: result?.agent || known?.name || spec.agent,
+      knownAvailable: Boolean(known?.available),
+      result,
+    };
   }),
 );
-const outdatedCount = computed(() => updateReport.value?.summary.outdated ?? 0);
-const failedCount = computed(() => updateReport.value?.summary.failed ?? 0);
+const inspectedCount = computed(() =>
+  MANAGED_AGENT_SPECS.reduce(
+    (acc, spec) => acc + (!inspectingIds.value[spec.id] && resultsById.value[spec.id] ? 1 : 0),
+    0,
+  ),
+);
+const agentOpVersion: Record<string, number> = {};
+function bumpAgentVersion(id: string): number {
+  const next = (agentOpVersion[id] ?? 0) + 1;
+  agentOpVersion[id] = next;
+  return next;
+}
+const inspectedResults = computed(() =>
+  MANAGED_AGENT_SPECS.map((s) => resultsById.value[s.id]).filter((r): r is AgentUpdateResult => Boolean(r)),
+);
+const outdatedCount = computed(() =>
+  inspectedResults.value.filter((r) => r.status === "outdated").length,
+);
+const failedCount = computed(() =>
+  inspectedResults.value.filter((r) => r.status === "failed").length,
+);
 const retryableResults = computed(() =>
-  (updateReport.value?.results ?? []).filter((r) => r.status === "outdated" || r.status === "failed"),
+  inspectedResults.value.filter((r) => r.status === "outdated" || r.status === "failed"),
 );
 const batchActionLabel = computed(() => {
   if (outdatedCount.value === 0 && failedCount.value > 0) return `重试失败 (${failedCount.value})`;
@@ -274,6 +304,17 @@ const unsubAgentUpdate = onAgentUpdate((p) => {
   }
   if (!p.result) return;
   const updated = p.result;
+  if (p.stage === "inspecting") {
+    if (isAgentUpdating(updated.id)) return;
+    patchReportResult(updated);
+    if (inspectingIds.value[updated.id]) {
+      inspectingIds.value = { ...inspectingIds.value, [updated.id]: false };
+    }
+    if (updated.status === "up-to-date" || updated.status === "ahead" || updated.status === "updated") {
+      delete store.agentUpdateLogsById[updated.id];
+    }
+    return;
+  }
   patchReportResult(updated);
   if (updated.status === "updated") {
     clearInstallLog(updated.id);
@@ -312,27 +353,79 @@ function footerNoteOf(r: AgentUpdateResult): string {
   return r.note;
 }
 
-async function inspectUpdates() {
-  if (inspectingUpdates.value) return;
-  inspectingUpdates.value = true;
+async function inspectOne(agentId: string) {
+  if (inspectingIds.value[agentId] || isAgentUpdating(agentId)) return;
+  const ver = bumpAgentVersion(agentId);
+  inspectingIds.value = { ...inspectingIds.value, [agentId]: true };
   try {
-    const report = await api.inspectAgentUpdates({ bump: miseBump.value });
-    updateReport.value = report;
-    installErrorById.value = {};
-    for (const r of report.results ?? []) {
-      if (r.status === "up-to-date" || r.status === "ahead" || r.status === "updated") {
-        delete store.agentUpdateLogsById[r.id];
+    const report = await api.inspectAgentUpdates({ only: [agentId], bump: miseBump.value });
+    if (agentOpVersion[agentId] !== ver) return;
+    const hit = report.results?.[0];
+    if (hit) {
+      patchReportResult(hit);
+      if (hit.status === "up-to-date" || hit.status === "ahead" || hit.status === "updated") {
+        clearInstallLog(hit.id);
       }
+    }
+    if (report.warnings?.length) {
+      reportWarnings.value = Array.from(new Set([...reportWarnings.value, ...report.warnings]));
     }
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e));
   } finally {
-    inspectingUpdates.value = false;
+    if (agentOpVersion[agentId] === ver) {
+      inspectingIds.value = { ...inspectingIds.value, [agentId]: false };
+    }
+  }
+}
+
+async function inspectUpdates() {
+  if (inspectingAll.value) return;
+  inspectingAll.value = true;
+  const snapVersions: Record<string, number> = {};
+  const nextInspecting: Record<string, boolean> = { ...inspectingIds.value };
+  for (const spec of MANAGED_AGENT_SPECS) {
+    if (!isAgentUpdating(spec.id) && !inspectingIds.value[spec.id]) {
+      snapVersions[spec.id] = bumpAgentVersion(spec.id);
+      nextInspecting[spec.id] = true;
+    }
+  }
+  inspectingIds.value = nextInspecting;
+  try {
+    const report = await api.inspectAgentUpdates({ bump: miseBump.value });
+    const merged = { ...resultsById.value };
+    const nextErrors = { ...installErrorById.value };
+    for (const r of report.results ?? []) {
+      const snap = snapVersions[r.id];
+      if (snap === undefined || agentOpVersion[r.id] !== snap || isAgentUpdating(r.id)) {
+        continue;
+      }
+      merged[r.id] = r;
+      delete nextErrors[r.id];
+      if (r.status === "up-to-date" || r.status === "ahead" || r.status === "updated") {
+        delete store.agentUpdateLogsById[r.id];
+      }
+    }
+    resultsById.value = merged;
+    installErrorById.value = nextErrors;
+    reportWarnings.value = report.warnings ?? [];
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  } finally {
+    inspectingAll.value = false;
+    const cleared = { ...inspectingIds.value };
+    for (const [id, snap] of Object.entries(snapVersions)) {
+      if (agentOpVersion[id] === snap) {
+        cleared[id] = false;
+      }
+    }
+    inspectingIds.value = cleared;
   }
 }
 
 async function upgradeOne(item: AgentUpdateResult) {
   if (upgradingIds.value[item.id] || upgradingAll.value) return;
+  bumpAgentVersion(item.id);
   upgradingIds.value = { ...upgradingIds.value, [item.id]: true };
   clearInstallLog(item.id);
   const started = Date.now();
@@ -350,15 +443,11 @@ async function upgradeOne(item: AgentUpdateResult) {
   try {
     const res = await api.upgradeAgents({ only: [item.id], bump: miseBump.value });
     const updated = res.results?.[0];
-    if (updated && updateReport.value) {
-      const nextResults = updateReport.value.results.map((r) => (r.id === updated.id ? updated : r));
-      updateReport.value = {
-        ...updateReport.value,
-        mise: res.mise ?? updateReport.value.mise,
-        results: nextResults,
-        summary: summarizeResults(nextResults),
-        warnings: res.warnings?.length ? res.warnings : updateReport.value.warnings,
-      };
+    if (updated) {
+      patchReportResult(updated);
+    }
+    if (res.warnings?.length) {
+      reportWarnings.value = Array.from(new Set([...reportWarnings.value, ...res.warnings]));
     }
     if (updated?.status === "updated") {
       message.success(`${item.agent} 已更新到 ${updated.current ?? updated.target ?? "最新版"}`);
@@ -390,6 +479,9 @@ async function upgradeOne(item: AgentUpdateResult) {
     const nextStarted = { ...opStartedAt.value };
     delete nextStarted[item.id];
     opStartedAt.value = nextStarted;
+    const nextLast = { ...lastLogAt.value };
+    delete nextLast[item.id];
+    lastLogAt.value = nextLast;
   }
 }
 
@@ -417,18 +509,13 @@ async function upgradeAll() {
   };
   try {
     const res = await api.upgradeAgents({ only: targetIds, bump: miseBump.value });
-    if (updateReport.value) {
-      const byId = new Map((res.results ?? []).map((r) => [r.id, r]));
-      const nextResults = updateReport.value.results.map((r) => byId.get(r.id) ?? r);
-      updateReport.value = {
-        ...updateReport.value,
-        mise: res.mise ?? updateReport.value.mise,
-        results: nextResults,
-        summary: summarizeResults(nextResults),
-        warnings: res.warnings?.length ? res.warnings : updateReport.value.warnings,
-      };
-    } else {
-      updateReport.value = res;
+    const merged = { ...resultsById.value };
+    for (const r of res.results ?? []) {
+      merged[r.id] = r;
+    }
+    resultsById.value = merged;
+    if (res.warnings?.length) {
+      reportWarnings.value = Array.from(new Set([...reportWarnings.value, ...res.warnings]));
     }
     for (const r of res.results ?? []) {
       if (r.status === "updated" || r.status === "up-to-date" || r.status === "ahead") {
@@ -458,19 +545,26 @@ async function upgradeAll() {
   } finally {
     upgradingAll.value = false;
     cancellingBatch.value = false;
-    for (const r of updateReport.value?.results ?? []) {
+    for (const r of Object.values(resultsById.value)) {
       if (!upgradingIds.value[r.id] && !installingIds.value[r.id] && !uninstallingIds.value[r.id]) {
         delete store.agentUpdateProgressById[r.id];
       }
     }
     const nextStarted = { ...opStartedAt.value };
     delete nextStarted.__batch__;
+    const nextLast = { ...lastLogAt.value };
     for (const id of Object.keys(nextStarted)) {
       if (!upgradingIds.value[id] && !installingIds.value[id] && !uninstallingIds.value[id]) {
         delete nextStarted[id];
       }
     }
+    for (const id of Object.keys(nextLast)) {
+      if (!upgradingIds.value[id] && !installingIds.value[id] && !uninstallingIds.value[id]) {
+        delete nextLast[id];
+      }
+    }
     opStartedAt.value = nextStarted;
+    lastLogAt.value = nextLast;
   }
 }
 
@@ -487,13 +581,7 @@ async function cancelBatchUpgrade() {
 }
 
 function patchReportResult(updated: AgentUpdateResult) {
-  if (!updateReport.value) return;
-  const nextResults = updateReport.value.results.map((r) => (r.id === updated.id ? updated : r));
-  updateReport.value = {
-    ...updateReport.value,
-    results: nextResults,
-    summary: summarizeResults(nextResults),
-  };
+  resultsById.value = { ...resultsById.value, [updated.id]: updated };
 }
 
 function installMenuFor(item: AgentUpdateResult) {
@@ -511,6 +599,7 @@ function installMenuFor(item: AgentUpdateResult) {
 
 async function installOne(item: AgentUpdateResult, channel: AgentUpdateChannel) {
   if (isAgentUpdating(item.id) || upgradingAll.value) return;
+  bumpAgentVersion(item.id);
   installingIds.value = { ...installingIds.value, [item.id]: true };
   clearInstallLog(item.id);
   const started = Date.now();
@@ -546,6 +635,9 @@ async function installOne(item: AgentUpdateResult, channel: AgentUpdateChannel) 
     const nextStarted = { ...opStartedAt.value };
     delete nextStarted[item.id];
     opStartedAt.value = nextStarted;
+    const nextLast = { ...lastLogAt.value };
+    delete nextLast[item.id];
+    lastLogAt.value = nextLast;
   }
 }
 
@@ -565,6 +657,7 @@ async function confirmUninstall() {
   const item = uninstallTarget.value;
   uninstallTarget.value = null;
   if (!item || isAgentUpdating(item.id) || upgradingAll.value) return;
+  bumpAgentVersion(item.id);
   uninstallingIds.value = { ...uninstallingIds.value, [item.id]: true };
   store.agentUpdateProgressById[item.id] = {
     stage: "uninstalling",
@@ -578,7 +671,13 @@ async function confirmUninstall() {
   try {
     const updated = await api.uninstallAgent(item.id);
     if (updated) patchReportResult(updated);
-    message.success(`${item.agent} 已卸载`);
+    if (updated && updated.status !== "not-installed") {
+      message.warning(
+        `${item.agent} 已从 ${channelText(item.channel)} 移除，但 PATH 上仍检测到其他安装（${updated.path || channelText(updated.channel)}）`,
+      );
+    } else {
+      message.success(`${item.agent} 已卸载`);
+    }
     void refreshAgents();
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e));
@@ -586,19 +685,6 @@ async function confirmUninstall() {
     uninstallingIds.value = { ...uninstallingIds.value, [item.id]: false };
     delete store.agentUpdateProgressById[item.id];
   }
-}
-
-function summarizeResults(results: AgentUpdateResult[]) {
-  const s = { total: results.length, updated: 0, upToDate: 0, outdated: 0, skipped: 0, notInstalled: 0, failed: 0 };
-  for (const r of results) {
-    if (r.status === "updated") s.updated++;
-    else if (r.status === "up-to-date" || r.status === "ahead") s.upToDate++;
-    else if (r.status === "outdated") s.outdated++;
-    else if (r.status === "skipped") s.skipped++;
-    else if (r.status === "not-installed") s.notInstalled++;
-    else if (r.status === "failed") s.failed++;
-  }
-  return s;
 }
 
 function statusText(status: AgentUpdateResult["status"]): string {
@@ -645,8 +731,24 @@ async function testNotify() {
 async function save() {
   if (!local.value) return;
   saving.value = true;
+  const prevAgents = store.settings?.agents ?? {};
+  const nextAgents = local.value.agents ?? {};
   try {
     await saveSettings({ ...local.value, bots: store.settings?.bots ?? [] });
+    // Clear cached model lists for any agent whose launch command/args/env changed.
+    const allIds = new Set([...Object.keys(prevAgents), ...Object.keys(nextAgents)]);
+    for (const id of allIds) {
+      const a = prevAgents[id];
+      const b = nextAgents[id];
+      if (
+        (a?.command ?? "") !== (b?.command ?? "") ||
+        JSON.stringify(a?.args ?? []) !== JSON.stringify(b?.args ?? []) ||
+        JSON.stringify(a?.env ?? {}) !== JSON.stringify(b?.env ?? {})
+      ) {
+        delete store.cachedModels[id];
+        delete store.probeErrors[id];
+      }
+    }
     store.themePreview = null;
     message.success("已保存");
     emit("update:open", false);
@@ -675,6 +777,82 @@ function setOverride(id: string, patch: Record<string, unknown>) {
 
 function toggleCmdEditor(id: string) {
   editingCmd.value[id] = !editingCmd.value[id];
+}
+
+// Per-agent default startup model for normal Chats (strictly isolated from Bots & Spaces).
+function modelOptionsFor(agentId: string) {
+  const cfg = store.cachedModels[agentId];
+  const opts = [
+    { value: "", label: "跟随 Agent 默认模型", credit: null as string | null },
+    ...flattenModels(cfg).map((m) => ({
+      value: m.value,
+      label: m.label,
+      credit: creditOf(m.description),
+    })),
+  ];
+  const cur = local.value?.chatModels?.[agentId]?.value ?? "";
+  if (cur && !opts.some((o) => o.value === cur)) {
+    opts.push({ value: cur, label: resolveModelLabel(cfg, cur), credit: null });
+  }
+  return opts;
+}
+
+function ensureModelsLoaded(agentId: string) {
+  const known = store.agents.find((a) => a.id === agentId);
+  if (!known?.available) return;
+  if (!store.cachedModels[agentId] && !store.probingModels[agentId]) {
+    void probeModels(agentId, "");
+  }
+}
+
+async function onRefreshAgentModels(agentId: string) {
+  try {
+    await refreshModels(agentId, "");
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  }
+}
+
+function setChatDefaultModel(agentId: string, value: string) {
+  if (!local.value) return;
+  const next = { ...(local.value.chatModels ?? {}) };
+  if (!value) {
+    delete next[agentId];
+  } else {
+    const configId = store.cachedModels[agentId]?.id || next[agentId]?.configId || "model";
+    next[agentId] = { configId, value };
+  }
+  local.value.chatModels = next;
+}
+
+// CodeBuddy China / International site selector (stored in agents.codebuddy.env).
+type CodeBuddySite = "auto" | "internal" | "intl";
+
+function codebuddySiteOf(): CodeBuddySite {
+  const env = overrideOf("codebuddy").env;
+  if (!env || !Object.prototype.hasOwnProperty.call(env, "CODEBUDDY_INTERNET_ENVIRONMENT")) {
+    return "auto";
+  }
+  const v = (env.CODEBUDDY_INTERNET_ENVIRONMENT ?? "").trim().toLowerCase();
+  return v === "internal" || v === "cn" || v === "china" ? "internal" : "intl";
+}
+
+function setCodebuddySite(site: CodeBuddySite) {
+  const prev = codebuddySiteOf();
+  const curEnv = { ...(overrideOf("codebuddy").env ?? {}) };
+  if (site === "auto") {
+    delete curEnv.CODEBUDDY_INTERNET_ENVIRONMENT;
+  } else if (site === "internal") {
+    curEnv.CODEBUDDY_INTERNET_ENVIRONMENT = "internal";
+  } else {
+    curEnv.CODEBUDDY_INTERNET_ENVIRONMENT = "";
+  }
+  setOverride("codebuddy", { env: curEnv });
+  if (prev !== site && local.value?.chatModels?.codebuddy) {
+    const nextModels = { ...local.value.chatModels };
+    delete nextModels.codebuddy;
+    local.value.chatModels = nextModels;
+  }
 }
 
 const navGroups = [
@@ -803,21 +981,30 @@ const activeNav = computed(() => {
           <!-- ACP Providers -->
           <div v-if="tab === 'agents'" class="flex flex-col gap-2.5">
             <div class="flex items-center justify-between gap-2">
-              <span class="text-[12px] text-ink-3">已安装且在 PATH 中的 Agent 可直接使用</span>
+              <span class="text-[11.5px] text-ink-3">默认启动模型仅作用于普通对话，不影响 Bot 与协作空间配置</span>
               <button
                 type="button"
-                class="inline-flex items-center gap-1 border-0 bg-transparent text-ink-2 cursor-pointer text-[12px] px-1.5 py-[2px] rounded-[6px] transition-colors duration-120 hover:bg-hover hover:text-ink"
+                class="inline-flex items-center gap-1 border-0 bg-transparent text-ink-2 cursor-pointer text-[12px] px-1.5 py-[2px] rounded-[6px] flex-none transition-colors duration-120 hover:bg-hover hover:text-ink"
                 @click="refreshAgents"
               >
                 <ReloadOutlined /> 重新检测
               </button>
             </div>
 
-          <div class="flex flex-col gap-[6px]">
+          <div v-if="agents.length === 0" class="flex flex-col gap-[7px]">
+            <div
+              v-for="n in 4"
+              :key="n"
+              class="border border-solid border-line rounded-[10px] px-3 py-2.5 bg-hover"
+            >
+              <Skeleton active :title="{ width: n % 2 === 0 ? '36%' : '42%' }" :paragraph="{ rows: 1, width: '72%' }" />
+            </div>
+          </div>
+          <div v-else class="flex flex-col gap-[7px]">
             <div
               v-for="a in agents"
               :key="a.id"
-              class="border border-solid border-line rounded-[10px] px-[10px] py-2 bg-hover transition-colors duration-140 hover:border-line-strong"
+              class="border border-solid border-line rounded-[10px] px-3 py-2.5 bg-hover transition-colors duration-140 hover:border-line-strong"
             >
               <div class="flex items-center gap-2">
                 <span class="w-6 h-6 rounded-[7px] bg-modal border border-solid border-line inline-flex items-center justify-center flex-none">
@@ -832,6 +1019,7 @@ const activeNav = computed(() => {
                 <span class="flex-1" />
                 <Tooltip v-if="!a.custom" title="自定义启动命令">
                   <button
+                    type="button"
                     class="inline-grid place-items-center w-6 h-6 border-0 p-0 rounded-[6px] cursor-pointer text-[12px] transition-colors duration-120"
                     :class="
                       editingCmd[a.id] || Boolean(overrideOf(a.id).command)
@@ -849,6 +1037,84 @@ const activeNav = computed(() => {
                   :checked="!overrideOf(a.id).disabled"
                   @change="(v: unknown) => setOverride(a.id, { disabled: !v })"
                 />
+              </div>
+
+              <!-- Per-agent startup model & CodeBuddy site config -->
+              <div
+                v-if="a.available || a.id === 'codebuddy' || Boolean(local?.chatModels?.[a.id]?.value)"
+                class="mt-2 pt-2 border-0 border-t border-dashed border-line flex flex-col gap-2"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-1 text-[11.5px] text-ink-2 flex-none">
+                    <span>默认启动模型</span>
+                    <Tooltip v-if="a.available" title="刷新该 Agent 的可用模型列表">
+                      <button
+                        type="button"
+                        class="inline-grid place-items-center w-5 h-5 border-0 p-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer transition-colors hover:bg-active hover:text-ink disabled:opacity-45 disabled:cursor-not-allowed"
+                        :disabled="Boolean(store.probingModels[a.id])"
+                        @click="onRefreshAgentModels(a.id)"
+                      >
+                        <ReloadOutlined :spin="Boolean(store.probingModels[a.id])" class="text-[11px]" />
+                      </button>
+                    </Tooltip>
+                  </div>
+                  <Select
+                    :value="local?.chatModels?.[a.id]?.value || ''"
+                    size="small"
+                    class="w-[230px]"
+                    :loading="Boolean(store.probingModels[a.id])"
+                    :options="modelOptionsFor(a.id)"
+                    placeholder="跟随 Agent 默认模型"
+                    @focus="ensureModelsLoaded(a.id)"
+                    @open-change="(open: boolean) => open && ensureModelsLoaded(a.id)"
+                    @change="(v: unknown) => setChatDefaultModel(a.id, String(v ?? ''))"
+                  >
+                    <template #optionRender="{ option }">
+                      <div class="flex items-center justify-between gap-2 min-w-0">
+                        <span class="truncate">{{ option.label }}</span>
+                        <span
+                          v-if="option.data?.credit"
+                          class="text-[10.5px] font-mono px-1 rounded flex-none"
+                          :class="isFreeCredit(option.data.credit) ? 'bg-ok-soft text-ok' : 'bg-hover text-ink-3'"
+                        >
+                          {{ isFreeCredit(option.data.credit) ? "免费" : option.data.credit }}
+                        </span>
+                      </div>
+                    </template>
+                  </Select>
+                </div>
+
+                <div v-if="a.id === 'codebuddy'" class="flex items-center justify-between gap-2">
+                  <Tooltip title="自动模式会读取终端环境变量与 ~/.codebuddy/settings.json；若无法自动区分国内站/国际站，可在此手动指定">
+                    <span class="text-[11.5px] text-ink-2 flex-none cursor-help">登录环境</span>
+                  </Tooltip>
+                  <div
+                    class="inline-flex items-center gap-[2px] p-[2px] rounded-[7px] bg-modal border border-solid border-line-strong"
+                    role="radiogroup"
+                    aria-label="CodeBuddy 登录环境"
+                  >
+                    <button
+                      v-for="opt in [
+                        { value: 'auto', label: '自动' },
+                        { value: 'internal', label: '国内站' },
+                        { value: 'intl', label: '国际站' },
+                      ]"
+                      :key="opt.value"
+                      type="button"
+                      role="radio"
+                      :aria-checked="codebuddySiteOf() === opt.value"
+                      class="h-[22px] px-2.5 border-0 rounded-[5px] text-[11.5px] cursor-pointer whitespace-nowrap transition-colors"
+                      :class="
+                        codebuddySiteOf() === opt.value
+                          ? 'bg-ink-solid text-ink-inv fw-560'
+                          : 'bg-transparent text-ink-2 hover:text-ink'
+                      "
+                      @click="setCodebuddySite(opt.value as CodeBuddySite)"
+                    >
+                      {{ opt.label }}
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div v-if="!a.custom && (editingCmd[a.id] || overrideOf(a.id).command)" class="mt-2">
@@ -893,29 +1159,38 @@ const activeNav = computed(() => {
             <section class="flex flex-col gap-2.5">
             <div class="flex items-center justify-between gap-2">
               <div class="min-w-0">
-                <div class="text-[13px] fw-550 text-ink">版本与安装</div>
-                <div class="text-[11.5px] text-ink-3 mt-[1px]">检测与同步本机 Agent CLI 版本</div>
+                <div class="flex items-center gap-2">
+                  <span class="text-[13px] fw-550 text-ink">版本与安装</span>
+                  <span
+                    v-if="inspectingAll"
+                    class="text-[11px] font-mono text-ink-3 px-1.5 py-[1px] rounded-full bg-hover border border-solid border-line"
+                  >
+                    已检测 {{ inspectedCount }}/{{ MANAGED_AGENT_SPECS.length }}
+                  </span>
+                </div>
+                <div class="text-[11.5px] text-ink-3 mt-[1px]">每个 Agent 独立检测与更新，检测完成即可直接操作</div>
               </div>
             <div class="inline-flex items-center gap-2 flex-none">
               <Tooltip title="开启后允许 mise upgrade --bump 改写全局 config.toml 中钉死的版本号">
                 <label class="inline-flex items-center gap-[5px] text-[11.5px] text-ink-3 cursor-pointer">
                   <span>mise bump</span>
-                  <Switch v-model:checked="miseBump" size="small" :disabled="inspectingUpdates || anyUpgrading" />
+                  <Switch v-model:checked="miseBump" size="small" :disabled="anyUpgrading" />
                 </label>
               </Tooltip>
               <button
-                class="inline-flex items-center gap-1 border-0 bg-transparent text-ink-2 cursor-pointer text-[12px] px-1 py-[2px] rounded-[6px] transition-colors duration-120 hover:not-disabled:bg-hover hover:not-disabled:text-ink disabled:opacity-50 disabled:cursor-not-allowed"
-                :disabled="inspectingUpdates || anyUpgrading"
+                type="button"
+                class="inline-flex items-center gap-1 border-0 bg-transparent text-ink-2 cursor-pointer text-[12px] px-1.5 py-[2px] rounded-[6px] transition-colors duration-120 hover:not-disabled:bg-hover hover:not-disabled:text-ink disabled:opacity-50 disabled:cursor-not-allowed"
+                :disabled="inspectingAll || anyUpgrading"
                 @click="inspectUpdates"
               >
-                <ReloadOutlined :spin="inspectingUpdates" /> 检查
+                <ReloadOutlined :spin="inspectingAll" /> 全部检测
               </button>
               <Button
                 v-if="retryableResults.length > 0"
                 size="small"
                 type="primary"
                 :loading="upgradingAll"
-                :disabled="inspectingUpdates || anyUpgrading"
+                :disabled="inspectingAll || anyUpgrading"
                 @click="upgradeAll"
               >
                 {{ batchActionLabel }}
@@ -953,66 +1228,40 @@ const activeNav = computed(() => {
             </div>
           </div>
 
-          <div v-if="!updateReport" class="flex flex-col gap-[6px]">
+          <div class="flex flex-col gap-[6px]">
             <div
-              v-for="item in initialManagedAgents"
-              :key="item.id"
-              class="border border-dashed border-line rounded-[10px] px-[10px] py-2 bg-hover opacity-62 pointer-events-none"
-              aria-disabled="true"
-            >
-              <div class="flex items-center gap-2">
-                <span class="w-6 h-6 rounded-[7px] bg-modal border border-solid border-line inline-flex items-center justify-center flex-none grayscale-[0.45] opacity-85">
-                  <ProviderIcon :id="item.id" :name="item.agent" :size="15" />
-                </span>
-                <span class="text-[13px] fw-550 text-ink">{{ item.agent }}</span>
-                <span
-                  class="inline-block w-[34px] h-4 rounded-full bg-[linear-gradient(90deg,var(--hover)_0%,var(--active)_50%,var(--hover)_100%)] bg-[length:200%_100%] animate-[xc-shimmer_1.8s_linear_infinite]"
-                  aria-hidden="true"
-                />
-                <span class="inline-flex items-center gap-[5px] text-[11.5px] text-ink-3">
-                  <i class="w-[5px] h-[5px] rounded-full bg-ink-3 opacity-65 animate-xc-pulse-fast" />
-                  <span>{{ inspectingUpdates ? "初始化检测中…" : "等待检测" }}</span>
-                </span>
-                <span class="flex-1" />
-                <span
-                  class="inline-block w-[52px] h-[14px] rounded-full bg-[linear-gradient(90deg,var(--hover)_0%,var(--active)_50%,var(--hover)_100%)] bg-[length:200%_100%] animate-[xc-shimmer_1.8s_linear_infinite]"
-                  aria-hidden="true"
-                />
-                <Button size="small" disabled class="min-w-[58px]">
-                  {{ inspectingUpdates ? "检测中" : "未检测" }}
-                </Button>
-              </div>
-            </div>
-          </div>
-
-          <div v-else class="flex flex-col gap-[6px]">
-            <div
-              v-for="r in updateReport.results"
-              :key="r.id"
+              v-for="row in managedRows"
+              :key="row.id"
               class="border border-solid rounded-[10px] px-[10px] py-2 bg-hover transition-colors duration-140 hover:border-line-strong"
-              :class="isAgentUpdating(r.id) ? 'border-line-strong' : 'border-line'"
+              :class="isAgentUpdating(row.id) ? 'border-line-strong' : 'border-line'"
             >
               <div class="flex items-center gap-2">
                 <span class="w-6 h-6 rounded-[7px] bg-modal border border-solid border-line inline-flex items-center justify-center flex-none">
-                  <ProviderIcon :id="r.id" :name="r.agent" :size="15" />
+                  <ProviderIcon :id="row.id" :name="row.agent" :size="15" />
                 </span>
-                <span class="text-[13px] fw-550 text-ink min-w-0 max-w-[200px] truncate">{{ r.agent }}</span>
-                <Tag v-if="r.channel" :bordered="false" class="m-0 text-[10.5px] leading-[18px] font-mono">
-                  {{ channelText(r.channel) }}
+                <span class="text-[13px] fw-550 text-ink min-w-0 max-w-[190px] truncate">{{ row.agent }}</span>
+                <Tag v-if="row.result?.channel" :bordered="false" class="m-0 text-[10.5px] leading-[18px] font-mono">
+                  {{ channelText(row.result.channel) }}
                 </Tag>
-                <span v-if="isAgentUpdating(r.id)" class="inline-flex items-center gap-[5px] text-[11.5px] text-ink-2">
+
+                <!-- Per-row status indicator -->
+                <span v-if="isAgentUpdating(row.id)" class="inline-flex items-center gap-[5px] text-[11.5px] text-ink-2">
                   <i class="w-[5px] h-[5px] rounded-full bg-ink-solid opacity-100 animate-[xc-pulse_1.2s_ease-in-out_infinite]" />
-                  {{ busyLabelOf(r.id) }}
+                  {{ busyLabelOf(row.id) }}
+                </span>
+                <span v-else-if="inspectingIds[row.id]" class="inline-flex items-center gap-[5px] text-[11.5px] text-ink-3">
+                  <i class="w-[5px] h-[5px] rounded-full bg-ink-3 opacity-70 animate-xc-pulse-fast" />
+                  检测中…
                 </span>
                 <span
-                  v-else
+                  v-else-if="row.result"
                   class="inline-flex items-center gap-[5px] text-[11.5px]"
                   :class="
-                    r.status === 'up-to-date' || r.status === 'ahead' || r.status === 'updated'
+                    row.result.status === 'up-to-date' || row.result.status === 'ahead' || row.result.status === 'updated'
                       ? 'text-ok'
-                      : r.status === 'outdated' || r.status === 'skipped'
+                      : row.result.status === 'outdated' || row.result.status === 'skipped'
                         ? 'text-warn'
-                        : r.status === 'failed'
+                        : row.result.status === 'failed'
                           ? 'text-err'
                           : 'text-ink-3'
                   "
@@ -1020,131 +1269,165 @@ const activeNav = computed(() => {
                   <i
                     class="w-[5px] h-[5px] rounded-full"
                     :class="
-                      r.status === 'up-to-date' || r.status === 'ahead' || r.status === 'updated'
+                      row.result.status === 'up-to-date' || row.result.status === 'ahead' || row.result.status === 'updated'
                         ? 'bg-ok opacity-100'
-                        : r.status === 'outdated' || r.status === 'skipped'
+                        : row.result.status === 'outdated' || row.result.status === 'skipped'
                           ? 'bg-warn opacity-100'
-                          : r.status === 'failed'
+                          : row.result.status === 'failed'
                             ? 'bg-err opacity-100'
                             : 'bg-ink-3 opacity-55'
                     "
                   />
-                  {{ statusText(r.status) }}
+                  {{ statusText(row.result.status) }}
                 </span>
-                <span class="flex-1" />
-                <span v-if="r.current" class="text-[11.5px] text-ink-2 whitespace-nowrap font-mono">
-                  {{ r.current }}
-                  <template v-if="r.target && r.target !== r.current"> → {{ r.target }}</template>
-                </span>
-                <Button
-                  v-if="r.status === 'outdated' || r.status === 'failed'"
-                  size="small"
-                  :type="r.status === 'failed' ? 'default' : 'primary'"
-                  :loading="Boolean(upgradingIds[r.id])"
-                  :disabled="upgradingAll || inspectingUpdates || isAgentUpdating(r.id)"
-                  @click="upgradeOne(r)"
+                <span
+                  v-else
+                  class="inline-flex items-center gap-[5px] text-[11.5px]"
+                  :class="row.knownAvailable ? 'text-ink-2' : 'text-ink-3'"
                 >
-                  {{ r.status === "failed" ? "重试" : "更新" }}
+                  <i class="w-[5px] h-[5px] rounded-full" :class="row.knownAvailable ? 'bg-ok opacity-80' : 'bg-ink-3 opacity-55'" />
+                  {{ row.knownAvailable ? "已安装 · 待检测" : "未检测" }}
+                </span>
+
+                <span class="flex-1" />
+                <span v-if="row.result?.current" class="text-[11.5px] text-ink-2 whitespace-nowrap font-mono">
+                  {{ row.result.current }}
+                  <template v-if="row.result.target && row.result.target !== row.result.current"> → {{ row.result.target }}</template>
+                </span>
+
+                <!-- Per-row independent inspect button -->
+                <Button
+                  v-if="!row.result"
+                  size="small"
+                  :loading="Boolean(inspectingIds[row.id])"
+                  :disabled="isAgentUpdating(row.id)"
+                  @click="inspectOne(row.id)"
+                >
+                  {{ inspectingIds[row.id] ? "检测中" : "检测" }}
                 </Button>
-                <template v-if="r.status === 'not-installed'">
-                  <Dropdown
-                    v-if="r.installChannels && r.installChannels.length > 1"
-                    :menu="installMenuFor(r)"
-                    :trigger="['click']"
-                    placement="bottomRight"
-                    :disabled="upgradingAll || inspectingUpdates || isAgentUpdating(r.id)"
-                  >
-                    <Button
-                      size="small"
-                      :loading="Boolean(installingIds[r.id])"
-                      :disabled="upgradingAll || inspectingUpdates"
-                    >
-                      {{ installErrorOf(r.id) ? "重试安装 ▾" : "安装 ▾" }}
-                    </Button>
-                  </Dropdown>
-                  <Button
-                    v-else-if="r.installChannels && r.installChannels.length === 1"
-                    size="small"
-                    :loading="Boolean(installingIds[r.id])"
-                    :disabled="upgradingAll || inspectingUpdates"
-                    @click="installOne(r, r.installChannels[0])"
-                  >
-                    {{ installErrorOf(r.id) ? "重试安装" : "安装" }} ({{ channelText(r.installChannels[0]) }})
-                  </Button>
-                  <Tooltip v-else title="未检测到可用的包管理器（mise / npm / pnpm / bun / brew）">
-                    <Button size="small" disabled>无可用环境</Button>
-                  </Tooltip>
-                </template>
-                <Tooltip v-if="r.canUninstall" :title="`通过 ${channelText(r.channel)} 卸载`">
+                <Tooltip v-else title="重新检测此 Agent">
                   <button
-                    class="inline-grid place-items-center w-6 h-6 border-0 p-0 rounded-[6px] bg-transparent text-ink-3 cursor-pointer text-[12px] transition-colors duration-120 hover:not-disabled:bg-err-soft hover:not-disabled:text-err disabled:opacity-40 disabled:cursor-not-allowed"
-                    :disabled="upgradingAll || inspectingUpdates || isAgentUpdating(r.id)"
-                    @click="uninstallTarget = r"
+                    type="button"
+                    class="inline-grid place-items-center w-6 h-6 border-0 p-0 rounded-[6px] bg-transparent text-ink-3 cursor-pointer text-[12px] transition-colors duration-120 hover:not-disabled:bg-active hover:not-disabled:text-ink disabled:opacity-40 disabled:cursor-not-allowed"
+                    :disabled="Boolean(inspectingIds[row.id]) || isAgentUpdating(row.id)"
+                    @click="inspectOne(row.id)"
                   >
-                    <DeleteOutlined />
+                    <ReloadOutlined :spin="Boolean(inspectingIds[row.id])" />
                   </button>
                 </Tooltip>
+
+                <template v-if="row.result">
+                  <Button
+                    v-if="row.result.status === 'outdated' || row.result.status === 'failed'"
+                    size="small"
+                    :type="row.result.status === 'failed' ? 'default' : 'primary'"
+                    :loading="Boolean(upgradingIds[row.id])"
+                    :disabled="upgradingAll || Boolean(inspectingIds[row.id]) || isAgentUpdating(row.id)"
+                    @click="upgradeOne(row.result)"
+                  >
+                    {{ row.result.status === "failed" ? "重试" : "更新" }}
+                  </Button>
+                  <template v-if="row.result.status === 'not-installed'">
+                    <Dropdown
+                      v-if="row.result.installChannels && row.result.installChannels.length > 1"
+                      :menu="installMenuFor(row.result)"
+                      :trigger="['click']"
+                      placement="bottomRight"
+                      :disabled="upgradingAll || Boolean(inspectingIds[row.id]) || isAgentUpdating(row.id)"
+                    >
+                      <Button
+                        size="small"
+                        :loading="Boolean(installingIds[row.id])"
+                        :disabled="upgradingAll || Boolean(inspectingIds[row.id])"
+                      >
+                        {{ installErrorOf(row.id) ? "重试安装 ▾" : "安装 ▾" }}
+                      </Button>
+                    </Dropdown>
+                    <Button
+                      v-else-if="row.result.installChannels && row.result.installChannels.length === 1"
+                      size="small"
+                      :loading="Boolean(installingIds[row.id])"
+                      :disabled="upgradingAll || Boolean(inspectingIds[row.id]) || isAgentUpdating(row.id)"
+                      @click="installOne(row.result, row.result.installChannels[0])"
+                    >
+                      {{ installErrorOf(row.id) ? "重试安装" : "安装" }} ({{ channelText(row.result.installChannels[0]) }})
+                    </Button>
+                    <Tooltip v-else title="未检测到可用的包管理器（mise / npm / pnpm / bun / brew）">
+                      <Button size="small" disabled>无可用环境</Button>
+                    </Tooltip>
+                  </template>
+                  <Tooltip v-if="row.result.canUninstall" :title="`通过 ${channelText(row.result.channel)} 卸载`">
+                    <button
+                      type="button"
+                      class="inline-grid place-items-center w-6 h-6 border-0 p-0 rounded-[6px] bg-transparent text-ink-3 cursor-pointer text-[12px] transition-colors duration-120 hover:not-disabled:bg-err-soft hover:not-disabled:text-err disabled:opacity-40 disabled:cursor-not-allowed"
+                      :disabled="upgradingAll || Boolean(inspectingIds[row.id]) || isAgentUpdating(row.id)"
+                      @click="uninstallTarget = row.result"
+                    >
+                      <DeleteOutlined />
+                    </button>
+                  </Tooltip>
+                </template>
               </div>
 
-              <div v-if="isAgentUpdating(r.id)" class="mt-[7px] pt-[6px] border-0 border-t border-dashed border-line flex flex-col gap-[5px]">
+              <div v-if="isAgentUpdating(row.id)" class="mt-[7px] pt-[6px] border-0 border-t border-dashed border-line flex flex-col gap-[5px]">
                 <div class="flex items-center justify-between gap-2 text-[11px]">
                   <span class="text-ink-2 truncate">
-                    {{ progressOf(r.id)?.message || "正在处理…" }}
-                    <span v-if="isQuietDownloading(r.id)" class="text-ink-3">（大包下载/解压中，请稍候…）</span>
+                    {{ progressOf(row.id)?.message || "正在处理…" }}
+                    <span v-if="isQuietDownloading(row.id)" class="text-ink-3">（大包下载/解压中，请稍候…）</span>
                   </span>
                   <div class="inline-flex items-center gap-2 flex-none">
-                    <span v-if="opStartedAt[r.id]" class="text-ink-3 font-mono">
-                      已用时 {{ formatElapsed(opStartedAt[r.id]) }}
+                    <span v-if="opStartedAt[row.id]" class="text-ink-3 font-mono">
+                      已用时 {{ formatElapsed(opStartedAt[row.id]) }}
                     </span>
-                    <span v-if="!isIndeterminateStage(r.id)" class="text-ink-3 font-mono">
-                      {{ progressOf(r.id)?.percent ?? 12 }}%
+                    <span v-if="!isIndeterminateStage(row.id)" class="text-ink-3 font-mono">
+                      {{ progressOf(row.id)?.percent ?? 12 }}%
                     </span>
                     <button
-                      v-if="canCancelRow(r.id)"
+                      v-if="canCancelRow(row.id)"
                       type="button"
                       class="flex-none border-0 bg-transparent p-0 text-[11px] text-ink-3 cursor-pointer transition-colors duration-120 hover:text-err disabled:opacity-50 disabled:cursor-not-allowed"
-                      :disabled="Boolean(cancellingIds[r.id])"
-                      @click="cancelInstall(r.id)"
+                      :disabled="Boolean(cancellingIds[row.id])"
+                      @click="cancelInstall(row.id)"
                     >
-                      {{ cancellingIds[r.id] ? "取消中…" : "取消" }}
+                      {{ cancellingIds[row.id] ? "取消中…" : "取消" }}
                     </button>
                   </div>
                 </div>
                 <div class="h-[3.5px] rounded-full bg-hover overflow-hidden">
                   <div
-                    v-if="isIndeterminateStage(r.id)"
+                    v-if="isIndeterminateStage(row.id)"
                     class="h-full w-full rounded-full bg-[linear-gradient(90deg,transparent_0%,var(--ink)_45%,transparent_90%)] bg-[length:200%_100%] animate-[xc-shimmer_1.4s_linear_infinite]"
                   />
                   <div
                     v-else
                     class="h-full rounded-full bg-ink-solid transition-[width] duration-350 ease-xc"
-                    :style="{ width: `${Math.max(8, Math.min(100, progressOf(r.id)?.percent ?? 12))}%` }"
+                    :style="{ width: `${Math.max(8, Math.min(100, progressOf(row.id)?.percent ?? 12))}%` }"
                   />
                 </div>
               </div>
 
               <div
-                v-if="logsOf(r.id).length > 0 || installErrorOf(r.id)"
+                v-if="logsOf(row.id).length > 0 || installErrorOf(row.id)"
                 class="mt-[7px] rounded-[8px] border border-solid border-line bg-code-bg overflow-hidden"
               >
                 <div class="flex items-center justify-between gap-2 px-2 py-[5px] border-0 border-b border-solid border-line">
                   <span class="text-[10.5px] text-ink-3">
-                    执行日志<template v-if="logsOf(r.id).length > 0"> · {{ logsOf(r.id).length }} 行</template>
+                    执行日志<template v-if="logsOf(row.id).length > 0"> · {{ logsOf(row.id).length }} 行</template>
                   </span>
                   <div class="inline-flex items-center gap-2.5">
                     <button
-                      v-if="logsOf(r.id).length > 0"
+                      v-if="logsOf(row.id).length > 0"
                       type="button"
                       class="border-0 bg-transparent p-0 text-[10.5px] text-ink-3 cursor-pointer transition-colors duration-120 hover:text-ink"
-                      @click="copyLogs(r.id)"
+                      @click="copyLogs(row.id)"
                     >
                       复制
                     </button>
                     <button
-                      v-if="!isAgentUpdating(r.id)"
+                      v-if="!isAgentUpdating(row.id)"
                       type="button"
                       class="border-0 bg-transparent p-0 text-[10.5px] text-ink-3 cursor-pointer transition-colors duration-120 hover:text-ink"
-                      @click="clearInstallLog(r.id)"
+                      @click="clearInstallLog(row.id)"
                     >
                       清空
                     </button>
@@ -1152,7 +1435,7 @@ const activeNav = computed(() => {
                 </div>
                 <div class="max-h-[170px] overflow-auto px-2 py-1.5 flex flex-col-reverse selectable">
                   <div
-                    v-for="(line, idx) in reversedLogsOf(r.id)"
+                    v-for="(line, idx) in reversedLogsOf(row.id)"
                     :key="idx"
                     class="font-mono text-[11px] leading-[1.55] text-ink-2 whitespace-pre-wrap break-all"
                   >
@@ -1160,28 +1443,31 @@ const activeNav = computed(() => {
                   </div>
                 </div>
                 <div
-                  v-if="installErrorOf(r.id)"
+                  v-if="installErrorOf(row.id)"
                   class="px-2 py-1.5 border-0 border-t border-solid border-line text-[11px] text-err leading-[1.45] break-all selectable"
                 >
-                  {{ installErrorOf(r.id) }}
+                  {{ installErrorOf(row.id) }}
                 </div>
               </div>
 
-              <div v-if="footerNoteOf(r) || (r.shadowed && r.shadowed.length > 0)" class="mt-[6px] pt-[6px] border-0 border-t border-dashed border-line flex flex-col gap-[3px] text-[11.5px] text-ink-3 leading-[1.45]">
-                <div v-if="footerNoteOf(r)" :class="r.status === 'failed' ? 'text-err break-all selectable' : 'text-ink-2'">
-                  {{ footerNoteOf(r) }}
+              <div
+                v-if="row.result && (footerNoteOf(row.result) || (row.result.shadowed && row.result.shadowed.length > 0))"
+                class="mt-[6px] pt-[6px] border-0 border-t border-dashed border-line flex flex-col gap-[3px] text-[11.5px] text-ink-3 leading-[1.45]"
+              >
+                <div v-if="footerNoteOf(row.result)" :class="row.result.status === 'failed' ? 'text-err break-all selectable' : 'text-ink-2'">
+                  {{ footerNoteOf(row.result) }}
                 </div>
-                <div v-if="r.shadowed && r.shadowed.length > 0" class="text-ink-3 break-all">
-                  另检测到未生效安装：{{ r.shadowed.map((s) => `${s.channel} (${s.path})`).join("；") }}
+                <div v-if="row.result.shadowed && row.result.shadowed.length > 0" class="text-ink-3 break-all">
+                  另检测到未生效安装：{{ row.result.shadowed.map((s) => `${s.channel} (${s.path})`).join("；") }}
                 </div>
               </div>
             </div>
 
             <div
-              v-if="updateReport.warnings && updateReport.warnings.length > 0"
+              v-if="reportWarnings.length > 0"
               class="mt-1 px-[10px] py-2 rounded-[8px] bg-hover border border-solid border-line text-[11.5px] text-ink-3 flex flex-col gap-[2px]"
             >
-              <div v-for="(w, idx) in updateReport.warnings" :key="idx">{{ w }}</div>
+              <div v-for="(w, idx) in reportWarnings" :key="idx">{{ w }}</div>
             </div>
           </div>
             </section>
@@ -1611,6 +1897,10 @@ const activeNav = computed(() => {
           </div>
 
           <RemoteSettingsPane v-else-if="tab === 'remote' && local" :local="local" />
+          <div v-else-if="!local" class="flex flex-col gap-4 py-1">
+            <Skeleton active :title="{ width: '32%' }" :paragraph="{ rows: 3, width: ['90%', '76%', '62%'] }" />
+            <Skeleton active :title="{ width: '28%' }" :paragraph="{ rows: 2, width: ['84%', '68%'] }" />
+          </div>
         </div>
 
         <footer class="flex-none px-5 py-3 border-0 border-t border-solid border-line flex items-center justify-end gap-2 bg-modal">

@@ -129,20 +129,81 @@ type RemoteStatus struct {
 // Bot is a persistent agent persona with its own directory (SOUL.md & MEMORY.md)
 // that wakes on a schedule or manual dispatch in a fresh session.
 type Bot struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Description   string `json:"description,omitempty"` // short role / specialty summary for group rosters
-	Avatar        string `json:"avatar,omitempty"`      // emoji or local image data URL
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Description     string `json:"description,omitempty"` // short role / specialty summary for group rosters
+	Avatar          string `json:"avatar,omitempty"`      // emoji or local image data URL
 	AgentID         string `json:"agentId"`
 	ModelConfigID   string `json:"modelConfigId,omitempty"`
 	ModelValue      string `json:"modelValue,omitempty"`
 	ThoughtConfigID string `json:"thoughtConfigId,omitempty"`
 	ThoughtValue    string `json:"thoughtValue,omitempty"`
 	Schedule        string `json:"schedule,omitempty"` // "", "daily HH:MM", "every 30m", "every 2h"
-	Prompt        string `json:"prompt,omitempty"`
-	Enabled       bool   `json:"enabled"`
+	Prompt          string `json:"prompt,omitempty"`
+	Enabled         bool   `json:"enabled"`
 	// AutoAllow overrides Settings.AutoAllow for this bot when non-nil.
 	AutoAllow *bool `json:"autoAllow,omitempty"`
+}
+
+// ScheduledJob defines an independent recurring or one-shot task decoupled from Bot (1:N).
+type ScheduledJob struct {
+	ID                     string `json:"id"`
+	TargetType             string `json:"targetType,omitempty"` // "bot" (extensible to "space")
+	BotID                  string `json:"botId"`
+	Name                   string `json:"name"`
+	Enabled                bool   `json:"enabled"`
+	Schedule               string `json:"schedule"`           // "daily HH:MM" | "every 30m" | 5-field cron | "at <RFC3339>"
+	Timezone               string `json:"timezone,omitempty"` // optional IANA timezone; empty = local
+	Prompt                 string `json:"prompt"`
+	SessionPolicy          string `json:"sessionPolicy,omitempty"`    // "new_session" | "reuse_session"
+	MisfirePolicy          string `json:"misfirePolicy,omitempty"`    // "skip" | "run_once"
+	NotifyPolicy           string `json:"notifyPolicy,omitempty"`     // "on_error" | "always" | "never"
+	PermissionPolicy       string `json:"permissionPolicy,omitempty"` // "inherit" | "deny_and_abort"
+	TimeoutSec             int    `json:"timeoutSec,omitempty"`       // default 600s
+	MaxConsecutiveFailures int    `json:"maxConsecutiveFailures"`     // default 3; 0 = no auto-pause
+	NextRunAt              int64  `json:"nextRunAt,omitempty"`        // Unix ms; 0 when disabled or finished
+	LastRunAt              int64  `json:"lastRunAt,omitempty"`
+	LastStatus             string `json:"lastStatus,omitempty"` // "" | "running" | "ok" | "error" | "timeout" | "skipped_overlap"
+	LastError              string `json:"lastError,omitempty"`
+	LastConversationID     string `json:"lastConversationId,omitempty"`
+	ReuseConversationID    string `json:"reuseConversationId,omitempty"`
+	ConsecutiveFailures    int    `json:"consecutiveFailures,omitempty"`
+	AutoPaused             bool   `json:"autoPaused,omitempty"`
+	CreatedAt              int64  `json:"createdAt"`
+	UpdatedAt              int64  `json:"updatedAt"`
+}
+
+// ScheduledJobInput carries user-editable fields for creating or updating a ScheduledJob.
+type ScheduledJobInput struct {
+	ID                     string `json:"id,omitempty"`
+	TargetType             string `json:"targetType,omitempty"`
+	BotID                  string `json:"botId"`
+	Name                   string `json:"name"`
+	Enabled                bool   `json:"enabled"`
+	Schedule               string `json:"schedule"`
+	Timezone               string `json:"timezone,omitempty"`
+	Prompt                 string `json:"prompt"`
+	SessionPolicy          string `json:"sessionPolicy,omitempty"`
+	MisfirePolicy          string `json:"misfirePolicy,omitempty"`
+	NotifyPolicy           string `json:"notifyPolicy,omitempty"`
+	PermissionPolicy       string `json:"permissionPolicy,omitempty"`
+	TimeoutSec             int    `json:"timeoutSec,omitempty"`
+	MaxConsecutiveFailures *int   `json:"maxConsecutiveFailures,omitempty"`
+}
+
+// ScheduleRun records one execution attempt of a ScheduledJob.
+type ScheduleRun struct {
+	ID             string `json:"id"`
+	JobID          string `json:"jobId"`
+	BotID          string `json:"botId"`
+	Trigger        string `json:"trigger"` // "schedule" | "manual" | "misfire"
+	Status         string `json:"status"`  // "running" | "ok" | "error" | "timeout" | "skipped_overlap"
+	ConversationID string `json:"conversationId,omitempty"`
+	StartedAt      int64  `json:"startedAt"`
+	FinishedAt     int64  `json:"finishedAt,omitempty"`
+	DurationMs     int64  `json:"durationMs,omitempty"`
+	Error          string `json:"error,omitempty"`
+	Summary        string `json:"summary,omitempty"`
 }
 
 // SpaceMemberOverride lets a space customize a member bot's model and/or
@@ -237,21 +298,22 @@ type SpaceFiles struct {
 
 // SpaceMemberLive reports the live session state of one bot inside a space.
 type SpaceMemberLive struct {
-	BotID       string `json:"botId"`
-	BotName     string `json:"botName"`
-	AgentID      string `json:"agentId"`
-	AgentName    string `json:"agentName"`
-	Model        string `json:"model,omitempty"`
-	ModelValue   string `json:"modelValue,omitempty"`
-	Thought      string `json:"thought,omitempty"`
-	ThoughtValue string `json:"thoughtValue,omitempty"`
-	IsLead       bool   `json:"isLead"`
-	Status      string `json:"status"` // idle | connecting | ready | running | error
-	Error       string `json:"error,omitempty"`
-	Pending     int    `json:"pending,omitempty"`
-	Queued      int    `json:"queued,omitempty"` // invokes waiting in the member's queue
-	ActiveRunID string `json:"activeRunId,omitempty"`
-	Cancelling  bool   `json:"cancelling,omitempty"` // stop requested; clicking again force-kills session
+	BotID           string  `json:"botId"`
+	BotName         string  `json:"botName"`
+	AgentID         string  `json:"agentId"`
+	AgentName       string  `json:"agentName"`
+	Model           string  `json:"model,omitempty"`
+	ModelValue      string  `json:"modelValue,omitempty"`
+	Thought         string  `json:"thought,omitempty"`
+	ThoughtValue    string  `json:"thoughtValue,omitempty"`
+	IsLead          bool    `json:"isLead"`
+	Status          string  `json:"status"` // idle | connecting | ready | running | error
+	Error           string  `json:"error,omitempty"`
+	Pending         int     `json:"pending,omitempty"`
+	PendingRequests []Event `json:"pendingRequests,omitempty"`
+	Queued          int     `json:"queued,omitempty"` // invokes waiting in the member's queue
+	ActiveRunID     string  `json:"activeRunId,omitempty"`
+	Cancelling      bool    `json:"cancelling,omitempty"` // stop requested; clicking again force-kills session
 }
 
 // SpaceDispatchEntry describes one proposed or active task assigned to a member.
@@ -434,21 +496,21 @@ type SpaceResumeResult struct {
 
 // SpaceDetail is a space with one session's paged transcript metadata and live member states.
 type SpaceDetail struct {
-	Space         Space                 `json:"space"`
-	Session       SpaceSession          `json:"session"`
-	Sessions      []SpaceSession        `json:"sessions"`
+	Space             Space                  `json:"space"`
+	Session           SpaceSession           `json:"session"`
+	Sessions          []SpaceSession         `json:"sessions"`
 	Members           []SpaceMemberLive      `json:"members"`
 	PendingDispatches []SpacePendingDispatch `json:"pendingDispatches,omitempty"`
 	QueuedTasks       []SpaceQueuedTask      `json:"queuedTasks,omitempty"`
 	Manifest          *SpaceSessionManifest  `json:"manifest,omitempty"`
-	IndexPage     *SpaceIndexPage       `json:"indexPage,omitempty"`
-	Items         []SpaceIndexItem      `json:"items,omitempty"`
-	LatestSeq     int64                 `json:"latestSeq"`
-	IndexHead     string                `json:"indexHead,omitempty"`
-	HasMore       bool                  `json:"hasMore"`
-	NextBeforeSeq int64                 `json:"nextBeforeSeq,omitempty"`
-	StorageState  SpaceStorageState     `json:"storageState,omitempty"`
-	Events        []Event               `json:"events,omitempty"` // legacy/failed compatibility only
+	IndexPage         *SpaceIndexPage        `json:"indexPage,omitempty"`
+	Items             []SpaceIndexItem       `json:"items,omitempty"`
+	LatestSeq         int64                  `json:"latestSeq"`
+	IndexHead         string                 `json:"indexHead,omitempty"`
+	HasMore           bool                   `json:"hasMore"`
+	NextBeforeSeq     int64                  `json:"nextBeforeSeq,omitempty"`
+	StorageState      SpaceStorageState      `json:"storageState,omitempty"`
+	Events            []Event                `json:"events,omitempty"` // legacy/failed compatibility only
 }
 
 // SpaceMemberState tracks per-member ACP session and lazy sync cursors on disk.
@@ -523,22 +585,24 @@ type preset struct {
 
 // Meta describes a conversation in the sidebar.
 type Meta struct {
-	ID             string `json:"id"`
-	Title          string `json:"title"`
-	TitleLocked    bool   `json:"titleLocked,omitempty"`
-	AgentID        string `json:"agentId"`
-	AgentName      string `json:"agentName"`
-	Cwd            string `json:"cwd"`
-	Worktree       bool   `json:"worktree,omitempty"`
-	WorktreeRepo   string `json:"worktreeRepo,omitempty"`
-	WorktreeBranch string `json:"worktreeBranch,omitempty"`
-	WorktreeBase   string `json:"worktreeBase,omitempty"`
-	BotID          string `json:"botId,omitempty"`
-	BotName        string `json:"botName,omitempty"`
-	CreatedAt      int64  `json:"createdAt"`
-	UpdatedAt      int64  `json:"updatedAt"`
-	Pinned         bool   `json:"pinned,omitempty"`
-	Archived       bool   `json:"archived,omitempty"`
+	ID              string `json:"id"`
+	Title           string `json:"title"`
+	TitleLocked     bool   `json:"titleLocked,omitempty"`
+	AgentID         string `json:"agentId"`
+	AgentName       string `json:"agentName"`
+	Cwd             string `json:"cwd"`
+	Worktree        bool   `json:"worktree,omitempty"`
+	WorktreeRepo    string `json:"worktreeRepo,omitempty"`
+	WorktreeBranch  string `json:"worktreeBranch,omitempty"`
+	WorktreeBase    string `json:"worktreeBase,omitempty"`
+	BotID           string `json:"botId,omitempty"`
+	BotName         string `json:"botName,omitempty"`
+	ScheduleJobID   string `json:"scheduleJobId,omitempty"`
+	ScheduleJobName string `json:"scheduleJobName,omitempty"`
+	CreatedAt       int64  `json:"createdAt"`
+	UpdatedAt       int64  `json:"updatedAt"`
+	Pinned          bool   `json:"pinned,omitempty"`
+	Archived        bool   `json:"archived,omitempty"`
 	// AcpSessionID is the agent's own session id, to resume with session/load.
 	AcpSessionID string `json:"acpSessionId,omitempty"`
 	// ModelConfigID/ModelValue remember the model picked for this conversation.
@@ -579,16 +643,35 @@ type Conversation struct {
 
 // LiveState is what the connected agent session offers right now.
 type LiveState struct {
-	Status        string        `json:"status"`
-	Error         string        `json:"error,omitempty"`
-	AgentInfo     *AgentVersion `json:"agentInfo"`
-	Capabilities  Capabilities  `json:"capabilities"`
-	Modes         *Modes        `json:"modes"`
-	ConfigOptions []any         `json:"configOptions"`
-	Commands      []Command     `json:"commands"`
-	Usage         Event         `json:"usage,omitempty"`
-	Resumed       bool          `json:"resumed"`
-	TurnStartedAt int64         `json:"turnStartedAt,omitempty"`
+	Status          string        `json:"status"`
+	Error           string        `json:"error,omitempty"`
+	AgentInfo       *AgentVersion `json:"agentInfo"`
+	Capabilities    Capabilities  `json:"capabilities"`
+	Modes           *Modes        `json:"modes"`
+	ConfigOptions   []any         `json:"configOptions"`
+	Commands        []Command     `json:"commands"`
+	Usage           Event         `json:"usage,omitempty"`
+	Resumed         bool          `json:"resumed"`
+	TurnStartedAt   int64         `json:"turnStartedAt,omitempty"`
+	PendingRequests []Event       `json:"pendingRequests,omitempty"`
+}
+
+// PendingPermission is a snapshot of an unresolved permission_request across
+// Chat, Bot, or Space sessions, delivered in Bootstrap so the global
+// notification panel can display and approve requests without opening each
+// conversation first.
+type PendingPermission struct {
+	Scope          string `json:"scope"` // "chat" | "bot" | "space"
+	ConversationID string `json:"conversationId,omitempty"`
+	SpaceID        string `json:"spaceId,omitempty"`
+	SessionID      string `json:"sessionId,omitempty"`
+	BotID          string `json:"botId,omitempty"`
+	BotName        string `json:"botName,omitempty"`
+	Title          string `json:"title,omitempty"`
+	AgentID        string `json:"agentId,omitempty"`
+	AgentName      string `json:"agentName,omitempty"`
+	RequestID      string `json:"requestId"`
+	Event          Event  `json:"event"`
 }
 
 type AgentVersion struct {
@@ -652,7 +735,7 @@ type SpaceSessionDone struct {
 
 // Push is what the host tells the pages, as the "push" event.
 type Push struct {
-	Kind                   string                 `json:"kind"` // events | live | meta | removed | focus | settings | agent_update | term_out | term_exit | space_events | space_meta | space_live | space_done | space_session_removed | space_removed | editor_open | editor_sync | remote_status
+	Kind                   string                 `json:"kind"` // events | live | meta | removed | focus | settings | agent_update | term_out | term_exit | space_events | space_meta | space_live | space_done | space_session_removed | space_removed | editor_open | editor_sync | remote_status | schedule_update
 	ConversationID         string                 `json:"conversationId,omitempty"`
 	Epoch                  string                 `json:"epoch,omitempty"`
 	Revision               uint64                 `json:"revision,omitempty"`
@@ -673,6 +756,8 @@ type Push struct {
 	EditorOpen             *EditorOpenRequest     `json:"editorOpen,omitempty"`
 	EditorSync             *EditorSyncEvent       `json:"editorSync,omitempty"`
 	RemoteStatus           *RemoteStatus          `json:"remoteStatus,omitempty"`
+	ScheduleJob            *ScheduledJob          `json:"scheduleJob,omitempty"`
+	ScheduleRemovedID      string                 `json:"scheduleRemovedId,omitempty"`
 }
 
 // EditorOpenRequest asks the detached desktop editor window to open or focus a file tab.
@@ -769,17 +854,19 @@ type TermExit struct {
 
 // Bootstrap is everything the page needs to draw its first frame.
 type Bootstrap struct {
-	Version       string      `json:"version"`
-	Platform      string      `json:"platform"`
-	Mode          string      `json:"mode"` // desktop | web
-	Hostname      string      `json:"hostname,omitempty"`
-	Home          string      `json:"home"`
-	Settings      Settings    `json:"settings"`
-	Agents        []AgentInfo `json:"agents"`
-	Conversations []Meta      `json:"conversations"`
-	Spaces        []Space     `json:"spaces"`
-	NodeVersion   string      `json:"nodeVersion"`
-	NodeError     string      `json:"nodeError,omitempty"`
+	Version            string              `json:"version"`
+	Platform           string              `json:"platform"`
+	Mode               string              `json:"mode"` // desktop | web
+	Hostname           string              `json:"hostname,omitempty"`
+	Home               string              `json:"home"`
+	Settings           Settings            `json:"settings"`
+	Agents             []AgentInfo         `json:"agents"`
+	Conversations      []Meta              `json:"conversations"`
+	Spaces             []Space             `json:"spaces"`
+	Schedules          []ScheduledJob      `json:"schedules"`
+	PendingPermissions []PendingPermission `json:"pendingPermissions,omitempty"`
+	NodeVersion        string              `json:"nodeVersion"`
+	NodeError          string              `json:"nodeError,omitempty"`
 }
 
 // DirListing is one directory of the folder picker.

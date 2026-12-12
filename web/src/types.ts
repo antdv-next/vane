@@ -33,6 +33,70 @@ export interface Bot {
   autoAllow?: boolean | null;
 }
 
+export type ScheduleSessionPolicy = "new_session" | "reuse_session";
+export type ScheduleMisfirePolicy = "skip" | "run_once";
+export type ScheduleNotifyPolicy = "on_error" | "always" | "never";
+export type SchedulePermissionPolicy = "inherit" | "deny_and_abort";
+export type ScheduleRunStatus = "" | "running" | "ok" | "error" | "timeout" | "skipped_overlap" | "cancelled";
+
+export interface ScheduledJob {
+  id: string;
+  targetType?: "bot" | "space";
+  botId: string;
+  name: string;
+  enabled: boolean;
+  schedule: string;
+  timezone?: string;
+  prompt: string;
+  sessionPolicy?: ScheduleSessionPolicy;
+  misfirePolicy?: ScheduleMisfirePolicy;
+  notifyPolicy?: ScheduleNotifyPolicy;
+  permissionPolicy?: SchedulePermissionPolicy;
+  timeoutSec?: number;
+  maxConsecutiveFailures: number;
+  nextRunAt?: number;
+  lastRunAt?: number;
+  lastStatus?: ScheduleRunStatus;
+  lastError?: string;
+  lastConversationId?: string;
+  reuseConversationId?: string;
+  consecutiveFailures?: number;
+  autoPaused?: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ScheduledJobInput {
+  id?: string;
+  targetType?: "bot" | "space";
+  botId: string;
+  name: string;
+  enabled: boolean;
+  schedule: string;
+  timezone?: string;
+  prompt: string;
+  sessionPolicy?: ScheduleSessionPolicy;
+  misfirePolicy?: ScheduleMisfirePolicy;
+  notifyPolicy?: ScheduleNotifyPolicy;
+  permissionPolicy?: SchedulePermissionPolicy;
+  timeoutSec?: number;
+  maxConsecutiveFailures?: number;
+}
+
+export interface ScheduleRun {
+  id: string;
+  jobId: string;
+  botId: string;
+  trigger: "schedule" | "manual" | "misfire";
+  status: Exclude<ScheduleRunStatus, "">;
+  conversationId?: string;
+  startedAt: number;
+  finishedAt?: number;
+  durationMs?: number;
+  error?: string;
+  summary?: string;
+}
+
 export interface SpaceMemberOverride {
   modelConfigId?: string;
   modelValue?: string;
@@ -124,6 +188,7 @@ export interface SpaceMemberLive {
   status: Status;
   error?: string;
   pending?: number;
+  pendingRequests?: HostEvent[];
   queued?: number;
   activeRunId?: string;
   cancelling?: boolean;
@@ -513,6 +578,8 @@ export interface Meta {
   worktreeBase?: string;
   botId?: string;
   botName?: string;
+  scheduleJobId?: string;
+  scheduleJobName?: string;
   createdAt: number;
   updatedAt: number;
   pinned?: boolean;
@@ -573,6 +640,21 @@ export interface LiveState {
   usage?: Usage;
   resumed: boolean;
   turnStartedAt?: number;
+  pendingRequests?: HostEvent[];
+}
+
+export interface PendingPermission {
+  scope: "chat" | "bot" | "space";
+  conversationId?: string;
+  spaceId?: string;
+  sessionId?: string;
+  botId?: string;
+  botName?: string;
+  title?: string;
+  agentId?: string;
+  agentName?: string;
+  requestId: string;
+  event: HostEvent;
 }
 
 export interface SkillInfo {
@@ -673,6 +755,8 @@ export interface Bootstrap {
   agents: AgentInfo[];
   conversations: Meta[] | null;
   spaces?: Space[] | null;
+  schedules?: ScheduledJob[] | null;
+  pendingPermissions?: PendingPermission[] | null;
   nodeVersion: string;
   nodeError?: string;
 }
@@ -837,7 +921,8 @@ export type Push =
   | { kind: "space_removed"; spaceId: string }
   | { kind: "editor_open"; editorOpen: EditorOpenRequest }
   | { kind: "editor_sync"; editorSync: EditorSyncEvent }
-  | { kind: "remote_status"; remoteStatus: RemoteStatus };
+  | { kind: "remote_status"; remoteStatus: RemoteStatus }
+  | { kind: "schedule_update"; scheduleJob?: ScheduledJob; scheduleRemovedId?: string };
 
 export type AgentUpdateChannel = "mise" | "npm" | "bun" | "pnpm" | "brew" | "native" | "unknown";
 

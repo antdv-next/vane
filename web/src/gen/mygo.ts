@@ -148,6 +148,8 @@ export interface Bootstrap {
   agents: AgentInfo[];
   conversations: Meta[];
   spaces: Space[];
+  schedules: ScheduledJob[];
+  pendingPermissions?: PendingPermission[];
   nodeVersion: string;
   nodeError?: string;
 }
@@ -271,6 +273,21 @@ export interface LiveState {
   usage?: Record<string, unknown>;
   resumed: boolean;
   turnStartedAt?: number;
+  pendingRequests?: Record<string, unknown>[];
+}
+
+export interface PendingPermission {
+  scope: string;
+  conversationId?: string;
+  spaceId?: string;
+  sessionId?: string;
+  botId?: string;
+  botName?: string;
+  title?: string;
+  agentId?: string;
+  agentName?: string;
+  requestId: string;
+  event: Record<string, unknown>;
 }
 
 /** Meta describes a conversation in the sidebar. */
@@ -287,6 +304,8 @@ export interface Meta {
   worktreeBase?: string;
   botId?: string;
   botName?: string;
+  scheduleJobId?: string;
+  scheduleJobName?: string;
   createdAt: number;
   updatedAt: number;
   pinned?: boolean;
@@ -350,7 +369,7 @@ export interface PendingPair {
 
 /** Push is what the host tells the pages, as the "push" event. */
 export interface Push {
-  /** events | live | meta | removed | focus | settings | agent_update | term_out | term_exit | space_events | space_meta | space_live | space_done | space_session_removed | space_removed | editor_open | editor_sync | remote_status */
+  /** events | live | meta | removed | focus | settings | agent_update | term_out | term_exit | space_events | space_meta | space_live | space_done | space_session_removed | space_removed | editor_open | editor_sync | remote_status | schedule_update */
   kind: string;
   conversationId?: string;
   epoch?: string;
@@ -372,6 +391,8 @@ export interface Push {
   editorOpen?: EditorOpenRequest;
   editorSync?: EditorSyncEvent;
   remoteStatus?: RemoteStatus;
+  scheduleJob?: ScheduledJob;
+  scheduleRemovedId?: string;
 }
 
 /** RemoteEndpoint is one candidate network address a remote control client can reach this host through. */
@@ -443,6 +464,80 @@ export interface RemoteWebhook {
   onNeedYou: boolean;
   onTurnDone: boolean;
   includeDetails?: boolean;
+}
+
+/** ScheduleRun records one execution attempt of a ScheduledJob. */
+export interface ScheduleRun {
+  id: string;
+  jobId: string;
+  botId: string;
+  /** "schedule" | "manual" | "misfire" */
+  trigger: string;
+  /** "running" | "ok" | "error" | "timeout" | "skipped_overlap" */
+  status: string;
+  conversationId?: string;
+  startedAt: number;
+  finishedAt?: number;
+  durationMs?: number;
+  error?: string;
+  summary?: string;
+}
+
+/** ScheduledJob defines an independent recurring or one-shot task decoupled from Bot (1:N). */
+export interface ScheduledJob {
+  id: string;
+  /** "bot" (extensible to "space") */
+  targetType?: string;
+  botId: string;
+  name: string;
+  enabled: boolean;
+  /** "daily HH:MM" | "every 30m" | 5-field cron | "at <RFC3339>" */
+  schedule: string;
+  /** optional IANA timezone; empty = local */
+  timezone?: string;
+  prompt: string;
+  /** "new_session" | "reuse_session" */
+  sessionPolicy?: string;
+  /** "skip" | "run_once" */
+  misfirePolicy?: string;
+  /** "on_error" | "always" | "never" */
+  notifyPolicy?: string;
+  /** "inherit" | "deny_and_abort" */
+  permissionPolicy?: string;
+  /** default 600s */
+  timeoutSec?: number;
+  /** default 3; 0 = no auto-pause */
+  maxConsecutiveFailures: number;
+  /** Unix ms; 0 when disabled or finished */
+  nextRunAt?: number;
+  lastRunAt?: number;
+  /** "" | "running" | "ok" | "error" | "timeout" | "skipped_overlap" */
+  lastStatus?: string;
+  lastError?: string;
+  lastConversationId?: string;
+  reuseConversationId?: string;
+  consecutiveFailures?: number;
+  autoPaused?: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** ScheduledJobInput carries user-editable fields for creating or updating a ScheduledJob. */
+export interface ScheduledJobInput {
+  id?: string;
+  targetType?: string;
+  botId: string;
+  name: string;
+  enabled: boolean;
+  schedule: string;
+  timezone?: string;
+  prompt: string;
+  sessionPolicy?: string;
+  misfirePolicy?: string;
+  notifyPolicy?: string;
+  permissionPolicy?: string;
+  timeoutSec?: number;
+  maxConsecutiveFailures?: number;
 }
 
 /** Settings are the user's preferences, stored in settings.json. */
@@ -675,6 +770,7 @@ export interface SpaceMemberLive {
   status: string;
   error?: string;
   pending?: number;
+  pendingRequests?: Record<string, unknown>[];
   /** invokes waiting in the member's queue */
   queued?: number;
   activeRunId?: string;
@@ -975,6 +1071,8 @@ export const Host = {
   createWorktree: bind<[string, string, string, string, boolean], Meta>("Host.CreateWorktree", (agentID: string, repoDir: string, baseBranch: string, branchName: string, detach: boolean) => [agentID, repoDir, baseBranch, branchName, detach]),
   /** Delete removes a conversation and ends its session. */
   delete: bind<[string], void>("Host.Delete", (id: string) => [id]),
+  /** DeleteSchedule deletes a scheduled job and its execution history. */
+  deleteSchedule: bind<[string], void>("Host.DeleteSchedule", (id: string) => [id]),
   /** DeleteSpace deletes a space, closes its member sessions, and removes its directory. */
   deleteSpace: bind<[string], void>("Host.DeleteSpace", (id: string) => [id]),
   /**
@@ -1029,7 +1127,8 @@ export const Host = {
   gitInfo: bind<[string], GitInfo>("Host.GitInfo", (path: string) => [path]),
   /**
    * InspectAgentUpdates checks installed coding agents, their install channels,
-   * and available updates without modifying anything on disk.
+   * and available updates without modifying anything on disk. Results stream
+   * progressively as agent_update pushes as each agent finishes.
    */
   inspectAgentUpdates: bind<[AgentUpdateOptions], AgentUpdateReport | null>("Host.InspectAgentUpdates", (opts: AgentUpdateOptions) => [opts]),
   /**
@@ -1045,6 +1144,10 @@ export const Host = {
   interruptSpace: bind<[string, string, Record<string, unknown>[]], void>("Host.InterruptSpace", (id: string, sessionID: string, blocks: Record<string, unknown>[]) => [id, sessionID, blocks]),
   /** ListDir lists the subdirectories of path, for the folder picker. */
   listDir: bind<[string], DirListing>("Host.ListDir", (path: string) => [path]),
+  /** ListScheduleRuns returns recent execution history records for a scheduled job. */
+  listScheduleRuns: bind<[string, number], ScheduleRun[]>("Host.ListScheduleRuns", (jobID: string, limit: number) => [jobID, limit]),
+  /** ListSchedules returns all scheduled jobs (or only those targeting botID when non-empty). */
+  listSchedules: bind<[string], ScheduledJob[]>("Host.ListSchedules", (botID: string) => [botID]),
   /** ListSkills returns local skills discovered in project and user skill directories. */
   listSkills: bind<[string], SkillInfo[]>("Host.ListSkills", (cwd: string) => [cwd]),
   listWorktrees: bind<[string], WorktreeInfo[]>("Host.ListWorktrees", (repoDir: string) => [repoDir]),
@@ -1126,8 +1229,12 @@ export const Host = {
   resumeSpaceStream: bind<[string, string, number], SpaceResumeResult>("Host.ResumeSpaceStream", (id: string, sessionID: string, afterSeq: number) => [id, sessionID, afterSeq]),
   /** Reveal shows a path in the file manager. */
   reveal: bind<[string], void>("Host.Reveal", (path: string) => [path]),
+  /** RunScheduleNow immediately triggers a scheduled job outside its normal schedule. */
+  runScheduleNow: bind<[string], ScheduleRun>("Host.RunScheduleNow", (id: string) => [id]),
   /** SaveBotFiles writes a bot's SOUL.md and MEMORY.md atomically to disk. */
   saveBotFiles: bind<[string, string, string], BotFiles>("Host.SaveBotFiles", (botID: string, soul: string, memory: string) => [botID, soul, memory]),
+  /** SaveSchedule creates or updates a scheduled job and persists it to schedules.json. */
+  saveSchedule: bind<[ScheduledJobInput], ScheduledJob>("Host.SaveSchedule", (in_: ScheduledJobInput) => [in_]),
   /** SaveSettings stores the settings and returns them as stored. */
   saveSettings: bind<[Settings], Settings>("Host.SaveSettings", (s: Settings) => [s]),
   /** SaveSpaceFiles saves edits to a space's SOUL.md and MEMORY.md. */
@@ -1167,6 +1274,8 @@ export const Host = {
   termResize: bind<[string, number, number], void>("Host.TermResize", (id: string, cols: number, rows: number) => [id, cols, rows]),
   /** TermWrite sends keyboard input to a running terminal session. */
   termWrite: bind<[string, string], void>("Host.TermWrite", (id: string, data: string) => [id, data]),
+  /** ToggleSchedule enables or disables a scheduled job. */
+  toggleSchedule: bind<[string, boolean], ScheduledJob>("Host.ToggleSchedule", (id: string, enabled: boolean) => [id, enabled]),
   /** UninstallAgent removes an installed agent via its detected original channel. */
   uninstallAgent: bind<[string], AgentUpdateResult | null>("Host.UninstallAgent", (agentID: string) => [agentID]),
   /** UpdateSpace updates a space's name, members, lead, directory, or permission policy and refreshes ROSTER.md. */

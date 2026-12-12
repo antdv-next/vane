@@ -104,30 +104,60 @@ func auInstall(
 	if err != nil {
 		return nil, err
 	}
+	if channel == auChannelMise && mise != nil && len(argv) > 0 {
+		argv[0] = mise.Bin
+	}
 
-	emit(AgentUpdateProgress{
-		Stage:     "installing",
-		AgentID:   spec.ID,
-		AgentName: spec.Name,
-		Completed: 0,
-		Total:     1,
-		Percent:   15,
-		Message:   fmt.Sprintf("正在通过 %s 安装 %s…", channel, spec.Name),
-		Line:      "$ " + strings.Join(argv, " "),
-	})
-
-	res := auRunCmdStream(ctx, env, home, auInstallTimeout, argv, func(line string) {
+	streamInstall := func(cmdArgv []string, note string) auRunResult {
+		if note != "" {
+			emit(AgentUpdateProgress{
+				Stage:     "installing",
+				AgentID:   spec.ID,
+				AgentName: spec.Name,
+				Completed: 0,
+				Total:     1,
+				Percent:   25,
+				Message:   note,
+				Line:      note,
+			})
+		}
 		emit(AgentUpdateProgress{
 			Stage:     "installing",
 			AgentID:   spec.ID,
 			AgentName: spec.Name,
 			Completed: 0,
 			Total:     1,
-			Percent:   40,
+			Percent:   15,
 			Message:   fmt.Sprintf("正在通过 %s 安装 %s…", channel, spec.Name),
-			Line:      line,
+			Line:      "$ " + strings.Join(cmdArgv, " "),
 		})
-	})
+		return auRunCmdStream(ctx, env, home, auInstallTimeout, cmdArgv, func(line string) {
+			emit(AgentUpdateProgress{
+				Stage:     "installing",
+				AgentID:   spec.ID,
+				AgentName: spec.Name,
+				Completed: 0,
+				Total:     1,
+				Percent:   40,
+				Message:   fmt.Sprintf("正在通过 %s 安装 %s…", channel, spec.Name),
+				Line:      line,
+			})
+		})
+	}
+
+	res := streamInstall(argv, "")
+	// mise @latest filters out prereleases (-rc / -alpha / -beta); packages like
+	// @deepseek-ai/dsh that only publish prereleases fail with "no versions found".
+	// Fall back to resolving the exact npm dist-tag `latest` version and installing it.
+	if res.Code != 0 && !res.Canceled && !res.TimedOut &&
+		channel == auChannelMise && spec.NpmPackage != "" &&
+		len(spec.MiseTools) > 0 && strings.HasPrefix(spec.MiseTools[0], "npm:") &&
+		strings.Contains(strings.ToLower(res.Stderr+"\n"+res.Stdout), "no versions found") {
+		if resolved := auFetchVersion(ctx, nil, spec.NpmPackage, "latest"); resolved != "" && auExactSemverRe.MatchString(resolved) {
+			retryArgv := []string{argv[0], "use", "-g", spec.MiseTools[0] + "@" + resolved}
+			res = streamInstall(retryArgv, fmt.Sprintf("mise @latest 未匹配到稳定版，改用 npm latest 预览版 %s 安装…", resolved))
+		}
+	}
 	switch {
 	case res.Canceled:
 		return nil, fmt.Errorf("已取消安装 %s", spec.Name)
@@ -181,8 +211,17 @@ func (h *Host) beginInstall(agentID string, cancel context.CancelFunc) bool {
 	}
 	h.installMu.Lock()
 	defer h.installMu.Unlock()
-	if _, busy := h.installs[key]; busy {
-		return false
+	if key == auBatchOpKey {
+		if len(h.installs) > 0 {
+			return false
+		}
+	} else {
+		if _, busy := h.installs[key]; busy {
+			return false
+		}
+		if _, batchBusy := h.installs[auBatchOpKey]; batchBusy {
+			return false
+		}
 	}
 	h.installs[key] = cancel
 	return true
@@ -261,7 +300,7 @@ func auUninstall(
 		Message:   fmt.Sprintf("正在识别 %s 的安装渠道…", spec.Name),
 	})
 
-	report, mise, err := auInspectWithEnv(ctx, env, AgentUpdateOptions{Only: []string{spec.ID}})
+	report, mise, err := auInspectWithEnv(ctx, env, AgentUpdateOptions{Only: []string{spec.ID}}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -291,10 +330,23 @@ func auUninstall(
 		if tool == "" {
 			tool = cur.Identity
 		}
-		// Remove from global mise config first, then uninstall installed versions.
-		_ = auRunCmd(ctx, env, home, 2*time.Minute, []string{"mise", "unuse", "-g", tool})
-		res = auRunCmd(ctx, env, home, 5*time.Minute, []string{"mise", "uninstall", tool})
-		if mise != nil {
+		runMise := func(timeout time.Duration, args ...string) auRunResult {
+			if mise != nil {
+				return mise.run(ctx, timeout, args...)
+			}
+			return auRunCmd(ctx, env, home, timeout, append([]string{"mise"}, args...))
+		}
+		// Remove from global mise config first, then remove all installed versions
+		// so `mise uninstall` does not skip after `unuse` clears the active version.
+		_ = runMise(2*time.Minute, "unuse", "-g", tool)
+		res = runMise(5*time.Minute, "uninstall", "--all", tool)
+		if res.Code != 0 && cur.Current != "" {
+			res = runMise(5*time.Minute, "uninstall", tool+"@"+cur.Current)
+		}
+		if res.Code != 0 {
+			res = runMise(5*time.Minute, "uninstall", tool)
+		}
+		if r := runMise(2*time.Minute, "reshim", "--force"); r.Code != 0 && mise != nil {
 			_ = mise.reshim(ctx)
 		}
 	case auChannelNpm:
@@ -303,18 +355,33 @@ func auUninstall(
 			pkg = cur.Identity
 		}
 		res = auRunCmd(ctx, env, home, 5*time.Minute, []string{"npm", "uninstall", "-g", pkg})
+		if res.Code == 0 && mise != nil {
+			if r := mise.run(ctx, 2*time.Minute, "reshim", "--force"); r.Code != 0 {
+				_ = mise.reshim(ctx)
+			}
+		}
 	case auChannelPnpm:
 		pkg := spec.NpmPackage
 		if pkg == "" {
 			pkg = cur.Identity
 		}
 		res = auRunCmd(ctx, env, home, 5*time.Minute, []string{"pnpm", "remove", "-g", pkg})
+		if res.Code == 0 && mise != nil {
+			if r := mise.run(ctx, 2*time.Minute, "reshim", "--force"); r.Code != 0 {
+				_ = mise.reshim(ctx)
+			}
+		}
 	case auChannelBun:
 		pkg := spec.NpmPackage
 		if pkg == "" {
 			pkg = cur.Identity
 		}
 		res = auRunCmd(ctx, env, home, 5*time.Minute, []string{"bun", "remove", "-g", pkg})
+		if res.Code == 0 && mise != nil {
+			if r := mise.run(ctx, 2*time.Minute, "reshim", "--force"); r.Code != 0 {
+				_ = mise.reshim(ctx)
+			}
+		}
 	case auChannelBrew:
 		if cur.brewKind == "cask" {
 			res = auRunCmd(ctx, env, home, 5*time.Minute, []string{"brew", "uninstall", "--cask", cur.Identity})

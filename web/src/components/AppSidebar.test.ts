@@ -11,6 +11,7 @@ vi.mock("../store", async () => {
     navMode: "chat" as "chat" | "bot" | "space",
     commandMenuOpen: false,
     settingsOpen: false,
+    notifPanelOpen: false,
     userAvatar: "",
     settings: { conversationGroupBy: "project", bots: [] as Bot[] },
     metas: {} as Record<string, Meta>,
@@ -29,6 +30,7 @@ vi.mock("../store", async () => {
     select: vi.fn(async (id: string | null) => { store.activeId = id; }),
     setNavMode: vi.fn((mode: "chat" | "bot" | "space") => { store.navMode = mode; }),
     hasTrafficLights: computed(() => false), isDark: computed(() => false), isMac: computed(() => false),
+    globalNotifCount: computed(() => 0), globalPendingCount: computed(() => 0), toggleNotifPanel: vi.fn(),
     archiveSpace: vi.fn(), archiveSpaceSession: vi.fn(), deleteSpace: vi.fn(), deleteSpaceSession: vi.fn(),
     newConversation: vi.fn(), newConversationInDir: vi.fn(), newSpaceSession: vi.fn(), openBotChat: vi.fn(),
     openBots: vi.fn(), openSpaceDialog: vi.fn(), pin: vi.fn(), pinSpace: vi.fn(), remove: vi.fn(),
@@ -930,36 +932,5 @@ describe("command menu and notifications", () => {
     expect(selectSpaceSession).toHaveBeenCalledWith("sp", "s1");
     pick(vm.commandActions, "act:new-space").onSelect?.();
     expect(openSpaceDialog).toHaveBeenCalledWith(null);
-  });
-
-  it("collects pending, failed and finished Bot sessions for the bell", () => {
-    store.navMode = "bot";
-    store.metas = {
-      need: meta("need", { botId: "bot", pending: 1, updatedAt: 3 }),
-      err: meta("err", { botId: "bot", updatedAt: 2 }),
-      done: meta("done", { botId: "bot", updatedAt: 1 }),
-    };
-    store.lives = { err: { status: "error" } } as never;
-    store.turnOutcome = { done: "unseen" };
-    const vm = mountSidebar();
-    expect(vm.panelNotifs.map((n) => [n.id, n.kind, n.status])).toEqual([
-      ["need", "need", "待确认"],
-      ["err", "err", "失败"],
-      ["done", "ok", "已完成"],
-    ]);
-
-    vm.markAllNotifsRead();
-    expect(store.turnOutcome.done).toBe("done");
-  });
-
-  it("opens a space session from its notification", () => {
-    store.navMode = "space";
-    store.spaces = { sp: space("sp", { sessions: [session("s1", { name: "Topic", updatedAt: 2 })] }) };
-    store.spaceOutcome = { s1: "unseen" };
-    const vm = mountSidebar();
-    expect(vm.panelNotifs.map((n) => [n.id, n.kind, n.status])).toEqual([["s1", "ok", "已完成"]]);
-
-    vm.openNotif(vm.panelNotifs[0]);
-    expect(selectSpaceSession).toHaveBeenCalledWith("sp", "s1");
   });
 });

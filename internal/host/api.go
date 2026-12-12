@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -33,6 +35,7 @@ func (a *API) Bootstrap() Bootstrap {
 	for i := range metas {
 		st := h.liveState(metas[i].ID)
 		metas[i].Status = st.Status
+		metas[i].Pending = len(st.PendingRequests)
 	}
 	spaces := []Space{}
 	if h.spaces != nil {
@@ -51,18 +54,24 @@ func (a *API) Bootstrap() Bootstrap {
 			hostname = strings.TrimSuffix(strings.TrimSpace(hn), ".local")
 		}
 	}
+	schedules := []ScheduledJob{}
+	if h.scheduler != nil {
+		schedules = h.scheduler.listJobs("")
+	}
 	return Bootstrap{
-		Version:       h.opts.Version,
-		Platform:      runtime.GOOS,
-		Mode:          h.opts.Mode,
-		Hostname:      hostname,
-		Home:          home,
-		Settings:      h.getSettings(),
-		Agents:        agents,
-		Conversations: metas,
-		Spaces:        spaces,
-		NodeVersion:   nodeVersion,
-		NodeError:     nodeErr,
+		Version:            h.opts.Version,
+		Platform:           runtime.GOOS,
+		Mode:               h.opts.Mode,
+		Hostname:           hostname,
+		Home:               home,
+		Settings:           h.getSettings(),
+		Agents:             agents,
+		Conversations:      metas,
+		Spaces:             spaces,
+		Schedules:          schedules,
+		PendingPermissions: h.listPendingPermissions(),
+		NodeVersion:        nodeVersion,
+		NodeError:          nodeErr,
 	}
 }
 
@@ -70,9 +79,13 @@ func (a *API) Bootstrap() Bootstrap {
 func (a *API) Agents() []AgentInfo { return a.h.agents() }
 
 // InspectAgentUpdates checks installed coding agents, their install channels,
-// and available updates without modifying anything on disk.
+// and available updates without modifying anything on disk. Results stream
+// progressively as agent_update pushes as each agent finishes.
 func (a *API) InspectAgentUpdates(ctx context.Context, opts AgentUpdateOptions) (*AgentUpdateReport, error) {
-	return auInspectAll(context.WithoutCancel(ctx), a.h.environ(), opts)
+	a.h.refreshEnvIfLoaded()
+	return auInspectAllStream(context.WithoutCancel(ctx), a.h.environ(), opts, func(p AgentUpdateProgress) {
+		a.h.opts.Push(Push{Kind: "agent_update", AgentUpdate: &p})
+	})
 }
 
 // UpgradeAgents upgrades outdated coding agents via their original install channel
@@ -95,11 +108,11 @@ func (a *API) UpgradeAgents(ctx context.Context, opts AgentUpdateOptions) (*Agen
 	report, err := auUpgrade(runCtx, a.h.environ(), opts, func(p AgentUpdateProgress) {
 		a.h.opts.Push(Push{Kind: "agent_update", AgentUpdate: &p})
 	})
-	if err != nil {
-		return nil, err
-	}
 	if report != nil && report.Summary.Updated > 0 {
 		a.h.refreshEnv()
+	}
+	if err != nil {
+		return nil, err
 	}
 	return report, nil
 }
@@ -151,14 +164,25 @@ func (a *API) CancelAgentInstall(agentID string) error {
 
 // UninstallAgent removes an installed agent via its detected original channel.
 func (a *API) UninstallAgent(ctx context.Context, agentID string) (*AgentUpdateResult, error) {
-	res, err := auUninstall(context.WithoutCancel(ctx), a.h.environ(), agentID, func(p AgentUpdateProgress) {
+	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	if !a.h.beginInstall(agentID, cancel) {
+		cancel()
+		return nil, errors.New("该 Agent 正在安装或更新中")
+	}
+	defer func() {
+		a.h.endInstall(agentID)
+		cancel()
+	}()
+	res, err := auUninstall(runCtx, a.h.environ(), agentID, func(p AgentUpdateProgress) {
 		a.h.opts.Push(Push{Kind: "agent_update", AgentUpdate: &p})
 	})
 	if err != nil {
 		return nil, err
 	}
 	a.h.refreshEnv()
-	if report, ierr := auInspectAll(context.WithoutCancel(ctx), a.h.environ(), AgentUpdateOptions{Only: []string{agentID}}); ierr == nil && len(report.Results) > 0 {
+	verifyCtx, vCancel := context.WithTimeout(runCtx, 20*time.Second)
+	defer vCancel()
+	if report, ierr := auInspectAll(verifyCtx, a.h.environ(), AgentUpdateOptions{Only: []string{agentID}}); ierr == nil && len(report.Results) > 0 {
 		r := report.Results[0]
 		a.h.opts.Push(Push{Kind: "agent_update", AgentUpdate: &AgentUpdateProgress{
 			Stage: "done", AgentID: r.ID, AgentName: r.Agent, Completed: 1, Total: 1, Percent: 100, Message: "卸载完成", Result: &r,
@@ -658,10 +682,43 @@ func (a *API) SaveSettings(s Settings) (Settings, error) {
 	for _, b := range h.settings.Bots {
 		prevBots[b.ID] = b
 	}
+	prevAgents := make(map[string]AgentOverride, len(h.settings.Agents))
+	for id, ov := range h.settings.Agents {
+		prevAgents[id] = ov
+	}
+	prevCustom := make(map[string]CustomAgent, len(h.settings.CustomAgents))
+	for _, c := range h.settings.CustomAgents {
+		prevCustom[c.ID] = c
+	}
 	h.settings = s
 	h.settingsMu.Unlock()
 	if err := saveSettings(h.opts.DataDir, s); err != nil {
 		return Settings{}, err
+	}
+	changedAgents := map[string]bool{}
+	for id, prev := range prevAgents {
+		cur := s.Agents[id]
+		if prev.Command != cur.Command || !slices.Equal(prev.Args, cur.Args) || !maps.Equal(prev.Env, cur.Env) {
+			changedAgents[id] = true
+		}
+	}
+	for id, cur := range s.Agents {
+		if _, existed := prevAgents[id]; !existed {
+			if cur.Command != "" || len(cur.Args) > 0 || len(cur.Env) > 0 {
+				changedAgents[id] = true
+			}
+		}
+	}
+	for _, c := range s.CustomAgents {
+		if prev, existed := prevCustom[c.ID]; existed {
+			if prev.Command != c.Command || !slices.Equal(prev.Args, c.Args) || !maps.Equal(prev.Env, c.Env) {
+				changedAgents[c.ID] = true
+			}
+		}
+	}
+	if len(changedAgents) > 0 {
+		h.refreshEnvIfLoaded()
+		h.recycleAgentSessions(changedAgents)
 	}
 	if h.remote != nil {
 		h.remote.ApplySettings(s.Remote)
@@ -702,6 +759,17 @@ func (a *API) SaveSettings(s Settings) (Settings, error) {
 						break
 					}
 				}
+			}
+		}
+	}
+	if h.scheduler != nil {
+		aliveBots := make(map[string]bool, len(s.Bots))
+		for _, b := range s.Bots {
+			aliveBots[b.ID] = true
+		}
+		for prevID := range prevBots {
+			if !aliveBots[prevID] {
+				h.scheduler.deleteJobsByBot(prevID)
 			}
 		}
 	}
@@ -783,6 +851,54 @@ func (a *API) GetBotFiles(botID string) (BotFiles, error) {
 // SaveBotFiles writes a bot's SOUL.md and MEMORY.md atomically to disk.
 func (a *API) SaveBotFiles(botID, soul, memory string) (BotFiles, error) {
 	return a.h.saveBotFiles(botID, soul, memory)
+}
+
+// ListSchedules returns all scheduled jobs (or only those targeting botID when non-empty).
+func (a *API) ListSchedules(botID string) []ScheduledJob {
+	if a.h.scheduler == nil {
+		return []ScheduledJob{}
+	}
+	return a.h.scheduler.listJobs(botID)
+}
+
+// SaveSchedule creates or updates a scheduled job and persists it to schedules.json.
+func (a *API) SaveSchedule(in ScheduledJobInput) (ScheduledJob, error) {
+	if a.h.scheduler == nil {
+		return ScheduledJob{}, errors.New("定时任务引擎未初始化")
+	}
+	return a.h.scheduler.saveJob(in)
+}
+
+// DeleteSchedule deletes a scheduled job and its execution history.
+func (a *API) DeleteSchedule(id string) error {
+	if a.h.scheduler == nil {
+		return errors.New("定时任务引擎未初始化")
+	}
+	return a.h.scheduler.deleteJob(id)
+}
+
+// ToggleSchedule enables or disables a scheduled job.
+func (a *API) ToggleSchedule(id string, enabled bool) (ScheduledJob, error) {
+	if a.h.scheduler == nil {
+		return ScheduledJob{}, errors.New("定时任务引擎未初始化")
+	}
+	return a.h.scheduler.toggleJob(id, enabled)
+}
+
+// RunScheduleNow immediately triggers a scheduled job outside its normal schedule.
+func (a *API) RunScheduleNow(_ context.Context, id string) (ScheduleRun, error) {
+	if a.h.scheduler == nil {
+		return ScheduleRun{}, errors.New("定时任务引擎未初始化")
+	}
+	return a.h.scheduler.runNow(id)
+}
+
+// ListScheduleRuns returns recent execution history records for a scheduled job.
+func (a *API) ListScheduleRuns(jobID string, limit int) []ScheduleRun {
+	if a.h.scheduler == nil {
+		return []ScheduleRun{}
+	}
+	return a.h.scheduler.listRuns(jobID, limit)
 }
 
 // CreateSpace creates a new multi-bot collaboration space and initializes its SOUL.md, MEMORY.md, and ROSTER.md.

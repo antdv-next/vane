@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   ArrowLeftOutlined,
+  ClockCircleOutlined,
   CloseOutlined,
   DeleteOutlined,
   DownOutlined,
@@ -29,6 +30,7 @@ import { isPiAgent, openBotChat, probeModels, refreshAgents, refreshModels, save
 import type { Bot, BotFiles, Meta } from "../types";
 import BotAvatar from "./BotAvatar.vue";
 import BotAvatarPicker from "./BotAvatarPicker.vue";
+import BotSchedulesPane from "./BotSchedulesPane.vue";
 import ProviderIcon from "./ProviderIcon.vue";
 
 const props = defineProps<{
@@ -48,8 +50,10 @@ const DEFAULT_MEMORY = `# 长期记忆
 
 type PermissionPolicy = "allow" | "ask" | "inherit";
 type EditDocTab = "soul" | "memory";
+type BotPaneTab = "profile" | "schedules";
 
 const creating = ref(false);
+const botPaneTab = ref<BotPaneTab>("profile");
 const openedAsCreate = ref(false);
 const prevSelectedId = ref<string | null>(null);
 const selectedId = ref<string | null>(null);
@@ -354,6 +358,28 @@ async function openRun(m: Meta) {
   await select(m.id);
 }
 
+function enabledScheduleCount(botId?: string | null): number {
+  if (!botId) return 0;
+  let n = 0;
+  for (const j of store.schedules) {
+    if (j.botId === botId && j.enabled) n++;
+  }
+  return n;
+}
+
+async function openScheduleConversation(convId: string) {
+  if (!store.metas[convId]) {
+    message.warning("该会话已被删除");
+    return;
+  }
+  emit("update:open", false);
+  try {
+    await select(convId);
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  }
+}
+
 function startCreate(fromList = false) {
   const agentId = pickDefaultAgentId();
   if (fromList) {
@@ -361,6 +387,7 @@ function startCreate(fromList = false) {
     prevSelectedId.value = selectedId.value;
   }
   creating.value = true;
+  botPaneTab.value = "profile";
   selectedId.value = null;
   avatarPickerOpen.value = false;
   draft.value = {
@@ -398,6 +425,7 @@ function onClickSelectBot(bot: Bot) {
 
 async function selectBot(bot: Bot, initialTab: EditDocTab = "soul") {
   creating.value = false;
+  botPaneTab.value = "profile";
   selectedId.value = bot.id;
   avatarPickerOpen.value = false;
   draft.value = JSON.parse(JSON.stringify(bot)) as Bot;
@@ -759,8 +787,47 @@ async function revealBotDir() {
           </div>
         </header>
 
+        <!-- Sub-tabs for existing Bot (Profile vs Schedules) -->
+        <div
+          v-if="!creating && draft"
+          class="flex-none px-5 py-2 border-0 border-b border-solid border-line bg-hover/20 flex items-center gap-1.5"
+        >
+          <button
+            type="button"
+            class="h-[26px] px-3 border-0 rounded-[7px] text-[12px] cursor-pointer transition-colors"
+            :class="botPaneTab === 'profile' ? 'bg-ink-solid text-ink-inv fw-560' : 'bg-transparent text-ink-2 hover:bg-hover hover:text-ink'"
+            @click="botPaneTab = 'profile'"
+          >
+            基础配置
+          </button>
+          <button
+            type="button"
+            class="h-[26px] px-3 border-0 rounded-[7px] text-[12px] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            :class="botPaneTab === 'schedules' ? 'bg-ink-solid text-ink-inv fw-560' : 'bg-transparent text-ink-2 hover:bg-hover hover:text-ink'"
+            @click="botPaneTab = 'schedules'"
+          >
+            <ClockCircleOutlined class="text-[11.5px]" />
+            <span>定时任务</span>
+            <span
+              v-if="enabledScheduleCount(draft.id) > 0"
+              class="text-[10px] font-mono px-1.5 rounded-full"
+              :class="botPaneTab === 'schedules' ? 'bg-modal/20 text-ink-inv' : 'bg-ok-soft text-ok'"
+            >
+              {{ enabledScheduleCount(draft.id) }}
+            </span>
+          </button>
+        </div>
+
+        <!-- Scheduled Tasks Pane -->
+        <BotSchedulesPane
+          v-if="!creating && draft && botPaneTab === 'schedules'"
+          :bot-id="draft.id"
+          :bot-name="draft.name || 'Bot'"
+          @open-conversation="openScheduleConversation"
+        />
+
         <!-- Scrollable Form Body -->
-        <div v-if="draft" class="flex-1 min-h-0 overflow-y-auto px-5 py-4 flex flex-col gap-3.5">
+        <div v-else-if="draft" class="flex-1 min-h-0 overflow-y-auto px-5 py-4 flex flex-col gap-3.5">
           <!-- Card 1: Identity (Avatar + Name + Specialty) -->
           <div class="rounded-[12px] border border-solid border-line bg-hover/30 p-4 flex flex-col gap-3.5">
             <div class="flex items-center gap-4">
@@ -1075,7 +1142,7 @@ async function revealBotDir() {
         </footer>
 
         <footer
-          v-else-if="draft"
+          v-else-if="draft && botPaneTab === 'profile'"
           class="flex-none px-5 py-3 border-0 border-t border-solid border-line flex items-center justify-between gap-2 bg-modal"
         >
           <span class="text-[11px] text-ink-3 truncate">SOUL.md 与 MEMORY.md 保存在本地 Bot 目录</span>
