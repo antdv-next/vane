@@ -523,27 +523,26 @@ watch([isDark, themeBackground], ([dark, bg]) => {
 });
 
 watch(terminalConfig, (cfg) => {
-  let metricsChanged = false;
+  let anyMetricsChanged = false;
   for (const { term } of instances.values()) {
-    if (
+    const tabMetricsChanged =
       term.options.fontFamily !== cfg.fontFamily ||
       term.options.fontSize !== cfg.fontSize ||
-      term.options.lineHeight !== cfg.lineHeight
-    ) {
-      metricsChanged = true;
-    }
+      term.options.lineHeight !== cfg.lineHeight;
+    if (tabMetricsChanged) anyMetricsChanged = true;
     term.options.fontFamily = cfg.fontFamily;
     term.options.fontSize = cfg.fontSize;
     term.options.lineHeight = cfg.lineHeight;
     term.options.cursorStyle = cfg.cursorStyle;
     term.options.cursorBlink = cfg.cursorBlink;
     term.options.scrollback = cfg.scrollback;
-    if (metricsChanged) {
+    if (tabMetricsChanged) {
       term.clearTextureAtlas?.();
     }
   }
-  if (metricsChanged) {
+  if (anyMetricsChanged) {
     requestAnimationFrame(() => fitActive(true));
+    void document.fonts?.ready?.then(() => fitActive(true));
   }
 });
 

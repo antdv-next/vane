@@ -344,6 +344,8 @@ const unsubAgentUpdate = onAgentUpdate((p) => {
 
 onBeforeUnmount(() => {
   unsubAgentUpdate();
+  store.themePreview = null;
+  store.terminalPreview = null;
   if (tickTimer !== null) {
     window.clearInterval(tickTimer);
     tickTimer = null;

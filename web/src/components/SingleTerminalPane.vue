@@ -487,6 +487,7 @@ watch(terminalConfig, (cfg) => {
   if (metricsChanged) {
     term.clearTextureAtlas?.();
     requestAnimationFrame(() => fitTerminal(true));
+    void document.fonts?.ready?.then(() => fitTerminal(true));
   }
 });
 

@@ -68,13 +68,15 @@ const fontSearch = computed({
 
 const fontOptions = computed(() => {
   const query = fontSearch.value.trim().toLowerCase();
+  const isExactPreset = TERMINAL_FONT_PRESETS.some((f) => f.name.toLowerCase() === query);
+  const effectiveQuery = isExactPreset ? "" : query;
   const list = [...TERMINAL_FONT_PRESETS].sort((a, b) => {
     const ai = installedFonts.value.has(a.name) ? 0 : 1;
     const bi = installedFonts.value.has(b.name) ? 0 : 1;
     return ai - bi;
   });
   return list
-    .filter((f) => !query || f.name.toLowerCase().includes(query))
+    .filter((f) => !effectiveQuery || f.name.toLowerCase().includes(effectiveQuery))
     .map((f) => ({
       value: f.name,
       label: f.name,
@@ -94,10 +96,12 @@ function stepFontSize(delta: number) {
 }
 
 function onFontSizeInput(e: Event) {
-  const raw = Number((e.target as HTMLInputElement).value);
+  const el = e.target as HTMLInputElement;
+  const raw = Number(el.value);
   if (Number.isFinite(raw) && raw > 0) {
     setFontSize(raw);
   }
+  el.value = String(resolved.value.fontSize);
 }
 
 function setLineHeight(next: number) {
@@ -111,10 +115,12 @@ function stepLineHeight(delta: number) {
 }
 
 function onLineHeightInput(e: Event) {
-  const raw = Number((e.target as HTMLInputElement).value);
+  const el = e.target as HTMLInputElement;
+  const raw = Number(el.value);
   if (Number.isFinite(raw) && raw > 0) {
     setLineHeight(raw);
   }
+  el.value = String(resolved.value.lineHeight);
 }
 
 function setCursorStyle(style: TerminalCursorStyle) {
@@ -149,11 +155,14 @@ function setScrollback(value: unknown) {
   syncPreview();
 }
 
-function setShell(e: Event) {
-  const t = ensureTerminal();
-  t.shell = (e.target as HTMLInputElement).value;
-  syncPreview();
-}
+const shellValue = computed({
+  get: () => props.local.terminal?.shell ?? "",
+  set: (v: string) => {
+    const t = ensureTerminal();
+    t.shell = v ?? "";
+    syncPreview();
+  },
+});
 
 function resetDefaults() {
   props.local.terminal = {
@@ -376,12 +385,11 @@ const glyphClock = "\uF017";
           <div class="text-[11.5px] text-ink-3 mt-[1px]">留空自动检测系统默认 Shell，修改后对新建终端生效</div>
         </div>
         <Input
-          :value="props.local.terminal?.shell ?? ''"
+          v-model:value="shellValue"
           size="small"
           allow-clear
           class="font-mono w-[240px]"
           :placeholder="shellPlaceholder"
-          @change="setShell"
         />
       </div>
     </section>

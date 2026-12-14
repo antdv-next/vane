@@ -851,16 +851,24 @@ func loadSettings(dir string) Settings {
 	return s
 }
 
+func stripOuterQuotes(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'')) {
+		return strings.TrimSpace(s[1 : len(s)-1])
+	}
+	return s
+}
+
 func normalizeTerminalSettings(t TerminalSettings) TerminalSettings {
 	t.FontFamily = strings.TrimSpace(t.FontFamily)
-	t.Shell = strings.TrimSpace(t.Shell)
+	t.Shell = stripOuterQuotes(t.Shell)
 	if math.IsNaN(t.FontSize) || math.IsInf(t.FontSize, 0) || t.FontSize <= 0 {
 		t.FontSize = 0
 	} else {
 		if t.FontSize < 10 {
 			t.FontSize = 10
-		} else if t.FontSize > 32 {
-			t.FontSize = 32
+		} else if t.FontSize > 28 {
+			t.FontSize = 28
 		}
 		t.FontSize = math.Round(t.FontSize*10) / 10
 	}
@@ -869,8 +877,8 @@ func normalizeTerminalSettings(t TerminalSettings) TerminalSettings {
 	} else {
 		if t.LineHeight < 1.0 {
 			t.LineHeight = 1.0
-		} else if t.LineHeight > 2.2 {
-			t.LineHeight = 2.2
+		} else if t.LineHeight > 2.0 {
+			t.LineHeight = 2.0
 		}
 		t.LineHeight = math.Round(t.LineHeight*100) / 100
 	}

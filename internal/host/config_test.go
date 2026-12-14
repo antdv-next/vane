@@ -245,21 +245,23 @@ func TestTerminalSettingsPersistAndNormalize(t *testing.T) {
 		t.Fatalf("unexpected reloaded terminal settings: %+v", reloaded.Terminal)
 	}
 
-	// Verify out-of-range values are clamped and invalid cursorStyle is cleared.
+	// Verify out-of-range values are clamped, invalid cursorStyle is cleared, and quoted shell paths are unwrapped.
 	s.Terminal = TerminalSettings{
 		FontSize:    99,
-		LineHeight:  0.4,
+		LineHeight:  3.5,
 		CursorStyle: "invalid",
 		Scrollback:  50,
+		Shell:       ` "C:\Program Files\PowerShell\7\pwsh.exe" `,
 	}
 	clamped, err := api.SaveSettings(s)
 	if err != nil {
 		t.Fatalf("SaveSettings clamped: %v", err)
 	}
-	if clamped.Terminal.FontSize != 32 ||
-		clamped.Terminal.LineHeight != 1.0 ||
+	if clamped.Terminal.FontSize != 28 ||
+		clamped.Terminal.LineHeight != 2.0 ||
 		clamped.Terminal.CursorStyle != "" ||
-		clamped.Terminal.Scrollback != 100 {
+		clamped.Terminal.Scrollback != 100 ||
+		clamped.Terminal.Shell != `C:\Program Files\PowerShell\7\pwsh.exe` {
 		t.Fatalf("unexpected clamped terminal settings: %+v", clamped.Terminal)
 	}
 

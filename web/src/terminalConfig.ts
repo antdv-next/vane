@@ -110,7 +110,7 @@ function stripWrappingQuotes(name: string): string {
 }
 
 function formatCssFontFamily(name: string): string {
-  const clean = stripWrappingQuotes(name).replace(/["\\]/g, "");
+  const clean = stripWrappingQuotes(name).replace(/["\\\r\n;]/g, "");
   if (!clean) return "";
   if (GENERIC_FAMILIES.has(clean.toLowerCase())) {
     return clean.toLowerCase();
