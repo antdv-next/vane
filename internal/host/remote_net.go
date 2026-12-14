@@ -279,6 +279,52 @@ func normalizeRemoteWSURL(raw, defaultPath string) string {
 	return u.String()
 }
 
+// normalizeWebAppBase turns a user-typed control-plane address into the origin a
+// pairing link can be built on: a bare domain gets https://, a pasted wss://
+// endpoint is mapped back to its page, and the query/fragment are dropped so the
+// caller can append its own parameters. Returns "" for anything unusable.
+func normalizeWebAppBase(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if !strings.Contains(raw, "://") {
+		raw = "https://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil {
+		return ""
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "ws":
+		u.Scheme = "http"
+	case "https", "wss":
+		u.Scheme = "https"
+	default:
+		return ""
+	}
+	// Self-hosted setups often paste the websocket endpoint itself; the page
+	// lives at the same host without that path.
+	if u.Path == "/api/remote/ws" || strings.HasPrefix(u.Path, "/api/remote/ws/") {
+		u.Path = ""
+	}
+	u.Path = strings.TrimRight(u.Path, "/")
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String()
+}
+
+// httpsOriginFromEndpoint reports the https page origin served behind a wss/https
+// endpoint, or "" when the endpoint is plain HTTP — an unencrypted origin is never
+// advertised as the pairing page, the hosted client stays the fallback there.
+func httpsOriginFromEndpoint(raw string) string {
+	base := normalizeWebAppBase(raw)
+	if strings.HasPrefix(base, "https://") {
+		return base
+	}
+	return ""
+}
+
 func normalizeRelayBaseWSURL(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {

@@ -39,7 +39,10 @@ X-Chat 是一个本地优先的桌面与 Web 工作台。它通过 [Agent Client
 x-chat serve                                          # 本机 4311 端口，随机令牌
 x-chat serve -addr 0.0.0.0:4311 -token '<your-token>'  # 允许局域网访问
 x-chat serve -no-auth                                 # 用于本地开发
+x-chat serve -pair -remote-url https://mac.example.com  # 用自有域名做端到端加密远程配对
 ```
+
+配对链接与审批通知默认打开托管在 `https://antdv-next.github.io/x-chat` 的控制端；选择「自定义 / Tailscale」方式时会改用你自己的地址，而在「设置 → 远程控制 → 高级设置」（或 `-remote-webapp-url`、`X_CHAT_WEBAPP_URL`）里填写的域名始终优先。远程控制监听端口本身就带着这套页面，反代过去即可，无需另外托管。
 
 ## Git Worktree
 

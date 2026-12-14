@@ -585,10 +585,45 @@ type pairPayload struct {
 	Endpoints  []RemoteEndpoint `json:"endpoints"`
 }
 
+// webAppBaseURL is the origin every pairing link and webhook deep link opens.
 func (rm *RemoteManager) webAppBaseURL() string {
-	base := strings.TrimRight(strings.TrimSpace(rm.h.getSettings().Remote.WebAppURL), "/")
-	if base == "" {
-		return defaultRemoteWebAppURL
+	return resolveRemoteWebAppBase(rm.h.getSettings().Remote)
+}
+
+// resolveRemoteWebAppBase picks the control-plane page for a host: the explicitly
+// configured domain first, then — for the self-hosted mode — the origin of the
+// user's own custom endpoint, since the listener serves the same bundle the
+// hosted Pages client does. Only when neither is set does the pairing link fall
+// back to the hosted GitHub Pages app.
+func resolveRemoteWebAppBase(rs RemoteSettings) string {
+	if base := normalizeWebAppBase(rs.WebAppURL); base != "" {
+		return base
+	}
+	if strings.EqualFold(strings.TrimSpace(rs.Mode), "custom") {
+		if origin := httpsOriginFromEndpoint(rs.CustomURL); origin != "" {
+			return origin
+		}
+	}
+	return defaultRemoteWebAppURL
+}
+
+// pairLinkBase decides the origin the pairing link actually uses for one QR
+// payload. A configured domain is only handed out when the payload carries a
+// wss:// route: browsers refuse to open an insecure ws:// socket from an https
+// page, so a ws-only (LAN) payload stays on its own http origin.
+func pairLinkBase(qrEndpoints []RemoteEndpoint, base string) string {
+	hasWSS := false
+	lanBase := ""
+	for _, ep := range qrEndpoints {
+		if strings.HasPrefix(ep.URL, "wss://") {
+			hasWSS = true
+		} else if lanBase == "" && strings.HasPrefix(ep.URL, "ws://") {
+			trimmed := strings.TrimSuffix(ep.URL, "/api/remote/ws")
+			lanBase = "http://" + strings.TrimPrefix(trimmed, "ws://")
+		}
+	}
+	if !hasWSS && lanBase != "" && !strings.HasPrefix(base, "http://") {
+		return lanBase
 	}
 	return base
 }
@@ -692,27 +727,7 @@ func (rm *RemoteManager) buildPairSessionLocked(ap *activePairEntry, endpoints [
 	raw, _ := json.Marshal(pp)
 	encoded := b64uEncode(raw)
 
-	hasWSS := false
-	lanBase := ""
-	for _, ep := range qrEndpoints {
-		if strings.HasPrefix(ep.URL, "wss://") {
-			hasWSS = true
-		} else if lanBase == "" && strings.HasPrefix(ep.URL, "ws://") {
-			trimmed := strings.TrimSuffix(ep.URL, "/api/remote/ws")
-			lanBase = "http://" + strings.TrimPrefix(trimmed, "ws://")
-		}
-	}
-
-	var base string
-	if rs.Mode == "lan" && lanBase != "" {
-		base = lanBase
-	} else if hasWSS {
-		base = rm.webAppBaseURL()
-	} else if lanBase != "" {
-		base = lanBase
-	} else {
-		base = rm.webAppBaseURL()
-	}
+	base := pairLinkBase(qrEndpoints, rm.webAppBaseURL())
 	shareURL := base + "/?pair=" + encoded
 	return &ActivePairSession{
 		Code:      ap.code,

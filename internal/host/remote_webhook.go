@@ -23,15 +23,7 @@ func (rm *RemoteManager) notifyRemoteWebhooks(eventKind, conversationID, convTit
 		return
 	}
 	deviceName := rm.deviceName()
-	deepLink := ""
-	if base := rm.webAppBaseURL(); base != "" {
-		q := url.Values{}
-		q.Set("host", rm.deviceID)
-		if conversationID != "" {
-			q.Set("conv", conversationID)
-		}
-		deepLink = base + "/?" + q.Encode()
-	}
+	deepLink := rm.webhookDeepLink(conversationID)
 
 	for _, wh := range s.Webhooks {
 		if !wh.Enabled || strings.TrimSpace(wh.URL) == "" {
@@ -89,8 +81,23 @@ func (rm *RemoteManager) TestWebhook(ctx context.Context, wh RemoteWebhook) erro
 	}
 	title := fmt.Sprintf("x-chat · %s 通知测试", rm.deviceName())
 	body := "如果你看到这条消息，说明远程审批通知已配置成功。"
-	deepLink := rm.webAppBaseURL()
-	return sendRemoteWebhook(ctx, wh, title, body, deepLink)
+	return sendRemoteWebhook(ctx, wh, title, body, rm.webhookDeepLink(""))
+}
+
+// webhookDeepLink points a notification at this machine, so tapping it opens the
+// control-plane page — the configured custom domain or the hosted client — with
+// the host already selected. An empty conversationID yields the machine landing page.
+func (rm *RemoteManager) webhookDeepLink(conversationID string) string {
+	base := rm.webAppBaseURL()
+	if base == "" {
+		return ""
+	}
+	q := url.Values{}
+	q.Set("host", rm.deviceID)
+	if conversationID != "" {
+		q.Set("conv", conversationID)
+	}
+	return base + "/?" + q.Encode()
 }
 
 func sendRemoteWebhook(ctx context.Context, wh RemoteWebhook, title, body, deepLink string) error {

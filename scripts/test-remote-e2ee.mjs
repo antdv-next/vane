@@ -67,7 +67,7 @@ async function run() {
       let buf = "";
       srv.stdout.on("data", (chunk) => {
         buf += chunk.toString();
-        const m = buf.match(/serving on (http:\/\/127\.0\.0\.1:\d+)/);
+        const m = buf.match(/Local:\s+(http:\/\/127\.0\.0\.1:\d+)/);
         if (m) {
           clearTimeout(timer);
           resolveURL(m[1]);
@@ -104,6 +104,34 @@ async function run() {
     assert.ok(info.hostPubKey && info.fingerprint);
 
     // 4. Generate pairing session on Go host & verify TS payload parser.
+    //
+    // 4a. First the domain the link opens: a self-hosted custom endpoint, then an
+    // explicitly configured page domain (bare host gains https://, subpath kept).
+    const customRemote = {
+      enabled: true,
+      listenAddr: "127.0.0.1:0",
+      deviceName: "Interop-Host",
+      mode: "custom",
+      customUrl: "https://mac.example.com",
+    };
+    await httpRPC(baseURL, "SaveSettings", [{ ...localBoot.settings, remote: customRemote }]);
+    const customPair = await httpRPC(baseURL, "RemoteStartPair");
+    assert.ok(
+      customPair.shareUrl.startsWith("https://mac.example.com/?pair="),
+      `pairing link should follow the custom domain, got ${customPair.shareUrl}`,
+    );
+    await httpRPC(baseURL, "SaveSettings", [
+      { ...localBoot.settings, remote: { ...customRemote, webAppUrl: "chat.example.com/x-chat" } },
+    ]);
+    const overridden = await httpRPC(baseURL, "RemoteStatus");
+    assert.ok(
+      overridden.activePair?.shareUrl.startsWith("https://chat.example.com/x-chat/?pair="),
+      `an explicit webAppUrl should win, got ${overridden.activePair?.shareUrl}`,
+    );
+    await httpRPC(baseURL, "SaveSettings", [
+      { ...localBoot.settings, remote: { enabled: true, listenAddr: "127.0.0.1:0", deviceName: "Interop-Host" } },
+    ]);
+
     const pair = await httpRPC(baseURL, "RemoteStartPair");
     const parsed = parsePairInput(pair.shareUrl || pair.payload);
     assert.ok(parsed, "TS parsePairInput should decode Go ActivePairSession payload");

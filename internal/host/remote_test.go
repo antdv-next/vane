@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1007,5 +1008,140 @@ func TestConfigureRemoteHeadless(t *testing.T) {
 	}
 	if sess.Code == "" || sess.Payload == "" {
 		t.Fatalf("expected non-empty pair code and payload, got %+v", sess)
+	}
+}
+
+func TestNormalizeWebAppBase(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"", ""},
+		{"   ", ""},
+		{"mac.example.com", "https://mac.example.com"},
+		{"https://mac.example.com/", "https://mac.example.com"},
+		{"https://mac.example.com/x-chat", "https://mac.example.com/x-chat"},
+		{"https://mac.example.com/x-chat///", "https://mac.example.com/x-chat"},
+		{"https://mac.example.com/?utm=1#go", "https://mac.example.com"},
+		{"wss://mac.example.com/api/remote/ws", "https://mac.example.com"},
+		{"ws://192.168.1.5:4319/api/remote/ws", "http://192.168.1.5:4319"},
+		{"http://mac.example.com", "http://mac.example.com"},
+		{"ftp://mac.example.com", ""},
+		{"javascript:alert(1)", ""},
+		{"https://user:pass@mac.example.com", ""},
+		{"not a url", ""},
+	}
+	for _, c := range cases {
+		if got := normalizeWebAppBase(c.in); got != c.want {
+			t.Errorf("normalizeWebAppBase(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestResolveRemoteWebAppBase(t *testing.T) {
+	if got := resolveRemoteWebAppBase(RemoteSettings{}); got != defaultRemoteWebAppURL {
+		t.Errorf("empty settings should keep the hosted client, got %q", got)
+	}
+	if got := resolveRemoteWebAppBase(RemoteSettings{Mode: "lan", CustomURL: "https://mac.example.com"}); got != defaultRemoteWebAppURL {
+		t.Errorf("lan mode should not follow a stale custom url, got %q", got)
+	}
+	if got := resolveRemoteWebAppBase(RemoteSettings{Mode: "custom", CustomURL: "wss://mac.example.com/api/remote/ws"}); got != "https://mac.example.com" {
+		t.Errorf("custom mode should default the pairing page to the custom domain, got %q", got)
+	}
+	if got := resolveRemoteWebAppBase(RemoteSettings{
+		Mode:      "custom",
+		CustomURL: "https://mac.example.com",
+		WebAppURL: "https://chat.example.com/x-chat",
+	}); got != "https://chat.example.com/x-chat" {
+		t.Errorf("an explicit webAppUrl must win, got %q", got)
+	}
+	if got := resolveRemoteWebAppBase(RemoteSettings{Mode: "custom", CustomURL: "http://192.168.1.5:4319"}); got != defaultRemoteWebAppURL {
+		t.Errorf("an insecure custom endpoint should not become the default page, got %q", got)
+	}
+}
+
+func TestPairLinkBaseKeepsInsecurePayloadOnLANOrigin(t *testing.T) {
+	// A ws://-only payload cannot be opened from an https page, so the link stays
+	// on the host's own http origin even when a domain is configured.
+	lanOnly := []RemoteEndpoint{{Kind: "lan", URL: "ws://192.168.1.5:4319/api/remote/ws"}}
+	if got := pairLinkBase(lanOnly, "https://chat.example.com"); got != "http://192.168.1.5:4319" {
+		t.Errorf("ws-only payload should use the LAN origin, got %q", got)
+	}
+	wss := []RemoteEndpoint{
+		{Kind: "custom", URL: "wss://chat.example.com/api/remote/ws"},
+		{Kind: "lan", URL: "ws://192.168.1.5:4319/api/remote/ws"},
+	}
+	if got := pairLinkBase(wss, "https://chat.example.com"); got != "https://chat.example.com" {
+		t.Errorf("wss payload should use the configured domain, got %q", got)
+	}
+	if got := pairLinkBase(wss, "http://192.168.1.5:4319"); got != "http://192.168.1.5:4319" {
+		t.Errorf("an explicitly configured http page must be honoured, got %q", got)
+	}
+	if got := pairLinkBase(nil, defaultRemoteWebAppURL); got != defaultRemoteWebAppURL {
+		t.Errorf("no endpoint should keep the hosted client, got %q", got)
+	}
+}
+
+func TestPairShareURLFollowsCustomDomain(t *testing.T) {
+	dir := t.TempDir()
+	h, err := New(Options{DataDir: dir, CacheDir: dir, Version: "test", Mode: "web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+
+	if _, err := h.ConfigureRemote(func(rs *RemoteSettings) {
+		rs.Enabled = true
+		rs.ListenAddr = "127.0.0.1:0"
+		rs.Mode = "custom"
+		rs.CustomURL = "https://mac.example.com"
+	}); err != nil {
+		t.Fatalf("ConfigureRemote failed: %v", err)
+	}
+	sess, err := h.Remote().StartPair()
+	if err != nil {
+		t.Fatalf("StartPair failed: %v", err)
+	}
+	if !strings.HasPrefix(sess.ShareURL, "https://mac.example.com/?pair=") {
+		t.Fatalf("expected the pairing link on the custom domain, got %q", sess.ShareURL)
+	}
+
+	if _, err := h.ConfigureRemote(func(rs *RemoteSettings) {
+		rs.WebAppURL = "chat.example.com/x-chat"
+	}); err != nil {
+		t.Fatalf("ConfigureRemote failed: %v", err)
+	}
+	updated := h.Remote().Status().ActivePair
+	if updated == nil {
+		t.Fatal("expected the active pair session to survive a settings change")
+	}
+	if !strings.HasPrefix(updated.ShareURL, "https://chat.example.com/x-chat/?pair=") {
+		t.Fatalf("expected a bare domain to gain https:// and keep its subpath, got %q", updated.ShareURL)
+	}
+}
+
+func TestWebhookDeepLinkPreselectsHost(t *testing.T) {
+	dir := t.TempDir()
+	h, err := New(Options{DataDir: dir, CacheDir: dir, Version: "test", Mode: "web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+
+	rm := h.Remote()
+	if _, err := h.ConfigureRemote(func(rs *RemoteSettings) {
+		rs.Enabled = true
+		rs.ListenAddr = "127.0.0.1:0"
+		rs.Mode = "custom"
+		rs.WebAppURL = "https://chat.example.com/x-chat"
+	}); err != nil {
+		t.Fatalf("ConfigureRemote failed: %v", err)
+	}
+
+	origin := "https://chat.example.com/x-chat/"
+	host := "host=" + url.QueryEscape(rm.deviceID)
+	if got := rm.webhookDeepLink(""); got != origin+"?"+host {
+		t.Fatalf("test notification deep link = %q, want %q", got, origin+"?"+host)
+	}
+	// url.Values.Encode sorts keys, so the conversation hint lands before the host.
+	if got := rm.webhookDeepLink("conv-1"); got != origin+"?conv=conv-1&"+host {
+		t.Fatalf("approval deep link = %q, want %q", got, origin+"?conv=conv-1&"+host)
 	}
 }

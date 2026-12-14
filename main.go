@@ -447,6 +447,7 @@ func serve(args []string) {
 	remoteName := fl.String("remote-name", "", "display name for this machine in E2EE remote control")
 	remoteMode := fl.String("remote-mode", "", "remote access mode: lan | cloudflared | custom | relay")
 	remoteURL := fl.String("remote-url", "", "custom HTTPS / Tailscale URL for E2EE remote access")
+	remoteWebAppURL := fl.String("remote-webapp-url", os.Getenv("X_CHAT_WEBAPP_URL"), "custom domain serving the pairing page; also used as the access endpoint unless -remote-url/-remote-relay/-remote-tunnel is given")
 	remoteRelay := fl.String("remote-relay", "", "self-hosted blind relay WebSocket URL (wss://...)")
 	remoteRelayToken := fl.String("remote-relay-token", "", "optional relay access token (fallback: X_CHAT_RELAY_TOKEN)")
 	remoteTunnel := fl.Bool("remote-tunnel", false, "start a temporary Cloudflare Quick Tunnel on startup")
@@ -484,6 +485,7 @@ func serve(args []string) {
 		strings.TrimSpace(*remoteName) != "" ||
 		strings.TrimSpace(*remoteMode) != "" ||
 		strings.TrimSpace(*remoteURL) != "" ||
+		strings.TrimSpace(*remoteWebAppURL) != "" ||
 		strings.TrimSpace(*remoteRelay) != "" ||
 		strings.TrimSpace(*remoteRelayToken) != ""
 	if hasRemoteFlags {
@@ -498,6 +500,13 @@ func serve(args []string) {
 			if v := strings.TrimSpace(*remoteURL); v != "" {
 				rs.CustomURL = v
 				if strings.TrimSpace(*remoteMode) == "" {
+					rs.Mode = "custom"
+				}
+			}
+			if v := strings.TrimSpace(*remoteWebAppURL); v != "" {
+				rs.WebAppURL = v
+				if strings.TrimSpace(*remoteURL) == "" && strings.TrimSpace(*remoteRelay) == "" && !*remoteTunnel && strings.TrimSpace(*remoteMode) == "" {
+					rs.CustomURL = v
 					rs.Mode = "custom"
 				}
 			}
