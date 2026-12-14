@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.0.17
+
+### English
+
+- Bot scheduled tasks: a persistent 1:N scheduler engine (`daily` / `every` / 5-field cron / one-shot) with IANA timezones and DST-safe next runs, sleep recovery, misfire policy, per-job timeout, overlap guard, consecutive-failure circuit-breaker, and session / notification policies. Unattended runs stay strictly bounded by the Bot's own permission setting and can deny-and-abort the moment a permission prompt appears.
+- Bot workspace panel: a Bot's identity, engine, model and effort, permission policy, memory files and scheduled tasks now live in one right-hand panel instead of a modal, and a scheduled run is an ordinary conversation in the Bot's group — marked with a clock and a title format you can edit. The 管理全部 Bots dialog and its list mode are gone.
+- Notification center: the three per-mode bell popovers became one persistent bell in the sidebar bottom bar, opening a right-side panel that lists Chat / Bot / Space alerts and lets you approve or reject a pending tool permission without first opening that session.
+- Tray lifecycle: closing the main window keeps the host and the scheduler running and releases the webview; reopening from the tray, the Dock, a second launch or a notification click rebuilds the window with its old geometry. Permission requests that arrive while the window is closed raise a native OS notification.
+- Remote control on your own domain: pairing links and approval deep links now follow the domain you configure — the field sits right beside the pairing QR and shows the origin of the live link — falling back to your Custom / Tailscale address and only then the hosted client. `-remote-webapp-url` and `X_CHAT_WEBAPP_URL` do the same headless, and the remote listener already serves the same page, so a reverse proxy needs no extra hosting.
+- Settings and updates: agent inspection results arrive per agent, so a ready card can be updated while a slower package manager still works; each agent gets its own default startup model for normal chats; CodeBuddy can be switched between the China and International sites.
+- Project picking: one dialog both lists added projects and browses for a new directory, projects added without chats appear in the sidebar, the history loading card waits 150ms so a fast read no longer flashes, and the thinking-process loader is a symmetric ring that stops wobbling.
+- Fixes: the Bot and Space welcome pages scroll their directories in place, a step's trailing failure note reads a level below the sentence, and pinned folder heads stay opaque while hovered.
+
+### 简体中文
+
+- Bot 定时任务：全新的持久化 1:N 调度引擎（`daily` / `every` / 五位 cron / 一次性），支持 IANA 时区与跨夏令时的下次执行计算、休眠唤醒补算、错过策略、单任务超时、重入保护、连续失败熔断，以及会话与通知策略；无人值守执行严格受该 Bot 自身权限约束，遇到权限请求可立即拒绝并中止。
+- Bot 工作区面板：Bot 的身份、引擎、模型与思考档位、权限策略、记忆文件与定时任务统一收进右侧常驻面板，不再散落在弹窗里；一次定时执行就是该 Bot 分组下一条普通对话，带时钟标记，标题格式可编辑。移除「管理全部 Bots」弹窗与其列表模式。
+- 通知中心：原先三个模式各自的铃铛气泡合并为侧栏底栏的常驻铃铛，打开右侧面板即可一览 Chat / Bot / 协作空间的提醒，并直接批准或拒绝待处理的工具权限请求，无需先进入那个会话。
+- 托盘生命周期：关闭主窗口后宿主进程与调度器继续运行并释放 webview 内存；从托盘、Dock、二次启动或通知点击重新打开时按原尺寸重建窗口；窗口关闭期间到来的权限请求会发出系统原生通知。
+- 远程控制自有域名：配对链接与审批直达链接现在跟随你配置的域名——输入框就在配对二维码旁，并回显当前链接的实际域名；留空依次回落到「自定义 / Tailscale」地址、官方托管页面。无界面场景用 `-remote-webapp-url` 或 `X_CHAT_WEBAPP_URL` 指定；远程控制监听端口本身带着同一套页面，反代过去即可，无需另外托管。
+- 设置与更新：Agent 检测结果按 Agent 逐个到达，慢的包管理器不再拖住已就绪的卡片；普通对话可为每个 Agent 单独设置默认启动模型；CodeBuddy 支持国内站 / 国际站切换。
+- 项目选择：一个弹窗同时列出已添加项目与浏览新目录，尚无对话的项目也会出现在侧栏；历史加载卡片延迟 150ms 展示，快速读取不再闪一帧；思考过程的加载器改为对称圆环，不再抖动。
+- 修复：Bot 与协作空间欢迎页改为目录区就地滚动；步骤末尾的失败说明在层级上低于主句；悬浮时置顶文件夹标题保持不透明。
+
 ## 0.0.16
 
 ### English
