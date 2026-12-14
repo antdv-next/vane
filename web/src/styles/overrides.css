@@ -1170,8 +1170,11 @@
 .xc-convs.is-sticky-bots .antd-conversations-group-title.is-stuck:hover .xc-folder-head {
   background-image: linear-gradient(var(--active), var(--active));
 }
-.xc-convs.xc-chat-convs .antd-conversations-group-title:hover .xc-folder-head,
-.xc-convs.xc-chat-convs .antd-conversations-group-title:focus-within .xc-folder-head {
+/* Pinned heads keep their own opaque fill on hover (see the is-stuck rules): a
+   plain `background` here would reset background-color back to the translucent
+   --hover and let the rows scrolling underneath ghost through the label. */
+.xc-convs.xc-chat-convs .antd-conversations-group-title:not(.is-stuck):hover .xc-folder-head,
+.xc-convs.xc-chat-convs .antd-conversations-group-title:not(.is-stuck):focus-within .xc-folder-head {
   background: var(--hover);
 }
 .xc-folder-ic {
