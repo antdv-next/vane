@@ -190,42 +190,45 @@
     });
   }
 
-  /* ── Card spotlight follows the pointer ───────────────────── */
-  document.querySelectorAll('.card').forEach((card) => {
-    card.addEventListener('pointermove', (e) => {
-      const r = card.getBoundingClientRect();
-      card.style.setProperty('--mx', `${e.clientX - r.left}px`);
-      card.style.setProperty('--my', `${e.clientY - r.top}px`);
-    });
-  });
-
-  /* ── Live demo: replay an agent turn step by step ─────────── */
+  /* ── Live demo: replay an authentic X-Chat turn step by step ─ */
   const section = document.querySelector('.demo-section');
   const win = document.getElementById('demo-window');
   const replay = document.getElementById('demo-replay');
   if (!section || !win) return;
 
-  const steps = new Map([...win.querySelectorAll('[data-step]')].map((el) => [Number(el.dataset.step), el]));
+  const steps = new Map();
+  for (const el of win.querySelectorAll('[data-step]')) {
+    const n = Number(el.dataset.step);
+    if (!steps.has(n)) steps.set(n, []);
+    steps.get(n).push(el);
+  }
   const points = Object.fromEntries([...section.querySelectorAll('[data-phase]')].map((el) => [el.dataset.phase, el]));
-  const perm = win.querySelector('.perm');
-  const allowBtn = win.querySelector('.pbtn-primary');
+  const perm = win.querySelector('.xc-perm');
+  const allowBtn = win.querySelector('.xc-pbtn-primary');
+  const planFill = document.getElementById('demo-plan-fill');
+  const planCount = document.getElementById('demo-plan-count');
 
-  // [step, delay after showing (ms), phase, isRunningRow]
+  // [step, delay after showing (ms), phase, isRunningRow, planDone]
   const SCRIPT = [
-    [1, 650],
-    [2, 850],
-    [3, 950, 'trace', true],
-    [4, 1150, 'trace', true],
-    [5, 900, 'trace', true],
-    [6, 1050, 'trace', true],
-    [7, 1500, 'perm'],
-    [8, 1500, 'trace', true],
-    [9, 1300, 'diff'],
-    [10, 0, 'diff'],
+    [1, 600, null, false, 0],
+    [2, 750, 'trace', false, 1],
+    [3, 850, 'trace', true, 1],
+    [4, 950, 'trace', true, 1],
+    [5, 950, 'trace', true, 2],
+    [6, 1200, 'diff', false, 2],
+    [7, 1500, 'perm', false, 2],
+    [8, 1250, 'trace', true, 3],
+    [9, 900, 'diff', false, 3],
+    [10, 0, 'diff', false, 3],
   ];
 
   let run = 0;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function setPlan(done) {
+    if (planFill) planFill.style.width = `${Math.round((done / 3) * 100)}%`;
+    if (planCount) planCount.textContent = `${done}/3`;
+  }
 
   function setPhase(phase) {
     for (const [key, el] of Object.entries(points)) el.classList.toggle('is-active', key === phase);
@@ -233,19 +236,21 @@
 
   function showFinal() {
     section.classList.remove('demo-armed');
-    steps.forEach((el) => el.classList.add('is-shown'));
+    steps.forEach((els) => els.forEach((el) => el.classList.add('is-shown')));
     win.querySelectorAll('.is-running').forEach((el) => el.classList.remove('is-running'));
     perm?.classList.add('is-resolved');
     win.classList.add('is-done');
+    setPlan(3);
     setPhase(null);
   }
 
   function reset() {
     section.classList.add('demo-armed');
     win.classList.remove('is-done');
-    steps.forEach((el) => el.classList.remove('is-shown', 'is-running'));
+    steps.forEach((els) => els.forEach((el) => el.classList.remove('is-shown', 'is-running')));
     perm?.classList.remove('is-resolved');
     allowBtn?.classList.remove('is-pressed');
+    setPlan(0);
     setPhase(null);
   }
 
@@ -253,31 +258,36 @@
     const id = ++run;
     reset();
     let running = null;
-    for (const [n, wait, phase, isRow] of SCRIPT) {
+    for (const [n, wait, phase, isRow, planDone] of SCRIPT) {
       if (id !== run) return;
       running?.classList.remove('is-running');
       running = null;
-      const el = steps.get(n);
-      el.classList.add('is-shown');
+      const els = steps.get(n) || [];
+      for (const el of els) el.classList.add('is-shown');
       if (isRow) {
-        el.classList.add('is-running');
-        running = el;
+        const row = els.find((el) => el.tagName === 'LI');
+        if (row) {
+          row.classList.add('is-running');
+          running = row;
+        }
       }
+      setPlan(planDone);
       if (phase) setPhase(phase);
       if (n === 7) {
-        await sleep(wait - 450);
+        await sleep(wait - 420);
         if (id !== run) return;
         allowBtn?.classList.add('is-pressed');
-        await sleep(450);
+        await sleep(420);
         if (id !== run) return;
-        perm.classList.add('is-resolved');
+        perm?.classList.add('is-resolved');
         continue;
       }
       await sleep(wait);
     }
     if (id !== run) return;
+    running?.classList.remove('is-running');
     win.classList.add('is-done');
-    await sleep(900);
+    await sleep(800);
     if (id === run) section.classList.remove('demo-armed');
   }
 
