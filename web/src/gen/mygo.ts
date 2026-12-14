@@ -556,8 +556,6 @@ export interface Settings {
   theme: string;
   /** acrylic | solid */
   themeBackground?: string;
-  /** time | project */
-  conversationGroupBy?: string;
   /** docked | floating */
   fileViewerMode?: string;
   /** message column max width in px; 0 = default */

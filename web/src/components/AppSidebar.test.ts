@@ -13,7 +13,7 @@ vi.mock("../store", async () => {
     settingsOpen: false,
     notifPanelOpen: false,
     userAvatar: "",
-    settings: { conversationGroupBy: "project", bots: [] as Bot[] },
+    settings: { bots: [] as Bot[] },
     metas: {} as Record<string, Meta>,
     lives: {}, transcripts: {}, turnOutcome: {},
     activeSpaceId: null as string | null,
@@ -35,7 +35,7 @@ vi.mock("../store", async () => {
     newConversation: vi.fn(), newConversationInDir: vi.fn(), newSpaceSession: vi.fn(), openBotChat: vi.fn(),
     openBots: vi.fn(), openBotPanel: vi.fn(), openSpaceDialog: vi.fn(), pin: vi.fn(), pinSpace: vi.fn(), remove: vi.fn(),
     pinProjectDir: vi.fn(), hideProjectDir: vi.fn(), setProjectSort: vi.fn(), reorderProjectDirs: vi.fn(),
-    removeWorktree: vi.fn(), rename: vi.fn(), saveSettings: vi.fn(), selectSpace: vi.fn(), selectSpaceSession: vi.fn(),
+    removeWorktree: vi.fn(), rename: vi.fn(), selectSpace: vi.fn(), selectSpaceSession: vi.fn(),
     setArchived: vi.fn(), setUserAvatar: vi.fn(), spaceOutcomeOf: vi.fn(), switchToRemoteHost: vi.fn(),
   };
 });
@@ -62,7 +62,7 @@ vi.mock("./SpaceAvatarStack.vue", () => ({ default: {} }));
 
 import {
   archiveSpaceSession, hideProjectDir, newConversation, openBotChat, openBots, openSpaceDialog, pinProjectDir, remove,
-  reorderProjectDirs, saveSettings, select, selectSpaceSession, setArchived, setNavMode, setProjectSort, store,
+  reorderProjectDirs, select, selectSpaceSession, setArchived, setNavMode, setProjectSort, store,
 } from "../store";
 import AppSidebar from "./AppSidebar.vue";
 
@@ -94,8 +94,15 @@ type Sidebar = {
   expandedProjectKeys: string[];
   projectGroupKeys: string[];
   projectSectionItems: ConversationItemType[];
+  projectFolderItemsMap: Map<string, ConversationItemType[]>;
   projectSort: "recent" | "manual";
   moveProjectFolder: (from: number, to: number) => void;
+  toggleSection: (key: string) => void;
+  onProjectFolderClick: (key: string) => void;
+  isProjectFolderExpanded: (key: string) => boolean;
+  chatScrollHeight: number;
+  folderStickyTop: (idx: number) => number;
+  recentStickyTop: number;
   projectViewMenu: {
     items: { key?: string; children?: { key?: string }[] }[];
     onClick: (info: { key: string }) => void;
@@ -201,7 +208,7 @@ beforeEach(() => {
   store.settings = {
     theme: "system", sendKey: "enter", autoAllow: false, notifyNeedYou: true,
     notifyTurnDone: true, notifySound: false, notifyInApp: true, defaultAgent: "agent", recentDirs: [], agents: {}, customAgents: [],
-    conversationGroupBy: "project", bots: [bot()],
+    bots: [bot()],
   };
   store.metas = {};
   store.lives = {};
@@ -339,26 +346,14 @@ describe("project folder actions", () => {
   it("seeds manual order with the current order when the filter picks it", async () => {
     seedProjects();
     const vm = mountSidebar();
-    expect(vm.projectViewMenu.items.map((i) => i.key)).toEqual(["layout", "sort"]);
-    expect(vm.projectViewMenu.items[0]?.children?.map((i) => i.key)).toEqual(["group-project", "group-time"]);
-    expect(vm.projectViewMenu.items[1]?.children?.map((i) => i.key)).toEqual(["sort-recent", "sort-manual"]);
+    expect(vm.projectViewMenu.items.map((i) => i.key)).toEqual(["sort"]);
+    expect(vm.projectViewMenu.items[0]?.children?.map((i) => i.key)).toEqual(["sort-recent", "sort-manual"]);
     vm.projectViewMenu.onClick({ key: "sort-manual" });
     expect(setProjectSort).toHaveBeenCalledWith("manual", ["/b", "/a"]);
     Object.assign(store.settings!, { projectSort: "manual" });
     await nextTick();
     vm.projectViewMenu.onClick({ key: "sort-recent" });
     expect(setProjectSort).toHaveBeenCalledWith("recent", undefined);
-  });
-
-  it("switches the sidebar grouping from the same menu", async () => {
-    seedProjects();
-    const vm = mountSidebar();
-    vm.projectViewMenu.onClick({ key: "group-time" });
-    expect(saveSettings).toHaveBeenCalledWith({ conversationGroupBy: "time" });
-    store.settings!.conversationGroupBy = "time";
-    await nextTick();
-    vm.projectViewMenu.onClick({ key: "group-project" });
-    expect(saveSettings).toHaveBeenCalledWith({ conversationGroupBy: "project" });
   });
 
   it("moves a dropped folder to the requested index", async () => {
@@ -599,15 +594,12 @@ describe.each<Panel>(["project", "bot"])("%s preview visibility", (panel) => {
   });
 });
 
-describe("group eligibility and mode transitions", () => {
-  it("reveals an existing seventh selection when switching from time to project grouping", async () => {
+describe("group eligibility", () => {
+  it("reveals an existing seventh selection when the sidebar mounts", async () => {
     const list = seed("project");
-    store.settings!.conversationGroupBy = "time";
     store.activeId = list[6].id;
     const vm = mountSidebar();
-    expect(vm.expandedAllProjects.size).toBe(0);
-    store.settings!.conversationGroupBy = "project";
-    await nextTick();
+    expect(vm.expandedAllProjects.size).toBe(1);
     expect(ids(vm.visibleMetas)).toEqual(ids(list));
     toggleShowAll(vm, "project");
     vm.showArchived = true;
@@ -932,5 +924,74 @@ describe("command menu and notifications", () => {
     expect(selectSpaceSession).toHaveBeenCalledWith("sp", "s1");
     pick(vm.commandActions, "act:new-space").onSelect?.();
     expect(openSpaceDialog).toHaveBeenCalledWith(null);
+  });
+});
+
+describe("stacked sticky project folders and sections", () => {
+  it("stacks every folder directly below 项目 and docks 最近 beneath all folders", async () => {
+    store.navMode = "chat";
+    store.metas = {
+      a: meta("a", { cwd: "/a", updatedAt: 30 }),
+      b: meta("b", { cwd: "/b", updatedAt: 20 }),
+      c: meta("c", { cwd: "/c", updatedAt: 10 }),
+      r: meta("r", { cwd: "", updatedAt: 5 }),
+    };
+    const vm = mountSidebar();
+    vm.chatScrollHeight = 700;
+    await nextTick();
+
+    expect(vm.projectGroupKeys).toEqual(["/a", "/b", "/c"]);
+    expect(vm.folderStickyTop(0)).toBe(26);
+    expect(vm.folderStickyTop(1)).toBe(56);
+    expect(vm.folderStickyTop(2)).toBe(86);
+    expect(vm.recentStickyTop).toBe(116);
+
+    // Collapsing 项目 brings 最近 right beneath the 项目 header.
+    vm.toggleSection("projects");
+    await nextTick();
+    expect(vm.recentStickyTop).toBe(26);
+  });
+
+  it("clamps overflowing folder tops on exact 30px steps when viewport is too short", async () => {
+    store.navMode = "chat";
+    for (let i = 0; i < 12; i++) {
+      store.metas[`p${i}`] = meta(`p${i}`, { cwd: `/proj-${i}`, updatedAt: 100 - i });
+    }
+    const vm = mountSidebar();
+    vm.chatScrollHeight = 400;
+    await nextTick();
+
+    // maxRecentTop = 400 - 26 - 112 = 262 -> 7 full folders fit (26 + 7*30 = 236).
+    expect(vm.recentStickyTop).toBe(236);
+    expect(vm.folderStickyTop(0)).toBe(26);
+    expect(vm.folderStickyTop(6)).toBe(206);
+    expect(vm.folderStickyTop(7)).toBe(206);
+    expect(vm.folderStickyTop(11)).toBe(206);
+  });
+
+  it("toggles folder expansion on header click and builds per-folder flat item lists", async () => {
+    const list = seed("project", 8);
+    store.settings!.recentDirs = ["/empty"];
+    const vm = mountSidebar();
+
+    expect(vm.isProjectFolderExpanded("/project")).toBe(true);
+    expect(vm.isProjectFolderExpanded("/empty")).toBe(false);
+    expect(vm.projectFolderItemsMap.get("/project")?.map((it) => it.key)).toEqual([
+      ...ids(list.slice(0, 6)),
+      "__proj_more__:/project",
+    ]);
+    expect(vm.projectFolderItemsMap.get("/empty")).toEqual([]);
+
+    // Clicking an empty project leaves it closed; clicking a populated one toggles it.
+    vm.onProjectFolderClick("/empty");
+    await nextTick();
+    expect(vm.isProjectFolderExpanded("/empty")).toBe(false);
+
+    vm.onProjectFolderClick("/project");
+    await nextTick();
+    expect(vm.isProjectFolderExpanded("/project")).toBe(false);
+    vm.onProjectFolderClick("/project");
+    await nextTick();
+    expect(vm.isProjectFolderExpanded("/project")).toBe(true);
   });
 });

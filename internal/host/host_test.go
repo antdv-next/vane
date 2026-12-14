@@ -439,44 +439,6 @@ func TestCreateWithoutWorkingDir(t *testing.T) {
 	}
 }
 
-func TestConversationGroupBySettingPersists(t *testing.T) {
-	dir := t.TempDir()
-	got := loadSettings(dir)
-	if got.ConversationGroupBy != "time" {
-		t.Fatalf("default ConversationGroupBy = %q, want time", got.ConversationGroupBy)
-	}
-
-	h := &Host{
-		opts:     Options{DataDir: dir, Push: func(Push) {}},
-		settings: got,
-		lives:    map[string]*live{},
-	}
-	api := NewAPI(h)
-
-	got.ConversationGroupBy = "project"
-	saved, err := api.SaveSettings(got)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if saved.ConversationGroupBy != "project" {
-		t.Fatalf("saved ConversationGroupBy = %q, want project", saved.ConversationGroupBy)
-	}
-
-	reloaded := loadSettings(dir)
-	if reloaded.ConversationGroupBy != "project" {
-		t.Fatalf("reloaded ConversationGroupBy = %q, want project", reloaded.ConversationGroupBy)
-	}
-
-	reloaded.ConversationGroupBy = "invalid"
-	normalized, err := api.SaveSettings(reloaded)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if normalized.ConversationGroupBy != "time" {
-		t.Fatalf("invalid ConversationGroupBy normalized to %q, want time", normalized.ConversationGroupBy)
-	}
-}
-
 func TestProjectFolderPrefsPersist(t *testing.T) {
 	dir := t.TempDir()
 	h := &Host{

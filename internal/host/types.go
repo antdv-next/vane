@@ -8,29 +8,28 @@ type Event = map[string]any
 
 // Settings are the user's preferences, stored in settings.json.
 type Settings struct {
-	Theme               string                   `json:"theme"`                         // system | light | dark
-	ThemeBackground     string                   `json:"themeBackground,omitempty"`     // acrylic | solid
-	ConversationGroupBy string                   `json:"conversationGroupBy,omitempty"` // time | project
-	FileViewerMode      string                   `json:"fileViewerMode,omitempty"`      // docked | floating
-	ChatWidth           int                      `json:"chatWidth,omitempty"`           // message column max width in px; 0 = default
-	SendKey             string                   `json:"sendKey"`                       // enter | modEnter
-	AutoAllow           bool                     `json:"autoAllow"`                     // answer permission requests with "allow once"
-	NotifyNeedYou       bool                     `json:"notifyNeedYou"`                 // notify when an agent waits for user confirmation
-	NotifyTurnDone      bool                     `json:"notifyTurnDone"`                // notify when a conversation turn finishes
-	NotifySound         bool                     `json:"notifySound"`                   // play sound with desktop notifications
-	NotifyInApp         bool                     `json:"notifyInApp"`                   // collect pending/finished sessions in the sidebar bell
-	DefaultAgent        string                   `json:"defaultAgent"`                  // agent of new conversations
-	ChatModels          map[string]ChatModelPref `json:"chatModels,omitempty"`
-	RecentDirs          []string                 `json:"recentDirs"`
-	PinnedProjects      []string                 `json:"pinnedProjects,omitempty"` // project folders pinned to the top of the sidebar
-	HiddenProjects      []string                 `json:"hiddenProjects,omitempty"` // project folders removed from the sidebar; their chats fall back to 最近
-	ProjectSort         string                   `json:"projectSort,omitempty"`    // recent | manual; how project folders order in the sidebar
-	ProjectOrder        []string                 `json:"projectOrder,omitempty"`   // manual order of project folders in the sidebar
-	NodePath            string                   `json:"nodePath,omitempty"`
-	Agents              map[string]AgentOverride `json:"agents"`
-	CustomAgents        []CustomAgent            `json:"customAgents"`
-	Bots                []Bot                    `json:"bots"`
-	Remote              RemoteSettings           `json:"remote,omitempty"`
+	Theme           string                   `json:"theme"`                     // system | light | dark
+	ThemeBackground string                   `json:"themeBackground,omitempty"` // acrylic | solid
+	FileViewerMode  string                   `json:"fileViewerMode,omitempty"`  // docked | floating
+	ChatWidth       int                      `json:"chatWidth,omitempty"`       // message column max width in px; 0 = default
+	SendKey         string                   `json:"sendKey"`                   // enter | modEnter
+	AutoAllow       bool                     `json:"autoAllow"`                 // answer permission requests with "allow once"
+	NotifyNeedYou   bool                     `json:"notifyNeedYou"`             // notify when an agent waits for user confirmation
+	NotifyTurnDone  bool                     `json:"notifyTurnDone"`            // notify when a conversation turn finishes
+	NotifySound     bool                     `json:"notifySound"`               // play sound with desktop notifications
+	NotifyInApp     bool                     `json:"notifyInApp"`               // collect pending/finished sessions in the sidebar bell
+	DefaultAgent    string                   `json:"defaultAgent"`              // agent of new conversations
+	ChatModels      map[string]ChatModelPref `json:"chatModels,omitempty"`
+	RecentDirs      []string                 `json:"recentDirs"`
+	PinnedProjects  []string                 `json:"pinnedProjects,omitempty"` // project folders pinned to the top of the sidebar
+	HiddenProjects  []string                 `json:"hiddenProjects,omitempty"` // project folders removed from the sidebar; their chats fall back to 最近
+	ProjectSort     string                   `json:"projectSort,omitempty"`    // recent | manual; how project folders order in the sidebar
+	ProjectOrder    []string                 `json:"projectOrder,omitempty"`   // manual order of project folders in the sidebar
+	NodePath        string                   `json:"nodePath,omitempty"`
+	Agents          map[string]AgentOverride `json:"agents"`
+	CustomAgents    []CustomAgent            `json:"customAgents"`
+	Bots            []Bot                    `json:"bots"`
+	Remote          RemoteSettings           `json:"remote,omitempty"`
 }
 
 type ChatModelPref struct {

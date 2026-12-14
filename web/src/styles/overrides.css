@@ -509,6 +509,10 @@
 /* The chat list scrollport carries no top padding so a pinned section head sits
    flush against the top edge — a padding there leaves a strip above it that
    scrolled rows show through. Keep the resting 2px offset on the first block. */
+.xc-chat-scroll {
+  isolation: isolate;
+  scroll-padding-top: var(--sticky-stack-h, 0px);
+}
 .xc-chat-scroll > :first-child {
   margin-top: 2px;
 }
@@ -1083,16 +1087,19 @@
   line-height: normal;
   transition: background-color 0.14s var(--ease);
 }
-/* Manual project sorting: Sortable (vue-draggable-plus) drags the folder group
-   by its head; the ghost is the row left in place, the fallback follows the
-   cursor. */
-.xc-convs.is-manual-sort .xc-folder-head {
+/* Manual project sorting: pointer drag on sticky folder rows keeps dragging
+   working even while folders are stacked at the top of the list. */
+.xc-convs.is-manual-sort .xc-folder-head,
+.xc-folder-sticky-row.is-manual-sort .xc-folder-head {
   cursor: grab;
 }
-.xc-convs.is-manual-sort .xc-folder-head:active {
+.xc-convs.is-manual-sort .xc-folder-head:active,
+.xc-folder-sticky-row.is-manual-sort .xc-folder-head:active {
   cursor: grabbing;
 }
-.xc-folder-drop-slot {
+.xc-folder-drop-slot,
+.xc-folder-sticky-row.is-dragging-source,
+.xc-folder-body.is-dragging-source {
   opacity: 0.3;
 }
 /* The preview follows the cursor as the folder pill alone; the group it stands
@@ -1122,35 +1129,78 @@
 .xc-folder-drag-ghost .antd-conversations-group-collapsible-list {
   display: none;
 }
-/* Project folder heads pin right below the 项目 section head while their group
-   scrolls; the pill only turns into glass once it is actually pinned. The antdx
-   root ul ships overflowY:auto, which makes it the sticky heads' scroll
-   container — since it never scrolls internally the heads would just ride the
-   natural flow away. Let the sidebar list own the scrolling instead. */
-.xc-convs.is-sticky-groups {
-  overflow-y: visible !important;
-}
-.xc-convs.is-sticky-groups .antd-conversations-group-title-collapsible {
+/* Project folder rows are direct children of the chat scrollport so each folder
+   docks underneath the previous one after its conversations scroll past instead
+   of getting pushed out of view. */
+.xc-folder-sticky-row {
   position: sticky;
-  /* Flush against the stuck section head (26px tall, no margin below it while
-     stuck) — any gap here lets rows show through between the two heads. */
-  top: 26px;
-  z-index: 2;
+  margin-top: 2px;
+  cursor: pointer;
+  user-select: none;
+  transition: opacity 0.14s var(--ease);
 }
-.xc-convs.is-sticky-groups .antd-conversations-group-title.is-stuck .xc-folder-head {
+.xc-folder-sticky-row.is-drop-before::before,
+.xc-folder-sticky-row.is-drop-after::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ink);
+  pointer-events: none;
+}
+.xc-folder-sticky-row.is-drop-before::before {
+  top: -1px;
+}
+.xc-folder-sticky-row.is-drop-after::after {
+  bottom: -1px;
+}
+.xc-folder-sticky-row.is-stuck {
+  /* Opaque outer backing prevents scrolling rows from peeking behind rounded
+     bottom corners of the last stuck row. */
+  background-color: var(--bg);
+}
+.xc-folder-sticky-row.is-stuck .xc-folder-head {
   /* Opaque on purpose: a translucent fill + backdrop blur still lets the rows
      scrolling underneath ghost through in WKWebView. */
   background-color: var(--bg);
   background-image: linear-gradient(var(--hover), var(--hover));
-  /* Flush against the section head above — square the joining edge. */
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
+  border-radius: 0;
 }
-.xc-convs.is-sticky-groups .antd-conversations-group-title.is-stuck:hover .xc-folder-head {
+.xc-folder-sticky-row.is-stuck.is-stuck-last .xc-folder-head {
+  box-shadow: 0 1px 0 var(--border);
+}
+.xc-folder-sticky-row.is-stuck:hover .xc-folder-head {
   background-image: linear-gradient(var(--active), var(--active));
 }
+.xc-folder-sticky-row:not(.is-stuck):hover .xc-folder-head,
+.xc-folder-sticky-row:not(.is-stuck):focus-within .xc-folder-head {
+  background: var(--hover);
+}
+.xc-folder-sticky-row:hover .xc-folder-acts,
+.xc-folder-sticky-row:focus-within .xc-folder-acts {
+  display: flex;
+}
+.xc-convs.xc-folder-convs {
+  overflow-y: visible !important;
+  padding: 1px 0 6px !important;
+}
+.xc-convs.xc-recent-convs {
+  overflow-y: visible !important;
+}
+.xc-recent-body {
+  padding-top: 2px;
+}
+.xc-sec-divider {
+  margin-top: 10px;
+  height: 9px;
+  border-top: 1px solid var(--border);
+  flex: none;
+}
 /* Bot panel: each bot head pins to the top of the list while its conversations
-   scroll underneath. Same antdx overflow fix as the project folders above. */
+   scroll underneath. The antdx root ul ships overflowY:auto, which would trap
+   sticky heads inside it. */
 .xc-convs.is-sticky-bots {
   overflow-y: visible !important;
 }
@@ -1299,16 +1349,18 @@
   user-select: none;
   transition: background-color 0.14s var(--ease), color 0.14s var(--ease);
 }
-.xc-sec-head:hover {
+.xc-sec-head:not(.is-stuck):hover {
   background: var(--hover);
   color: var(--text-2);
 }
-/* 项目 / 最近 heads pin to the top of the list; the glass backdrop only shows
-   while pinned so scrolled rows never bleed through the label. */
+/* 项目 / 最近 heads pin to the top of the list (项目 at top:0, 最近 right
+   below the stacked project folders). Keep margin-bottom at 0 at all times so
+   toggling .is-stuck never shifts layout height or triggers scroll-anchor jitter. */
 .xc-sec-head.is-sticky {
   position: sticky;
   top: 0;
-  z-index: 3;
+  z-index: 500;
+  margin-bottom: 0;
 }
 .xc-sec-head.is-stuck {
   /* Opaque on purpose: a translucent fill + backdrop blur still lets the rows
@@ -1316,26 +1368,21 @@
   background-color: var(--bg);
   background-image: linear-gradient(var(--hover), var(--hover));
   color: var(--text-2);
-  /* No breathing room below a stuck head — the stuck folder head pins flush
-     against it, and a margin here would leave a see-through strip. Square the
-     joining edge so the two heads meet without triangular corner gaps. */
-  margin-bottom: 0;
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
+  border-radius: 0;
+}
+.xc-sec-head.is-stuck.is-stuck-last {
+  box-shadow: 0 1px 0 var(--border);
+}
+.xc-sec-head.is-recent.is-stuck {
+  box-shadow: inset 0 1px 0 var(--border);
+}
+.xc-sec-head.is-recent.is-stuck.is-stuck-last {
+  box-shadow: inset 0 1px 0 var(--border), 0 1px 0 var(--border);
 }
 .xc-sec-head.is-stuck:hover {
+  background-color: var(--bg);
   background-image: linear-gradient(var(--active), var(--active));
   color: var(--text);
-}
-/* Collapsing a section shrinks its box to the head's height: the head would be
-   pushed out of its own box and stuck folder heads would escape the collapse
-   clip. Drop sticky entirely while collapsed. */
-.xc-sec.is-collapsed-sec .xc-sec-head.is-sticky {
-  position: static;
-}
-.xc-sec.is-collapsed-sec .xc-convs.is-sticky-groups .antd-conversations-group-title-collapsible {
-  position: static;
-  display: none;
 }
 .xc-sec-head.is-static {
   margin: 10px 0 2px;
@@ -1347,10 +1394,6 @@
 }
 .xc-convs.xc-chat-convs > li:first-child .xc-sec-head.is-static {
   margin-top: 2px;
-}
-.xc-sec-spacer {
-  flex: none;
-  width: 11px;
 }
 .xc-sec-ic {
   flex: none;

@@ -12,9 +12,8 @@ import {
 } from "@antdv-next/icons";
 import { Button, Checkbox, Dropdown, Empty, Input, Modal, Tooltip, message } from "antdv-next";
 import { Icon, addCollection, type IconifyJSON } from "@iconify/vue";
-import { useDraggable } from "vue-draggable-plus";
 import rawLucide from "virtual:iconify-lucide";
-import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { inApp } from "../api";
 import { activeRemoteHost, remoteState } from "../remote/hosts";
 import {
@@ -335,10 +334,7 @@ function collapseAllProjects() {
   persistCollapsedProjects(next);
 }
 
-const groupMode = computed<"time" | "project">(() =>
-  store.settings?.conversationGroupBy === "project" ? "project" : "time",
-);
-const isProjectMode = computed(() => !showArchived.value && groupMode.value === "project");
+const isProjectMode = computed(() => !showArchived.value);
 
 const collapsedProjects = ref<Set<string>>((() => {
   try {
@@ -384,19 +380,6 @@ function formatDisplayPath(p: string): string {
   return norm;
 }
 
-const groupRank = (m: Meta) => {
-  if (m.pinned) return 0;
-  const d = new Date(m.updatedAt);
-  const today = new Date();
-  const day = 86_400_000;
-  const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
-  if (d.getTime() >= startOfToday) return 1;
-  if (d.getTime() >= startOfToday - day) return 2;
-  if (d.getTime() >= startOfToday - 7 * day) return 3;
-  return 4;
-};
-const groupName = (m: Meta) => ["置顶", "今天", "昨天", "近 7 天", "更早"][groupRank(m)];
-
 const archivedCount = computed(() => sortedMetas.value.filter((m) => !m.botId && isArchived(m.id)).length);
 const archivedBotCount = computed(() => sortedMetas.value.filter((m) => Boolean(m.botId) && isArchived(m.id)).length);
 
@@ -425,11 +408,7 @@ const filtered = computed(() => {
     .filter((m) => !m.botId)
     .filter((m) => (showArchived.value ? isArchived(m.id) : !isArchived(m.id) && hasConversationContent(m)));
 
-  if (showArchived.value || groupMode.value === "project") {
-    return list.sort((a, b) => b.updatedAt - a.updatedAt);
-  }
-
-  return list.sort((a, b) => groupRank(a) - groupRank(b) || b.updatedAt - a.updatedAt);
+  return list.sort((a, b) => b.updatedAt - a.updatedAt);
 });
 
 // Folders pinned/chatted before the 项目 list existed still belong to the section.
@@ -649,8 +628,7 @@ async function removeProjectFolder(group: string, displayName: string) {
   }
 }
 
-// Sidebar display settings: grouping and how project folders sort. It lives in
-// the toolbar because 合并显示 removes the 项目 section this menu controls.
+// How project folders sort. It lives in the toolbar as a shortcut for 设置 › 通用.
 const projectViewOpen = ref(false);
 
 const projectViewMenu = computed(() => {
@@ -672,10 +650,6 @@ const projectViewMenu = computed(() => {
   });
   return {
     items: [
-      parent("layout", "lucide:folder", "整理侧边栏", [
-        leaf("group-project", "lucide:folder", "分项目显示", groupMode.value === "project"),
-        leaf("group-time", "lucide:list", "合并显示", groupMode.value === "time"),
-      ]),
       parent("sort", "lucide:arrow-up-down", "聊天排序方式", [
         leaf("sort-recent", "lucide:clock", "最近更新", projectSort.value === "recent"),
         leaf("sort-manual", "lucide:grip-vertical", "手动排序", projectSort.value === "manual"),
@@ -685,25 +659,11 @@ const projectViewMenu = computed(() => {
       // Choosing inside a submenu does not close the parent dropdown, so the
       // next click on the trigger would only cancel the stale open state.
       projectViewOpen.value = false;
-      if (key === "group-project") void chooseGroupMode("project");
-      else if (key === "group-time") void chooseGroupMode("time");
-      else if (key === "sort-recent") void chooseProjectSort("recent");
+      if (key === "sort-recent") void chooseProjectSort("recent");
       else if (key === "sort-manual") void chooseProjectSort("manual");
     },
   };
 });
-
-async function chooseGroupMode(mode: "time" | "project") {
-  if (mode === groupMode.value) return;
-  try {
-    await saveSettings({ conversationGroupBy: mode });
-    message.success(
-      mode === "project" ? "已切换为分项目显示" : "已切换为合并显示，可在 设置 › 通用 切回",
-    );
-  } catch (e) {
-    message.error(e instanceof Error ? e.message : String(e));
-  }
-}
 
 async function chooseProjectSort(next: ProjectSort) {
   if (next === projectSort.value) return;
@@ -717,37 +677,181 @@ async function chooseProjectSort(next: ProjectSort) {
   }
 }
 
-// Manual project sorting is handled by Sortable (via vue-draggable-plus): it
-// gives a real drag preview and drop animation, and keeps the whole folder
-// group (head + chats) together.
-const projectConvsRef = ref<{ nativeElement?: HTMLElement } | null>(null);
-const projectListEl = computed(() => projectConvsRef.value?.nativeElement ?? null);
+// Manual project sorting: pointer drag on the sticky folder rows lets users
+// reorder folders even while heads are stacked at the top of the list.
+const draggingFolderKey = ref<string | null>(null);
+const dragOverFolderIndex = ref<number>(-1);
+const dragOverPosition = ref<"before" | "after">("before");
+let suppressFolderClick = false;
+let activeFolderDrag: {
+  key: string;
+  fromIdx: number;
+  startX: number;
+  startY: number;
+  offsetX: number;
+  offsetY: number;
+  started: boolean;
+  insertSlot: number;
+  rowEl: HTMLElement;
+  ghostEl: HTMLElement | null;
+} | null = null;
 
-const projectDrag = useDraggable<unknown>(projectListEl, {
-  immediate: false,
-  animation: 160,
-  draggable: "li",
-  handle: ".xc-folder-head",
-  // The head's own buttons must stay clickable instead of starting a drag.
-  filter: ".xc-folder-acts",
-  forceFallback: true,
-  fallbackOnBody: true,
-  fallbackClass: "xc-folder-drag-ghost",
-  ghostClass: "xc-folder-drop-slot",
-  onUpdate: (evt) => moveProjectFolder(evt.oldIndex ?? -1, evt.newIndex ?? -1),
-});
+function cleanupFolderDrag() {
+  if (activeFolderDrag?.ghostEl) {
+    activeFolderDrag.ghostEl.remove();
+  }
+  activeFolderDrag = null;
+  draggingFolderKey.value = null;
+  dragOverFolderIndex.value = -1;
+  window.removeEventListener("pointermove", onFolderPointerMove);
+  window.removeEventListener("pointerup", onFolderPointerUp);
+  window.removeEventListener("pointercancel", onFolderPointerCancel);
+}
 
-watch(
-  [projectSort, projectListEl],
-  ([sort, el]) => {
-    if (sort !== "manual" || !el) {
-      projectDrag.destroy();
-      return;
+function updateFolderDragTarget(clientY: number) {
+  const drag = activeFolderDrag;
+  const scroller = chatScrollEl.value;
+  if (!drag || !scroller) return;
+  const rows = Array.from(scroller.querySelectorAll<HTMLElement>(":scope > .xc-folder-sticky-row"));
+  if (!rows.length) return;
+  let slot = rows.length;
+  let overIdx = rows.length - 1;
+  let overPos: "before" | "after" = "after";
+  for (let i = 0; i < rows.length; i++) {
+    const rect = rows[i].getBoundingClientRect();
+    const mid = rect.top + rect.height / 2;
+    if (clientY < mid) {
+      slot = i;
+      overIdx = i;
+      overPos = "before";
+      break;
     }
-    projectDrag.start(el);
+  }
+  drag.insertSlot = slot;
+  const targetIdx = slot > drag.fromIdx ? slot - 1 : slot;
+  if (targetIdx === drag.fromIdx) {
+    dragOverFolderIndex.value = -1;
+  } else {
+    dragOverFolderIndex.value = overIdx;
+    dragOverPosition.value = overPos;
+  }
+}
+
+function onFolderPointerMove(e: PointerEvent) {
+  const drag = activeFolderDrag;
+  if (!drag) return;
+  if (!drag.started) {
+    if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 5) return;
+    drag.started = true;
+    draggingFolderKey.value = drag.key;
+    suppressFolderClick = true;
+    const head = drag.rowEl.querySelector<HTMLElement>(".xc-folder-head");
+    if (head) {
+      const rect = head.getBoundingClientRect();
+      const ghost = document.createElement("div");
+      ghost.className = "xc-folder-drag-ghost";
+      ghost.style.position = "fixed";
+      ghost.style.left = "0";
+      ghost.style.top = "0";
+      ghost.style.width = `${rect.width}px`;
+      ghost.style.pointerEvents = "none";
+      ghost.style.zIndex = "9999";
+      ghost.appendChild(head.cloneNode(true));
+      document.body.appendChild(ghost);
+      drag.ghostEl = ghost;
+    }
+  }
+  if (drag.ghostEl) {
+    drag.ghostEl.style.transform = `translate3d(${Math.round(e.clientX - drag.offsetX)}px, ${Math.round(e.clientY - drag.offsetY)}px, 0)`;
+  }
+  const scroller = chatScrollEl.value;
+  if (scroller) {
+    const sRect = scroller.getBoundingClientRect();
+    const edge = 28;
+    if (e.clientY < sRect.top + edge) scroller.scrollTop -= 8;
+    else if (e.clientY > sRect.bottom - edge) scroller.scrollTop += 8;
+  }
+  updateFolderDragTarget(e.clientY);
+}
+
+function onFolderPointerUp() {
+  const drag = activeFolderDrag;
+  if (!drag) return;
+  const { started, fromIdx, insertSlot } = drag;
+  cleanupFolderDrag();
+  if (started) {
+    const toIdx = insertSlot > fromIdx ? insertSlot - 1 : insertSlot;
+    if (toIdx !== fromIdx) moveProjectFolder(fromIdx, toIdx);
+    requestAnimationFrame(() => {
+      suppressFolderClick = false;
+    });
+  }
+}
+
+function onFolderPointerCancel() {
+  const wasStarted = Boolean(activeFolderDrag?.started);
+  cleanupFolderDrag();
+  if (wasStarted) {
+    requestAnimationFrame(() => {
+      suppressFolderClick = false;
+    });
+  }
+}
+
+function onFolderPointerDown(e: PointerEvent, key: string, idx: number) {
+  if (projectSort.value !== "manual" || e.button !== 0) return;
+  const target = e.target as HTMLElement | null;
+  if (target?.closest(".xc-folder-acts, button")) return;
+  const rowEl = e.currentTarget as HTMLElement | null;
+  if (!rowEl) return;
+  const rect = rowEl.getBoundingClientRect();
+  activeFolderDrag = {
+    key,
+    fromIdx: idx,
+    startX: e.clientX,
+    startY: e.clientY,
+    offsetX: e.clientX - rect.left,
+    offsetY: e.clientY - rect.top,
+    started: false,
+    insertSlot: idx,
+    rowEl,
+    ghostEl: null,
+  };
+  window.addEventListener("pointermove", onFolderPointerMove);
+  window.addEventListener("pointerup", onFolderPointerUp);
+  window.addEventListener("pointercancel", onFolderPointerCancel);
+}
+
+onBeforeUnmount(cleanupFolderDrag);
+
+function isProjectFolderExpanded(groupKey: string): boolean {
+  return projectHasChats(groupKey) && !collapsedProjects.value.has(groupKey);
+}
+
+function onProjectFolderClick(groupKey: string) {
+  if (suppressFolderClick) return;
+  if (!projectHasChats(groupKey)) return;
+  const expanded = new Set(expandedProjectKeys.value);
+  if (expanded.has(groupKey)) expanded.delete(groupKey);
+  else expanded.add(groupKey);
+  onProjectExpand([...expanded]);
+}
+
+function onProjectFolderKeydown(e: KeyboardEvent, groupKey: string) {
+  if (e.target !== e.currentTarget) return;
+  e.preventDefault();
+  onProjectFolderClick(groupKey);
+}
+
+const ProjectFolderLabel = defineComponent({
+  name: "ProjectFolderLabel",
+  props: {
+    group: { type: String, required: true },
   },
-  { immediate: true, flush: "post" },
-);
+  setup(props) {
+    return () => renderProjectGroupLabel(props.group);
+  },
+});
 
 function moveProjectFolder(from: number, to: number) {
   const keys = [...projectGroupKeys.value];
@@ -840,13 +944,6 @@ function renderProjectGroupLabel(group: string) {
   );
 }
 
-function renderTimeGroupLabel(group: string) {
-  return h("div", { class: "xc-sec-head is-static" }, [
-    h("span", { class: "xc-sec-spacer" }),
-    h("span", { class: "xc-sec-title" }, group),
-  ]);
-}
-
 function renderArchiveGroupLabel(group: string) {
   return h("div", { class: "xc-sec-head is-static" }, [
     lucideIcon("lucide:archive", 11, "xc-sec-ic"),
@@ -857,7 +954,7 @@ function renderArchiveGroupLabel(group: string) {
 const groupableConfig = computed(() => {
   if (!isProjectMode.value) {
     return {
-      label: showArchived.value ? renderArchiveGroupLabel : renderTimeGroupLabel,
+      label: renderArchiveGroupLabel,
       collapsible: false as const,
     };
   }
@@ -874,7 +971,7 @@ const items = computed<ConversationItemType[]>(() => {
     return filtered.value.map((m) => ({
       key: m.id,
       label: m.title,
-      group: showArchived.value ? ARCHIVE_GROUP : groupName(m),
+      group: ARCHIVE_GROUP,
       "data-meta": m,
     }));
   }
@@ -938,6 +1035,39 @@ const projectSectionItems = computed(() =>
   items.value.filter((it) => (it as unknown as { group?: string }).group !== NO_PROJECT_KEY),
 );
 
+const projectFolderItemsMap = computed(() => {
+  const map = new Map<string, ConversationItemType[]>();
+  if (!isProjectMode.value) return map;
+  for (const key of projectGroupKeys.value) {
+    const list = projectBuckets.value.get(key) ?? [];
+    if (!list.length) {
+      map.set(key, []);
+      continue;
+    }
+    const showAll = isProjectShowAll(key);
+    const hasMore = list.length > GROUP_PREVIEW_LIMIT;
+    const shown = hasMore && !showAll ? list.slice(0, GROUP_PREVIEW_LIMIT) : list;
+    const rows: ConversationItemType[] = shown.map((m) => ({
+      key: m.id,
+      label: m.title,
+      "data-meta": m,
+    }));
+    if (hasMore) {
+      const remaining = list.length - GROUP_PREVIEW_LIMIT;
+      rows.push({
+        key: `${PROJECT_MORE_PREFIX}${key}`,
+        label: showAll ? "收起" : `展开全部 (还有 ${remaining} 条)`,
+        class: "xc-conv-more-item",
+        "data-more-group": key,
+        "data-more-expanded": showAll,
+        "data-more-remaining": remaining,
+      } as ConversationItemType);
+    }
+    map.set(key, rows);
+  }
+  return map;
+});
+
 const recentSectionItems = computed(() =>
   items.value
     .filter((it) => (it as unknown as { group?: string }).group === NO_PROJECT_KEY)
@@ -950,18 +1080,95 @@ const projectSectionCount = computed(() =>
 
 const recentSectionCount = computed(() => projectBuckets.value.get(NO_PROJECT_KEY)?.length ?? 0);
 
-// Sticky list heads: in the chat panel the 项目 / 最近 heads pin to the top and
-// each project folder head pins right beneath the section head; in the bot and
-// space panels the group head itself pins to the top. Only pinned heads get the
-// glass backdrop — painting it on every head would tint the whole list.
+// Stacked sticky geometry for the chat sidebar:
+// 项目 pins at top: 0, each project folder docks right underneath the previous
+// folder as its conversations finish scrolling (staying pinned instead of
+// scrolling away), and 最近 docks beneath the stacked folders. If a tiny window
+// or very large folder count would otherwise push 最近 off-screen, clamp only
+// the overflowing tail so chats remain reachable.
+const SEC_HEAD_H = 26;
+const FOLDER_HEAD_H = 30;
+const MIN_SCROLL_VIEWPORT_H = 112;
+
 const chatScrollEl = ref<HTMLElement | null>(null);
 const botScrollEl = ref<HTMLElement | null>(null);
 const spaceScrollEl = ref<HTMLElement | null>(null);
+const chatScrollHeight = ref(0);
+let chatScrollRO: ResizeObserver | null = null;
 let stuckFrame = 0;
 
+const stickyLayout = computed(() => {
+  const folderCount = isSectionCollapsed("projects") ? 0 : projectGroupKeys.value.length;
+  const unclampedRecentTop = SEC_HEAD_H + folderCount * FOLDER_HEAD_H;
+  const vh = chatScrollHeight.value;
+  if (vh <= 0 || folderCount === 0) {
+    return {
+      recentTop: unclampedRecentTop,
+      maxFolderTop: unclampedRecentTop - FOLDER_HEAD_H,
+    };
+  }
+  const maxRecentTop = Math.max(SEC_HEAD_H, vh - SEC_HEAD_H - MIN_SCROLL_VIEWPORT_H);
+  if (unclampedRecentTop <= maxRecentTop) {
+    return {
+      recentTop: unclampedRecentTop,
+      maxFolderTop: unclampedRecentTop - FOLDER_HEAD_H,
+    };
+  }
+  const maxFullFolders = Math.max(1, Math.floor((maxRecentTop - SEC_HEAD_H) / FOLDER_HEAD_H));
+  const clampedRecentTop = SEC_HEAD_H + maxFullFolders * FOLDER_HEAD_H;
+  return {
+    recentTop: clampedRecentTop,
+    maxFolderTop: SEC_HEAD_H + (maxFullFolders - 1) * FOLDER_HEAD_H,
+  };
+});
+
+function folderStickyTop(idx: number): number {
+  const raw = SEC_HEAD_H + idx * FOLDER_HEAD_H;
+  return Math.min(raw, Math.max(SEC_HEAD_H, stickyLayout.value.maxFolderTop));
+}
+
+function folderStickyStyle(idx: number) {
+  return {
+    top: `${folderStickyTop(idx)}px`,
+    zIndex: 10 + Math.min(idx, 480),
+  };
+}
+
+const recentStickyTop = computed(() => stickyLayout.value.recentTop);
+const recentStickyStyle = computed(() => ({
+  top: `${recentStickyTop.value}px`,
+  zIndex: 499,
+}));
+
 function refreshStuckHeads() {
-  // A sticky head sits above its own containing block once pinned, which is a
-  // cheaper and more exact test than comparing against the scrollport top.
+  const chatScroller = chatScrollEl.value;
+  if (chatScroller) {
+    const scrollerTop = chatScroller.getBoundingClientRect().top;
+    const stickyEls = Array.from(
+      chatScroller.querySelectorAll<HTMLElement>(":scope > .xc-sec-head.is-sticky, :scope > .xc-folder-sticky-row"),
+    );
+    const stuckEls: HTMLElement[] = [];
+    for (const el of stickyEls) {
+      const stickyTop = parseFloat(getComputedStyle(el).top) || 0;
+      const stuck = chatScroller.scrollTop > 0 && el.getBoundingClientRect().top - scrollerTop <= stickyTop + 0.5;
+      el.classList.toggle("is-stuck", stuck);
+      el.classList.remove("is-stuck-last", "is-stuck-has-next");
+      if (stuck) stuckEls.push(el);
+    }
+    let stackBottom = 0;
+    for (let i = 0; i < stuckEls.length; i++) {
+      const el = stuckEls[i];
+      if (i === stuckEls.length - 1) {
+        el.classList.add("is-stuck-last");
+        stackBottom = Math.max(0, Math.round(el.getBoundingClientRect().bottom - scrollerTop));
+      } else {
+        el.classList.add("is-stuck-has-next");
+      }
+    }
+    chatScroller.style.setProperty("--sticky-stack-h", `${stackBottom}px`);
+  }
+
+  // Bot and Space panels pin each group head within its own group container.
   const isStuck = (el: HTMLElement) => {
     const box = el.parentElement;
     if (!box) return false;
@@ -972,13 +1179,13 @@ function refreshStuckHeads() {
       (parseFloat(style.paddingTop) || 0);
     return el.getBoundingClientRect().top > restTop + 0.5;
   };
-  for (const scroller of [chatScrollEl.value, botScrollEl.value, spaceScrollEl.value]) {
+  for (const scroller of [botScrollEl.value, spaceScrollEl.value]) {
     if (!scroller) continue;
     for (const head of scroller.querySelectorAll<HTMLElement>(".xc-sec-head.is-sticky")) {
       head.classList.toggle("is-stuck", isStuck(head));
     }
     for (const title of scroller.querySelectorAll<HTMLElement>(
-      ".xc-convs.is-sticky-groups .antd-conversations-group-title, .xc-convs.is-sticky-bots .antd-conversations-group-title",
+      ".xc-convs.is-sticky-bots .antd-conversations-group-title",
     )) {
       title.classList.toggle("is-stuck", isStuck(title));
     }
@@ -1010,7 +1217,39 @@ function onSpaceListScroll() {
   scheduleStuckRefresh();
 }
 
+watch(
+  chatScrollEl,
+  (el) => {
+    chatScrollRO?.disconnect();
+    chatScrollRO = null;
+    if (!el) {
+      chatScrollHeight.value = 0;
+      return;
+    }
+    chatScrollHeight.value = el.clientHeight;
+    if (typeof ResizeObserver !== "undefined") {
+      chatScrollRO = new ResizeObserver((entries) => {
+        const h = entries[0]?.contentRect.height ?? el.clientHeight;
+        if (Math.abs(h - chatScrollHeight.value) >= 1) {
+          chatScrollHeight.value = h;
+          scheduleStuckRefresh();
+        }
+      });
+      chatScrollRO.observe(el);
+    }
+  },
+  { flush: "post" },
+);
+
 onMounted(() => nextTick(refreshStuckHeads));
+onBeforeUnmount(() => {
+  chatScrollRO?.disconnect();
+  chatScrollRO = null;
+  if (stuckFrame) {
+    cancelAnimationFrame(stuckFrame);
+    stuckFrame = 0;
+  }
+});
 
 const visibleMetas = computed(() => {
   if (store.navMode === "bot") {
@@ -2255,6 +2494,7 @@ const commandSuggestions = computed(() => commandSessions.value.slice(0, 3).map(
 watch(
   () => [
     store.navMode,
+    projectGroupKeys.value.join("|"),
     projectSectionItems.value.length,
     recentSectionItems.value.length,
     expandedProjectKeys.value.join("|"),
@@ -2421,107 +2661,141 @@ watch(
         @click.capture="onListClickCapture"
         @contextmenu="onListContextMenu"
         @scroll="onChatListScroll"
+        @transitionend="scheduleStuckRefresh"
       >
         <template v-if="isProjectMode && items.length">
-          <div class="xc-sec" :class="{ 'is-collapsed-sec': isSectionCollapsed('projects') }">
-            <div
-              class="xc-sec-head is-projects is-sticky"
-              :class="{ 'is-acts-open': projectViewOpen }"
-              @click="toggleSection('projects')"
-            >
-              <Icon
-                icon="lucide:chevron-down"
-                :width="11"
-                :height="11"
-                class="xc-chevron flex-none"
-                :class="{ 'is-open': !isSectionCollapsed('projects') }"
-              />
-              <span class="xc-sec-title">项目</span>
-              <span class="xc-sec-count">{{ projectSectionCount }}</span>
-              <span class="xc-sec-acts" :class="{ 'is-open': projectViewOpen }" @click.stop>
-                <Tooltip title="全部收起" :mouse-enter-delay="0.3">
-                  <Button type="text" size="small" class="xc-conv-mini" aria-label="全部收起" @click="collapseAllProjects">
-                    <Icon icon="lucide:chevrons-up" :width="13" :height="13" />
+          <div
+            class="xc-sec-head is-projects is-sticky"
+            :class="{ 'is-acts-open': projectViewOpen }"
+            @click="toggleSection('projects')"
+          >
+            <Icon
+              icon="lucide:chevron-down"
+              :width="11"
+              :height="11"
+              class="xc-chevron flex-none"
+              :class="{ 'is-open': !isSectionCollapsed('projects') }"
+            />
+            <span class="xc-sec-title">项目</span>
+            <span class="xc-sec-count">{{ projectSectionCount }}</span>
+            <span class="xc-sec-acts" :class="{ 'is-open': projectViewOpen }" @click.stop>
+              <Tooltip title="全部收起" :mouse-enter-delay="0.3">
+                <Button type="text" size="small" class="xc-conv-mini" aria-label="全部收起" @click="collapseAllProjects">
+                  <Icon icon="lucide:chevrons-up" :width="13" :height="13" />
+                </Button>
+              </Tooltip>
+              <Tooltip title="添加项目" :mouse-enter-delay="0.3">
+                <Button type="text" size="small" class="xc-conv-mini" aria-label="添加项目" @click="projectPickerOpen = true">
+                  <Icon icon="lucide:plus" :width="13" :height="13" />
+                </Button>
+              </Tooltip>
+              <Dropdown
+                v-model:open="projectViewOpen"
+                :menu="projectViewMenu"
+                :trigger="['click']"
+                placement="bottomRight"
+                :destroy-on-hidden="true"
+              >
+                <Tooltip title="聊天排序方式" :mouse-enter-delay="0.3">
+                  <Button type="text" size="small" class="xc-conv-mini" aria-label="聊天排序方式">
+                    <Icon icon="lucide:sliders-horizontal" :width="13" :height="13" />
                   </Button>
                 </Tooltip>
-                <Tooltip title="添加项目" :mouse-enter-delay="0.3">
-                  <Button type="text" size="small" class="xc-conv-mini" aria-label="添加项目" @click="projectPickerOpen = true">
-                    <Icon icon="lucide:plus" :width="13" :height="13" />
-                  </Button>
-                </Tooltip>
-                <Dropdown
-                  v-model:open="projectViewOpen"
-                  :menu="projectViewMenu"
-                  :trigger="['click']"
-                  placement="bottomRight"
-                  :destroy-on-hidden="true"
-                >
-                  <Tooltip title="整理侧边栏" :mouse-enter-delay="0.3">
-                    <Button type="text" size="small" class="xc-conv-mini" aria-label="整理侧边栏">
-                      <Icon icon="lucide:sliders-horizontal" :width="13" :height="13" />
-                    </Button>
-                  </Tooltip>
-                </Dropdown>
-              </span>
-            </div>
-            <div class="xc-collapse" :class="{ 'is-open': !isSectionCollapsed('projects') }">
-              <div class="xc-collapse-inner">
-                <Conversations
-                  v-if="projectSectionItems.length"
-                  ref="projectConvsRef"
-                  :items="projectSectionItems"
-                  :active-key="selecting ? undefined : (store.activeId ?? undefined)"
-                  :label-render="chatLabelRender"
-                  :menu="selecting ? undefined : menuFor"
-                  :groupable="groupableConfig"
-                  class="xc-convs xc-chat-convs is-project-mode is-sticky-groups"
-                  :class="{ 'is-selecting': selecting, 'is-manual-sort': projectSort === 'manual' }"
-                  @active-change="onConvActiveChange"
-                />
-                <div v-else class="xc-sec-empty">还没有关联目录的对话</div>
-              </div>
-            </div>
+              </Dropdown>
+            </span>
           </div>
 
-          <div class="xc-sec" :class="{ 'is-collapsed-sec': isSectionCollapsed('recent') }">
-            <div class="xc-sec-head is-sticky" @click="toggleSection('recent')">
-              <Icon
-                icon="lucide:chevron-down"
-                :width="11"
-                :height="11"
-                class="xc-chevron flex-none"
-                :class="{ 'is-open': !isSectionCollapsed('recent') }"
+          <template v-if="!isSectionCollapsed('projects')">
+            <template v-if="projectGroupKeys.length">
+              <template v-for="(groupKey, idx) in projectGroupKeys" :key="groupKey">
+                <div
+                  role="button"
+                  tabindex="0"
+                  class="xc-folder-sticky-row"
+                  :class="{
+                    'is-manual-sort': projectSort === 'manual',
+                    'is-dragging-source': draggingFolderKey === groupKey,
+                    'is-drop-before': dragOverFolderIndex === idx && dragOverPosition === 'before',
+                    'is-drop-after': dragOverFolderIndex === idx && dragOverPosition === 'after',
+                  }"
+                  :style="folderStickyStyle(idx)"
+                  :aria-expanded="isProjectFolderExpanded(groupKey)"
+                  :data-folder-key="groupKey"
+                  @click="onProjectFolderClick(groupKey)"
+                  @keydown.enter="onProjectFolderKeydown($event, groupKey)"
+                  @keydown.space="onProjectFolderKeydown($event, groupKey)"
+                  @pointerdown="onFolderPointerDown($event, groupKey, idx)"
+                >
+                  <ProjectFolderLabel :group="groupKey" />
+                </div>
+
+                <div
+                  v-if="projectHasChats(groupKey)"
+                  class="xc-collapse xc-folder-body"
+                  :class="{
+                    'is-open': isProjectFolderExpanded(groupKey),
+                    'is-dragging-source': draggingFolderKey === groupKey,
+                  }"
+                >
+                  <div class="xc-collapse-inner">
+                    <Conversations
+                      :items="projectFolderItemsMap.get(groupKey) ?? []"
+                      :active-key="selecting ? undefined : (store.activeId ?? undefined)"
+                      :label-render="chatLabelRender"
+                      :menu="selecting ? undefined : menuFor"
+                      class="xc-convs xc-chat-convs xc-folder-convs"
+                      :class="{ 'is-selecting': selecting }"
+                      @active-change="onConvActiveChange"
+                    />
+                  </div>
+                </div>
+              </template>
+            </template>
+            <div v-else class="xc-sec-empty">还没有关联目录的对话</div>
+          </template>
+
+          <div class="xc-sec-divider" aria-hidden="true" />
+          <div
+            class="xc-sec-head is-recent is-sticky"
+            :style="recentStickyStyle"
+            @click="toggleSection('recent')"
+          >
+            <Icon
+              icon="lucide:chevron-down"
+              :width="11"
+              :height="11"
+              class="xc-chevron flex-none"
+              :class="{ 'is-open': !isSectionCollapsed('recent') }"
+            />
+            <span class="xc-sec-title">最近</span>
+            <span class="xc-sec-count">{{ recentSectionCount }}</span>
+            <span class="xc-sec-acts" @click.stop>
+              <Tooltip title="新建对话" :mouse-enter-delay="0.3">
+                <Button
+                  type="text"
+                  size="small"
+                  class="xc-conv-mini"
+                  aria-label="新建对话"
+                  @click="newConversationInDir('')"
+                >
+                  <Icon icon="lucide:plus" :width="13" :height="13" />
+                </Button>
+              </Tooltip>
+            </span>
+          </div>
+          <div class="xc-collapse xc-recent-body" :class="{ 'is-open': !isSectionCollapsed('recent') }">
+            <div class="xc-collapse-inner">
+              <Conversations
+                v-if="recentSectionItems.length"
+                :items="recentSectionItems"
+                :active-key="selecting ? undefined : (store.activeId ?? undefined)"
+                :label-render="chatLabelRender"
+                :menu="selecting ? undefined : menuFor"
+                class="xc-convs xc-chat-convs xc-recent-convs"
+                :class="{ 'is-selecting': selecting }"
+                @active-change="onConvActiveChange"
               />
-              <span class="xc-sec-title">最近</span>
-              <span class="xc-sec-count">{{ recentSectionCount }}</span>
-              <span class="xc-sec-acts" @click.stop>
-                <Tooltip title="新建对话" :mouse-enter-delay="0.3">
-                  <Button
-                    type="text"
-                    size="small"
-                    class="xc-conv-mini"
-                    aria-label="新建对话"
-                    @click="newConversationInDir('')"
-                  >
-                    <Icon icon="lucide:plus" :width="13" :height="13" />
-                  </Button>
-                </Tooltip>
-              </span>
-            </div>
-            <div class="xc-collapse" :class="{ 'is-open': !isSectionCollapsed('recent') }">
-              <div class="xc-collapse-inner">
-                <Conversations
-                  v-if="recentSectionItems.length"
-                  :items="recentSectionItems"
-                  :active-key="selecting ? undefined : (store.activeId ?? undefined)"
-                  :label-render="chatLabelRender"
-                  :menu="selecting ? undefined : menuFor"
-                  class="xc-convs xc-chat-convs"
-                  :class="{ 'is-selecting': selecting }"
-                  @active-change="onConvActiveChange"
-                />
-                <div v-else class="xc-sec-empty">没有未关联项目的对话</div>
-              </div>
+              <div v-else class="xc-sec-empty">没有未关联项目的对话</div>
             </div>
           </div>
         </template>

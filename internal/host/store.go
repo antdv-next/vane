@@ -805,19 +805,18 @@ func cloneEvent(e Event) Event {
 
 func loadSettings(dir string) Settings {
 	s := Settings{
-		Theme:               "system",
-		ThemeBackground:     "acrylic",
-		ConversationGroupBy: "time",
-		FileViewerMode:      "docked",
-		ProjectSort:         "recent",
-		SendKey:             "modEnter",
-		NotifyNeedYou:       true,
-		NotifyTurnDone:      true,
-		NotifySound:         true,
-		NotifyInApp:         true,
-		Agents:              map[string]AgentOverride{},
-		ChatModels:          map[string]ChatModelPref{},
-		Bots:                []Bot{},
+		Theme:           "system",
+		ThemeBackground: "acrylic",
+		FileViewerMode:  "docked",
+		ProjectSort:     "recent",
+		SendKey:         "modEnter",
+		NotifyNeedYou:   true,
+		NotifyTurnDone:  true,
+		NotifySound:     true,
+		NotifyInApp:     true,
+		Agents:          map[string]AgentOverride{},
+		ChatModels:      map[string]ChatModelPref{},
+		Bots:            []Bot{},
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, "settings.json")); err == nil {
 		_ = json.Unmarshal(b, &s)
@@ -836,9 +835,6 @@ func loadSettings(dir string) Settings {
 	}
 	if s.ThemeBackground == "" {
 		s.ThemeBackground = "acrylic"
-	}
-	if s.ConversationGroupBy != "project" {
-		s.ConversationGroupBy = "time"
 	}
 	if s.FileViewerMode != "floating" {
 		s.FileViewerMode = "docked"

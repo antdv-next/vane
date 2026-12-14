@@ -423,7 +423,6 @@ export interface ChatModelPref {
 export interface Settings {
   theme: "system" | "light" | "dark";
   themeBackground?: "acrylic" | "solid";
-  conversationGroupBy?: "time" | "project";
   fileViewerMode?: "docked" | "floating";
   chatWidth?: number;
   sendKey: "enter" | "modEnter";

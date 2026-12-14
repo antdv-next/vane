@@ -647,9 +647,6 @@ func (a *API) SaveSettings(s Settings) (Settings, error) {
 	if s.ProjectSort != "manual" {
 		s.ProjectSort = "recent"
 	}
-	if s.ConversationGroupBy != "project" {
-		s.ConversationGroupBy = "time"
-	}
 	// Older versions allowed custom agent ids that now collide with a built-in
 	// Pi id. Keep those savable so an unrelated settings change is not blocked;
 	// only a newly introduced collision is rejected.

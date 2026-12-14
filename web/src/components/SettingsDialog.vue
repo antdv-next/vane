@@ -69,7 +69,6 @@ watch(
       local.value.customAgents = local.value.customAgents ?? [];
       local.value.recentDirs = local.value.recentDirs ?? [];
       local.value.themeBackground = local.value.themeBackground === "solid" ? "solid" : "acrylic";
-      local.value.conversationGroupBy = local.value.conversationGroupBy === "project" ? "project" : "time";
       local.value.fileViewerMode = local.value.fileViewerMode === "floating" ? "floating" : "docked";
       local.value.chatWidth = local.value.chatWidth ?? 0;
       if (store.settingsTab) {
@@ -866,7 +865,7 @@ const navGroups = [
   {
     label: "应用",
     items: [
-      { key: "general", label: "通用", desc: "会话分组、文件预览、发送快捷键与运行环境", icon: SettingOutlined },
+      { key: "general", label: "通用", desc: "文件预览、发送快捷键与运行环境", icon: SettingOutlined },
       { key: "appearance", label: "外观", desc: "浅色深色、背景质感与会话宽度", icon: BgColorsOutlined },
       { key: "notify", label: "通知", desc: "站内汇总、待确认提醒、会话完成通知与提示音", icon: BellOutlined },
       { key: "remote", label: "远程控制", desc: "零服务器端到端加密远程访问、扫码配对与手机审批通知", icon: CloudServerOutlined },
@@ -1708,38 +1707,6 @@ const activeNav = computed(() => {
 
           <!-- General Preferences -->
           <div v-else-if="tab === 'general' && local" class="flex flex-col gap-1">
-          <section class="flex items-center gap-[14px] py-[10px] border-0 border-b border-solid border-line last-of-type:border-b-0">
-            <div class="flex-1 min-w-0">
-              <div class="text-[13px] fw-530">会话分组方式</div>
-              <div class="text-[11.5px] text-ink-3 mt-[1px]">侧栏对话列表按时间分段，或按所属项目目录归类展示</div>
-            </div>
-            <div class="inline-flex items-center gap-[2px] p-[3px] rounded-[9px] bg-hover border border-solid border-line-strong flex-none" role="radiogroup" aria-label="会话分组方式">
-              <button
-                type="button"
-                class="h-[26px] px-[11px] border-0 rounded-[6px] text-[12px] cursor-pointer whitespace-nowrap transition-all duration-160 ease-xc"
-                :class="
-                  local.conversationGroupBy !== 'project'
-                    ? 'bg-ink-solid text-ink-inv fw-580 shadow-[0_1px_4px_rgba(0,0,0,0.24)]'
-                    : 'bg-transparent text-ink-2 font-medium hover:text-ink hover:bg-surface-2'
-                "
-                @click="local.conversationGroupBy = 'time'"
-              >
-                按时间
-              </button>
-              <button
-                type="button"
-                class="h-[26px] px-[11px] border-0 rounded-[6px] text-[12px] cursor-pointer whitespace-nowrap transition-all duration-160 ease-xc"
-                :class="
-                  local.conversationGroupBy === 'project'
-                    ? 'bg-ink-solid text-ink-inv fw-580 shadow-[0_1px_4px_rgba(0,0,0,0.24)]'
-                    : 'bg-transparent text-ink-2 font-medium hover:text-ink hover:bg-surface-2'
-                "
-                @click="local.conversationGroupBy = 'project'"
-              >
-                按项目
-              </button>
-            </div>
-          </section>
 
           <section class="flex items-center gap-[14px] py-[10px] border-0 border-b border-solid border-line last-of-type:border-b-0">
             <div class="flex-1 min-w-0">
