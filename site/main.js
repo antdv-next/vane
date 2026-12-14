@@ -203,22 +203,23 @@
     steps.get(n).push(el);
   }
   const points = Object.fromEntries([...section.querySelectorAll('[data-phase]')].map((el) => [el.dataset.phase, el]));
+  const deck = document.getElementById('demo-deck');
   const perm = win.querySelector('.xc-perm');
-  const allowBtn = win.querySelector('.xc-pbtn-primary');
+  const allowBtn = win.querySelector('.xc-pbtn-allow');
   const planFill = document.getElementById('demo-plan-fill');
   const planCount = document.getElementById('demo-plan-count');
 
   // [step, delay after showing (ms), phase, isRunningRow, planDone]
   const SCRIPT = [
-    [1, 600, null, false, 0],
-    [2, 750, 'trace', false, 1],
-    [3, 850, 'trace', true, 1],
-    [4, 950, 'trace', true, 1],
-    [5, 950, 'trace', true, 2],
-    [6, 1200, 'diff', false, 2],
-    [7, 1500, 'perm', false, 2],
-    [8, 1250, 'trace', true, 3],
-    [9, 900, 'diff', false, 3],
+    [1, 550, null, false, 0],
+    [2, 700, 'trace', false, 1],
+    [3, 800, 'trace', true, 1],
+    [4, 900, 'trace', true, 1],
+    [5, 900, 'trace', true, 2],
+    [6, 1150, 'diff', false, 2],
+    [7, 2100, 'perm', false, 2],
+    [8, 1200, 'trace', true, 3],
+    [9, 850, 'diff', false, 3],
     [10, 0, 'diff', false, 3],
   ];
 
@@ -239,6 +240,7 @@
     steps.forEach((els) => els.forEach((el) => el.classList.add('is-shown')));
     win.querySelectorAll('.is-running').forEach((el) => el.classList.remove('is-running'));
     perm?.classList.add('is-resolved');
+    deck?.classList.remove('has-perm');
     win.classList.add('is-done');
     setPlan(3);
     setPhase(null);
@@ -249,6 +251,7 @@
     win.classList.remove('is-done');
     steps.forEach((els) => els.forEach((el) => el.classList.remove('is-shown', 'is-running')));
     perm?.classList.remove('is-resolved');
+    deck?.classList.remove('has-perm');
     allowBtn?.classList.remove('is-pressed');
     setPlan(0);
     setPhase(null);
@@ -274,12 +277,14 @@
       setPlan(planDone);
       if (phase) setPhase(phase);
       if (n === 7) {
-        await sleep(wait - 420);
+        deck?.classList.add('has-perm');
+        await sleep(wait - 450);
         if (id !== run) return;
         allowBtn?.classList.add('is-pressed');
-        await sleep(420);
+        await sleep(450);
         if (id !== run) return;
         perm?.classList.add('is-resolved');
+        deck?.classList.remove('has-perm');
         continue;
       }
       await sleep(wait);

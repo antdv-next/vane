@@ -20,9 +20,9 @@
 **Antdv Next X-Chat** is a local-first desktop and web workbench for **Claude Code**, **Codex**, **Qoder**, **Antigravity**, **OpenCode**, **Grok Build**, **Command Code**, **Pi**, **Oh My Pi**, and custom coding agents — connecting to the agents already installed on your machine via the [Agent Client Protocol (ACP)](https://agentclientprotocol.com).
 
 <p align="center">
-  <img src="docs/screenshots/hero-dark-en.png" alt="Antdv Next X-Chat — local-first multi-agent desktop workbench" width="96%" />
+  <img src="docs/screenshots/hero-dark.png" alt="Antdv Next X-Chat — local-first multi-agent desktop workbench" width="96%" />
   <br />
-  <sub><em>Note: English screenshots are localized previews; the app UI is currently in Chinese. The agent picker screenshot in the showcase is a real capture, with demo data.</em></sub>
+  <sub><em>All screenshots are real captures of X-Chat v0.0.19 with demo data (the app UI is currently in Chinese).</em></sub>
 </p>
 
 ## ✨ Features
@@ -65,14 +65,14 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/trace-diff-dark-en.png" alt="Structured operation chain and inline code diff" width="100%" />
+      <img src="docs/screenshots/trace-diff-dark.png" alt="Structured operation chain and inline code diff" width="100%" />
       <br />
       <sub><strong>Structured Operation Chain & Inline Diff</strong> — Every search, edit, test run, and diff line is auditable at a glance.</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/agent-picker-dark.png" alt="Agent and model picker, used to switch agents inside a running conversation" width="100%" />
       <br />
-      <sub><strong>Mid-Conversation Agent Hot-Switch</strong> — Hand off between Claude Code, Codex, Qoder, and custom ACP agents from one picker (real capture).</sub>
+      <sub><strong>Mid-Conversation Agent Hot-Switch</strong> — Hand off between Claude Code, Codex, Qoder, and custom ACP agents from one picker.</sub>
     </td>
   </tr>
 </table>
@@ -88,9 +88,9 @@
         <sub><strong>Permission Controls</strong> — Inline tool approval above the composer.</sub>
       </td>
       <td width="50%" align="center">
-        <img src="docs/screenshots/workspace-light.png" alt="File tree, editor, and conversation in the workspace" width="100%" />
+        <img src="docs/screenshots/workspace-dark.png" alt="Sidebar, conversation, and CodeMirror 6 editor in the workspace" width="100%" />
         <br />
-        <sub><strong>Integrated Workspace</strong> — File tree, CodeMirror 6 editor, and conversation side by side.</sub>
+        <sub><strong>Integrated Workspace</strong> — Project sidebar, conversation, and CodeMirror 6 editor side by side.</sub>
       </td>
     </tr>
   </table>

@@ -38,6 +38,7 @@
       <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
       <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></symbol>
       <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></symbol>
+      <symbol id="i-shield-alert" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="M12 8v4"/><path d="M12 16h.01"/></symbol>
       <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></symbol>
       <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
       <symbol id="i-file-edit" viewBox="0 0 24 24"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></symbol>
@@ -352,35 +353,37 @@
             </div>
           </div>
 
-          <!-- Real X-Chat bottom composer + docked permission deck right above it -->
+          <!-- Real X-Chat unified 2-layer deck: permission header wraps Composer seamlessly (Composer.vue) -->
           <div class="xc-dock">
-            <div class="xc-perm" data-step="7">
-              <div class="xc-perm-row">
-                <span class="xc-perm-ic" aria-hidden="true"><svg class="i i-xs"><use href="#i-shield"/></svg></span>
-                <div class="xc-perm-info">
-                  <b><span data-l="en">Run command</span><span data-l="zh">执行命令</span></b>
-                  <span>pnpm vitest run tests/charge.concurrency.spec.ts</span>
-                </div>
-                <div class="xc-perm-btns" aria-hidden="true">
-                  <span class="xc-pbtn"><span data-l="en">Deny</span><span data-l="zh">拒绝</span></span>
-                  <span class="xc-pbtn xc-pbtn-primary"><span data-l="en">Allow once</span><span data-l="zh">允许一次</span></span>
-                  <span class="xc-pbtn"><span data-l="en">Session</span><span data-l="zh">本会话允许</span></span>
+            <div class="xc-deck" id="demo-deck">
+              <div class="xc-perm" data-step="7">
+                <div class="xc-perm-row">
+                  <span class="xc-perm-ic" aria-hidden="true"><svg class="i i-sm"><use href="#i-shield-alert"/></svg></span>
+                  <div class="xc-perm-info">
+                    <span class="xc-perm-title"><span data-l="en">Edit src/payments/chargeService.ts</span><span data-l="zh">编辑 src/payments/chargeService.ts</span></span>
+                    <span class="xc-perm-detail">src/payments/chargeService.ts</span>
+                  </div>
+                  <div class="xc-perm-btns" aria-hidden="true">
+                    <span class="xc-pbtn xc-pbtn-reject"><span data-l="en">Deny</span><span data-l="zh">拒绝</span></span>
+                    <span class="xc-pbtn xc-pbtn-allow"><span data-l="en">Allow once</span><span data-l="zh">允许一次</span></span>
+                    <span class="xc-pbtn xc-pbtn-always"><span data-l="en">Allow for session</span><span data-l="zh">本会话允许</span></span>
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <div class="xc-composer" aria-hidden="true">
-              <span class="xc-placeholder">
-                <span data-l="en">Ask Claude Code to do something…</span>
-                <span data-l="zh">让 Claude Code 做点什么…</span>
-              </span>
-              <div class="xc-composer-bar">
-                <svg class="i i-sm" style="color:var(--muted)"><use href="#i-clip"/></svg>
-                <span class="xc-model-pill">
-                  <svg class="ag-i ag-i-xs" style="--c:#d97757"><use href="#ag-claude"/></svg>
-                  <span>Default (recommended)</span>
+              <div class="xc-composer" aria-hidden="true">
+                <span class="xc-placeholder">
+                  <span data-l="en">Ask Claude Code to do something…</span>
+                  <span data-l="zh">让 Claude Code 做点什么…</span>
                 </span>
-                <span class="xc-send"><svg class="i i-xs"><use href="#i-up"/></svg></span>
+                <div class="xc-composer-bar">
+                  <svg class="i i-sm" style="color:var(--muted)"><use href="#i-clip"/></svg>
+                  <span class="xc-model-pill">
+                    <svg class="ag-i ag-i-xs" style="--c:#d97757"><use href="#ag-claude"/></svg>
+                    <span>Default (recommended)</span>
+                  </span>
+                  <span class="xc-send"><svg class="i i-xs"><use href="#i-up"/></svg></span>
+                </div>
               </div>
             </div>
 
@@ -542,6 +545,9 @@
           <button role="tab" id="tab-picker" aria-controls="panel-picker" aria-selected="false" tabindex="-1">
             <span data-l="en">Agent &amp; model picker</span><span data-l="zh">Agent 与模型选择</span>
           </button>
+          <button role="tab" id="tab-perm" aria-controls="panel-perm" aria-selected="false" tabindex="-1">
+            <span data-l="en">Permission approval</span><span data-l="zh">权限审批</span>
+          </button>
           <button role="tab" id="tab-workspace" aria-controls="panel-workspace" aria-selected="false" tabindex="-1">
             <span data-l="en">Workspace</span><span data-l="zh">代码工作区</span>
           </button>
@@ -566,6 +572,13 @@
                    data-alt-en="Real capture of X-Chat v0.0.19 Agent and Model Picker with official provider icon rail"
                    data-alt-zh="X-Chat v0.0.19 实机界面：左侧 Agent 图标导轨与右侧模型列表选择器"
                    alt="Agent and model picker">
+            </div>
+            <div class="shot" role="tabpanel" id="panel-perm" aria-labelledby="tab-perm" hidden>
+              <img src="assets/permission-real.webp"
+                   width="1024" height="640" loading="lazy" decoding="async"
+                   data-alt-en="Real capture of X-Chat v0.0.19 unified amber permission approval deck wrapping the bottom composer"
+                   data-alt-zh="X-Chat v0.0.19 实机界面：与底部输入框一体化贴合的琥珀色工具权限审批条"
+                   alt="Permission approval deck above the composer">
             </div>
             <div class="shot" role="tabpanel" id="panel-workspace" aria-labelledby="tab-workspace" hidden>
               <img src="assets/workspace-real.webp"

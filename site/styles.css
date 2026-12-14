@@ -1063,87 +1063,130 @@ p {
   }
 }
 
-/* Docked composer + permission bar right above it (matches Composer.vue) */
+/* Unified 2-layer deck: permission header seamlessly wraps Composer (Composer.vue) */
 .xc-dock {
   padding: 0 18px 14px;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
+.xc-deck {
+  position: relative;
+  border-radius: 20px;
+  transition:
+    border-color 0.2s,
+    background-color 0.2s;
+  &.has-perm {
+    border: 1px solid color-mix(in srgb, var(--warn) 38%, var(--border-2));
+    background: color-mix(in srgb, var(--warn-soft) 32%, var(--surface-2));
+    box-shadow: 0 14px 40px rgb(0 0 0 / 0.45);
+    .xc-composer {
+      margin: 0 -1px -1px;
+      background: #1b1f29;
+      border-color: var(--border-2);
+      box-shadow: 0 -2px 12px rgb(0 0 0 / 0.18), inset 0 1px 0 rgb(255 255 255 / 0.08);
+    }
+  }
+}
 .xc-perm {
-  border-radius: 10px;
-  border: 1px solid rgb(251 191 36 / 0.35);
-  background: #181611;
-  padding: 9px 11px;
+  padding: 11px 14px;
   &.is-resolved {
     display: none !important;
   }
 }
 .xc-perm-row {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px 10px;
+  gap: 10px;
+  min-width: 0;
 }
 .xc-perm-ic {
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
-  background: var(--warn-soft);
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warn) 15%, transparent);
   color: var(--warn);
 }
 .xc-perm-info {
   display: grid;
   min-width: 0;
-  flex: 1 1 180px;
-  b {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text);
-  }
-  span {
-    font-family: var(--mono);
-    font-size: 11.5px;
-    color: var(--muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+  flex: 1 1 0;
+}
+.xc-perm-title {
+  font-size: 13px;
+  font-weight: 580;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.xc-perm-detail {
+  margin-top: 1px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .xc-perm-btns {
-  display: flex;
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
+  flex: none;
 }
 .xc-pbtn {
-  padding: 4px 9px;
-  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  height: 27px;
+  padding-inline: 11px;
+  border-radius: 8px;
   border: 1px solid var(--border-2);
-  background: var(--surface-2);
+  background: var(--surface-3);
   color: var(--text-2);
-  font-size: 11.5px;
-  font-weight: 550;
+  font-size: 12px;
+  font-weight: 540;
   white-space: nowrap;
-  transition: transform 0.15s;
+  transition:
+    transform 0.14s,
+    opacity 0.14s;
 }
-.xc-pbtn-primary {
+.xc-pbtn-allow {
   background: var(--ink);
   border-color: var(--ink);
   color: var(--ink-inv);
   &.is-pressed {
-    transform: scale(0.94);
+    transform: scale(0.95);
+    opacity: 0.85;
+  }
+}
+.xc-pbtn-always {
+  color: var(--text);
+}
+@media (max-width: 560px) {
+  .xc-perm-row {
+    flex-wrap: wrap;
+  }
+  .xc-perm-btns {
+    width: 100%;
+    justify-content: flex-end;
   }
 }
 
 .xc-composer {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 11px 13px 10px;
-  border-radius: 12px;
-  border: 1px solid var(--border);
+  padding: 11px 14px 10px;
+  border-radius: 18px;
+  border: 1px solid var(--border-2);
   background: #141720;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
 }
 .xc-placeholder {
   font-size: 12.5px;

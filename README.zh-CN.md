@@ -20,7 +20,7 @@
 **Antdv Next X-Chat** 是一个本地优先的桌面与 Web 编程工作台，通过 [Agent Client Protocol（ACP）](https://agentclientprotocol.com) 连接本机已安装的 **Claude Code**、**Codex**、**Qoder**、**Antigravity**、**OpenCode**、**Grok Build**、**Command Code**、**Pi**、**Oh My Pi** 以及自定义编程 Agent。
 
 <p align="center">
-  <img src="docs/screenshots/hero-dark-zh.png" alt="Antdv Next X-Chat 本地多 Agent 桌面工作台" width="96%" />
+  <img src="docs/screenshots/hero-dark.png" alt="Antdv Next X-Chat 本地多 Agent 桌面工作台" width="96%" />
 </p>
 
 ## ✨ 功能特性
@@ -63,14 +63,14 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/trace-diff-dark-zh.png" alt="结构化操作链与内联代码 Diff 快照" width="100%" />
+      <img src="docs/screenshots/trace-diff-dark.png" alt="结构化操作链与内联代码 Diff 快照" width="100%" />
       <br />
       <sub><strong>结构化操作链与内联 Diff</strong> — 搜索、改码、单测执行与代码变更行级可查。</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/agent-picker-dark.png" alt="会话内热切换 Agent 的 Agent 与模型选择器，左侧为 Agent 导轨，右侧为模型列表" width="100%" />
       <br />
-      <sub><strong>同会话热切换本地 Agent</strong> — 一个选择器在 Claude Code、Codex、Qoder 等本地 Agent 间交接上下文（真实截图，演示数据）。</sub>
+      <sub><strong>同会话热切换本地 Agent</strong> — 一个选择器在 Claude Code、Codex、Qoder 等本地 Agent 间交接上下文。</sub>
     </td>
   </tr>
 </table>
@@ -86,9 +86,9 @@
         <sub><strong>实时权限控制</strong> — 工具审批条直接浮现在输入台上方。</sub>
       </td>
       <td width="50%" align="center">
-        <img src="docs/screenshots/workspace-light.png" alt="并排显示的文件树、编辑器和对话" width="100%" />
+        <img src="docs/screenshots/workspace-dark.png" alt="项目侧栏、对话与 CodeMirror 6 编辑器并排" width="100%" />
         <br />
-        <sub><strong>集成代码工作区</strong> — 文件树、CodeMirror 6 编辑器与对话并排协作。</sub>
+        <sub><strong>集成代码工作区</strong> — 项目侧栏、对话与 CodeMirror 6 编辑器三栏并排协作。</sub>
       </td>
     </tr>
   </table>
