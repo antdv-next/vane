@@ -96,6 +96,7 @@ function stepFontSize(delta: number) {
 }
 
 function onFontSizeInput(e: Event) {
+  if (e instanceof KeyboardEvent && e.isComposing) return;
   const el = e.target as HTMLInputElement;
   const raw = Number(el.value);
   if (Number.isFinite(raw) && raw > 0) {
@@ -115,6 +116,7 @@ function stepLineHeight(delta: number) {
 }
 
 function onLineHeightInput(e: Event) {
+  if (e instanceof KeyboardEvent && e.isComposing) return;
   const el = e.target as HTMLInputElement;
   const raw = Number(el.value);
   if (Number.isFinite(raw) && raw > 0) {
@@ -228,14 +230,23 @@ const glyphClock = "\uF017";
             <MinusOutlined />
           </button>
           <input
-            type="number"
+            type="text"
+            inputmode="decimal"
+            role="spinbutton"
             :value="resolved.fontSize"
-            :min="TERMINAL_FONT_SIZE_MIN"
-            :max="TERMINAL_FONT_SIZE_MAX"
-            step="0.5"
+            :aria-valuenow="resolved.fontSize"
+            :aria-valuemin="TERMINAL_FONT_SIZE_MIN"
+            :aria-valuemax="TERMINAL_FONT_SIZE_MAX"
             aria-label="字体大小"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
             class="w-[58px] h-7 px-2 rounded-[7px] border border-solid border-line-strong bg-modal text-ink text-center font-mono text-[12px] outline-none focus:border-ink-solid"
             @change="onFontSizeInput"
+            @keydown.enter="onFontSizeInput"
+            @keydown.up.prevent="stepFontSize(0.5)"
+            @keydown.down.prevent="stepFontSize(-0.5)"
           />
           <button
             type="button"
@@ -303,14 +314,23 @@ const glyphClock = "\uF017";
             <MinusOutlined />
           </button>
           <input
-            type="number"
+            type="text"
+            inputmode="decimal"
+            role="spinbutton"
             :value="resolved.lineHeight"
-            :min="TERMINAL_LINE_HEIGHT_MIN"
-            :max="TERMINAL_LINE_HEIGHT_MAX"
-            step="0.05"
+            :aria-valuenow="resolved.lineHeight"
+            :aria-valuemin="TERMINAL_LINE_HEIGHT_MIN"
+            :aria-valuemax="TERMINAL_LINE_HEIGHT_MAX"
             aria-label="行高"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
             class="w-[58px] h-7 px-2 rounded-[7px] border border-solid border-line-strong bg-modal text-ink text-center font-mono text-[12px] outline-none focus:border-ink-solid"
             @change="onLineHeightInput"
+            @keydown.enter="onLineHeightInput"
+            @keydown.up.prevent="stepLineHeight(0.05)"
+            @keydown.down.prevent="stepLineHeight(-0.05)"
           />
           <button
             type="button"
