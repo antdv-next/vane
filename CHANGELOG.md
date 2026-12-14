@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.0.19
+
+### English
+
+- Terminal settings: 设置 › 终端 now controls the terminal font family (with curated Nerd Font presets), font size, line height, cursor style and blink, scrollback and default shell, with a live preview and clamped numeric inputs.
+- Send shortcut: pick Enter, ⇧ Shift + Enter or ⌘/Ctrl + Enter as the send key in 设置 › 通用; both the chat and space composers follow it, and the composer hint updates.
+- Sidebar: conversations are always grouped by project — the time-based grouping switch is gone — and section heads plus project folder heads stack while scrolling, so the active folder stays pinned above its chats.
+- Operation chain: the running shimmer now sweeps left to right, and failed rows are highlighted instead of reading like ordinary rows.
+- Toasts: once more than two message toasts are queued, bursts collapse into a layered stack instead of filling the screen.
+- Fixes: typing uppercase letters in the terminal on Windows WebView2 no longer inserts them twice; terminal settings number inputs no longer show native spin buttons.
+
+### 简体中文
+
+- 终端设置：设置 › 终端 现在可以调整终端字体（内置常用 Nerd Font 预设）、字号、行高、光标样式与闪烁、回滚行数与默认 Shell，带实时预览，数值输入自动收敛到合法区间。
+- 发送快捷键：在 设置 › 通用 中可选择 Enter、⇧ Shift + Enter 或 ⌘/Ctrl + Enter 发送；聊天与协作空间的输入框都遵循该设置，输入框提示同步更新。
+- 侧栏：会话始终按项目分组，移除按时间分组的开关；滚动时分组标题与项目文件夹标题依次吸顶堆叠，当前文件夹固定在其会话上方。
+- 操作链条：进行中的扫光改为自左向右，失败行会被高亮，不再与普通行混同。
+- 轻提示：超过两条消息提示排队时折叠成层叠堆，不再铺满屏幕。
+- 修复：Windows WebView2 下终端输入大写字母不再重复上屏；终端设置中的数字输入不再显示原生步进按钮。
+
 ## 0.0.18
 
 ### English
