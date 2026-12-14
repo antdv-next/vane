@@ -843,7 +843,8 @@ function formatTime(ms?: number): string {
           </div>
           <div v-else class="text-[11.5px] text-ink-3">
             填入你自己的固定公网 HTTPS 地址（Tailscale Serve、Cloudflare Named Tunnel、frp 或 Caddy 反代）。
-            配对链接与审批直达链接默认跟着这个域名走（反代需同时转发本机内置的 Web 页面）；若要指向别的域名，在「高级设置」里单独填写。
+            配对链接与审批直达链接默认跟着这个域名走（反代需同时转发本机内置的 Web 页面）；若要指向别的域名，在「2.
+            扫码配对设备」里单独填写。
           </div>
         </div>
 
@@ -905,6 +906,25 @@ function formatTime(ms?: number): string {
           </div>
         </div>
 
+        <div class="flex flex-col gap-1 pt-2.5 border-0 border-t border-solid border-line">
+          <div class="flex items-center gap-2">
+            <span class="text-[11.5px] text-ink-3 flex-none">配对链接域名</span>
+            <Input
+              v-model:value="remote.webAppUrl"
+              size="small"
+              class="flex-1 min-w-0"
+              placeholder="留空则跟随「自定义 / Tailscale」地址，再留空用官方页面"
+            />
+            <Button size="small" :loading="busyToggle" @click="applyRemoteNow()">应用</Button>
+          </div>
+          <div class="text-[11px] text-ink-3">
+            填你自己的域名（缺协议按 https:// 处理），手机扫码打开与审批通知直达的都是它。
+            <template v-if="pairLinkOrigin">
+              当前链接：<code class="font-mono text-ink-2">{{ pairLinkOrigin }}</code>
+            </template>
+          </div>
+        </div>
+
         <div v-if="activePair && pairRemainSec > 0" class="flex flex-wrap items-center gap-4 pt-1">
           <div
             v-if="qrDataUrl"
@@ -922,13 +942,9 @@ function formatTime(ms?: number): string {
             <div class="text-[11.5px] text-ink-3">
               手机扫码打开页面点击「配对并连接」，再回到本机点击「批准」即可。
             </div>
-            <div v-if="pairLinkOrigin" class="flex items-center gap-1.5 min-w-0 text-[11px] text-ink-3">
-              <span class="flex-none">配对链接域名</span>
-              <code class="font-mono text-ink-2 truncate" :title="pairLinkOrigin">{{ pairLinkOrigin }}</code>
-            </div>
             <div v-if="pairBaseIgnored" class="text-[11px] text-warn">
-              自定义域名暂未生效：这条链接只有明文 ws:// 通道，浏览器不允许 https 页面连接它。切换到「自定义 /
-              Tailscale」并填好 HTTPS 地址后重新生成即可。
+              这条链接只有明文 ws:// 通道，浏览器不允许 https 页面连接它，所以域名仍落在 {{ pairLinkOrigin }}。切换到「自定义
+              / Tailscale」并填好 HTTPS 地址后重新生成即可。
             </div>
             <div class="flex flex-wrap gap-2">
               <Button size="small" @click="copyText(activePair.shareUrl || activePair.payload, '已复制配对链接')">
@@ -995,22 +1011,6 @@ function formatTime(ms?: number): string {
               <span class="text-[11.5px] text-ink-3">本地监听地址</span>
               <Input v-model:value="remote.listenAddr" size="small" placeholder="0.0.0.0:4319" />
             </label>
-          </div>
-
-          <div class="flex flex-col gap-1">
-            <span class="text-[11.5px] text-ink-3">自定义配对页面域名（留空则跟随「自定义 / Tailscale」地址，再留空用官方页面）</span>
-            <div class="flex items-center gap-2">
-              <Input
-                v-model:value="remote.webAppUrl"
-                size="small"
-                class="flex-1"
-                placeholder="https://chat.example.com 或 chat.example.com/x-chat"
-              />
-              <Button size="small" :loading="busyToggle" @click="applyRemoteNow()">应用</Button>
-            </div>
-            <div class="text-[11px] text-ink-3">
-              填你自己的域名即可，缺协议会按 https:// 处理；该域名同时用于扫码配对链接与手机审批通知的直达链接。
-            </div>
           </div>
 
           <div class="flex flex-col gap-2 pt-1 border-0 border-t border-solid border-line">

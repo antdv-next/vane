@@ -107,7 +107,7 @@ x-chat serve -no-auth                                 # 用于本地开发
 x-chat serve -pair -remote-url https://mac.example.com  # 用自有域名做端到端加密远程配对
 ```
 
-配对链接与审批通知默认打开托管在 `https://antdv-next.github.io/x-chat` 的控制端；选择「自定义 / Tailscale」方式时会改用你自己的地址，而在「设置 → 远程控制 → 高级设置」（或 `-remote-webapp-url`、`X_CHAT_WEBAPP_URL`）里填写的域名始终优先。远程控制监听端口本身就带着这套页面，反代过去即可，无需另外托管。
+配对链接与审批通知默认打开托管在 `https://antdv-next.github.io/x-chat` 的控制端；选择「自定义 / Tailscale」方式时会改用你自己的地址，而在「设置 → 远程控制」里二维码旁的「配对链接域名」（或 `-remote-webapp-url`、`X_CHAT_WEBAPP_URL`）填写的域名始终优先。远程控制监听端口本身就带着这套页面，反代过去即可，无需另外托管。
 
 ## Git Worktree
 
