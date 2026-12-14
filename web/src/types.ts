@@ -420,12 +420,14 @@ export interface ChatModelPref {
   value: string;
 }
 
+export type SendKeyMode = "enter" | "modEnter" | "cmdEnter";
+
 export interface Settings {
   theme: "system" | "light" | "dark";
   themeBackground?: "acrylic" | "solid";
   fileViewerMode?: "docked" | "floating";
   chatWidth?: number;
-  sendKey: "enter" | "modEnter";
+  sendKey: SendKeyMode;
   autoAllow: boolean;
   notifyNeedYou: boolean;
   notifyTurnDone: boolean;

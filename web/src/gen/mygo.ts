@@ -560,7 +560,7 @@ export interface Settings {
   fileViewerMode?: string;
   /** message column max width in px; 0 = default */
   chatWidth?: number;
-  /** enter | modEnter */
+  /** enter | modEnter | cmdEnter */
   sendKey: string;
   /** answer permission requests with "allow once" */
   autoAllow: boolean;

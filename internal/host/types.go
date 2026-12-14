@@ -12,7 +12,7 @@ type Settings struct {
 	ThemeBackground string                   `json:"themeBackground,omitempty"` // acrylic | solid
 	FileViewerMode  string                   `json:"fileViewerMode,omitempty"`  // docked | floating
 	ChatWidth       int                      `json:"chatWidth,omitempty"`       // message column max width in px; 0 = default
-	SendKey         string                   `json:"sendKey"`                   // enter | modEnter
+	SendKey         string                   `json:"sendKey"`                   // enter | modEnter | cmdEnter
 	AutoAllow       bool                     `json:"autoAllow"`                 // answer permission requests with "allow once"
 	NotifyNeedYou   bool                     `json:"notifyNeedYou"`             // notify when an agent waits for user confirmation
 	NotifyTurnDone  bool                     `json:"notifyTurnDone"`            // notify when a conversation turn finishes
