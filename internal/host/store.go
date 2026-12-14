@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -853,7 +854,54 @@ func loadSettings(dir string) Settings {
 	}
 	s.ProjectOrder = normalizeProjectOrder(s.ProjectOrder)
 	s.SendKey = normalizeSendKey(s.SendKey)
+	s.Terminal = normalizeTerminalSettings(s.Terminal)
 	return s
+}
+
+func stripOuterQuotes(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'')) {
+		return strings.TrimSpace(s[1 : len(s)-1])
+	}
+	return s
+}
+
+func normalizeTerminalSettings(t TerminalSettings) TerminalSettings {
+	t.FontFamily = strings.TrimSpace(t.FontFamily)
+	t.Shell = stripOuterQuotes(t.Shell)
+	if math.IsNaN(t.FontSize) || math.IsInf(t.FontSize, 0) || t.FontSize <= 0 {
+		t.FontSize = 0
+	} else {
+		if t.FontSize < 10 {
+			t.FontSize = 10
+		} else if t.FontSize > 28 {
+			t.FontSize = 28
+		}
+		t.FontSize = math.Round(t.FontSize*10) / 10
+	}
+	if math.IsNaN(t.LineHeight) || math.IsInf(t.LineHeight, 0) || t.LineHeight <= 0 {
+		t.LineHeight = 0
+	} else {
+		if t.LineHeight < 1.0 {
+			t.LineHeight = 1.0
+		} else if t.LineHeight > 2.0 {
+			t.LineHeight = 2.0
+		}
+		t.LineHeight = math.Round(t.LineHeight*100) / 100
+	}
+	switch t.CursorStyle {
+	case "", "bar", "block", "underline":
+	default:
+		t.CursorStyle = ""
+	}
+	if t.Scrollback <= 0 {
+		t.Scrollback = 0
+	} else if t.Scrollback < 100 {
+		t.Scrollback = 100
+	} else if t.Scrollback > 100000 {
+		t.Scrollback = 100000
+	}
+	return t
 }
 
 func saveSettings(dir string, s Settings) error {

@@ -589,6 +589,7 @@ export interface Settings {
   customAgents: CustomAgent[];
   bots: Bot[];
   remote?: RemoteSettings;
+  terminal?: TerminalSettings;
 }
 
 /** SkillInfo describes a local skill discovered from SKILL.md. */
@@ -936,6 +937,24 @@ export interface TermInfo {
 export interface TermOut {
   id: string;
   data: string;
+}
+
+/** TerminalSettings configures the built-in xterm.js terminal appearance and shell. */
+export interface TerminalSettings {
+  /** custom CSS font-family prepended before default monospace stack */
+  fontFamily?: string;
+  /** px; 0 = default (12.5) */
+  fontSize?: number;
+  /** multiplier; 0 = default (1.42) */
+  lineHeight?: number;
+  /** bar | block | underline */
+  cursorStyle?: string;
+  /** nil = default (true) */
+  cursorBlink?: boolean;
+  /** lines; 0 = default (5000) */
+  scrollback?: number;
+  /** optional custom shell executable path */
+  shell?: string;
 }
 
 /** WorkspaceFileInfo describes a workspace file and its streaming HTTP preview URL. */

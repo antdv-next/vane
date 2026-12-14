@@ -30,6 +30,18 @@ type Settings struct {
 	CustomAgents    []CustomAgent            `json:"customAgents"`
 	Bots            []Bot                    `json:"bots"`
 	Remote          RemoteSettings           `json:"remote,omitempty"`
+	Terminal        TerminalSettings         `json:"terminal,omitempty"`
+}
+
+// TerminalSettings configures the built-in xterm.js terminal appearance and shell.
+type TerminalSettings struct {
+	FontFamily  string  `json:"fontFamily,omitempty"`  // custom CSS font-family prepended before default monospace stack
+	FontSize    float64 `json:"fontSize,omitempty"`    // px; 0 = default (12.5)
+	LineHeight  float64 `json:"lineHeight,omitempty"`  // multiplier; 0 = default (1.42)
+	CursorStyle string  `json:"cursorStyle,omitempty"` // bar | block | underline
+	CursorBlink *bool   `json:"cursorBlink,omitempty"` // nil = default (true)
+	Scrollback  int     `json:"scrollback,omitempty"`  // lines; 0 = default (5000)
+	Shell       string  `json:"shell,omitempty"`       // optional custom shell executable path
 }
 
 type ChatModelPref struct {

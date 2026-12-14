@@ -6,6 +6,7 @@ import {
   BgColorsOutlined,
   CloseOutlined,
   CloudServerOutlined,
+  CodeOutlined,
   DeleteOutlined,
   EditOutlined,
   InfoCircleOutlined,
@@ -34,6 +35,7 @@ import {
 import type { AgentUpdateChannel, AgentUpdateResult, CustomAgent, Settings } from "../types";
 import ProviderIcon from "./ProviderIcon.vue";
 import RemoteSettingsPane from "./RemoteSettingsPane.vue";
+import TerminalSettingsPane from "./TerminalSettingsPane.vue";
 
 const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ "update:open": [boolean] }>();
@@ -74,12 +76,14 @@ watch(
       local.value.fileViewerMode = local.value.fileViewerMode === "floating" ? "floating" : "docked";
       local.value.sendKey = normalizeSendKey(local.value.sendKey);
       local.value.chatWidth = local.value.chatWidth ?? 0;
+      local.value.terminal = { ...(local.value.terminal ?? {}) };
       if (store.settingsTab) {
         tab.value = store.settingsTab;
         store.settingsTab = "";
       }
       store.settingsActiveTab = tab.value;
       store.themePreview = null;
+      store.terminalPreview = null;
       editingCmd.value = {};
       void refreshAgents();
       if (tab.value === "updates" && inspectedCount.value === 0 && !inspectingAll.value) {
@@ -87,6 +91,7 @@ watch(
       }
     } else if (!open) {
       store.themePreview = null;
+      store.terminalPreview = null;
     }
   },
   { immediate: true },
@@ -342,6 +347,8 @@ const unsubAgentUpdate = onAgentUpdate((p) => {
 
 onBeforeUnmount(() => {
   unsubAgentUpdate();
+  store.themePreview = null;
+  store.terminalPreview = null;
   if (tickTimer !== null) {
     window.clearInterval(tickTimer);
     tickTimer = null;
@@ -752,6 +759,7 @@ async function save() {
       }
     }
     store.themePreview = null;
+    store.terminalPreview = null;
     message.success("已保存");
     emit("update:open", false);
   } catch (e) {
@@ -870,6 +878,7 @@ const navGroups = [
     items: [
       { key: "general", label: "通用", desc: "文件预览、发送快捷键与运行环境", icon: SettingOutlined },
       { key: "appearance", label: "外观", desc: "浅色深色、背景质感与会话宽度", icon: BgColorsOutlined },
+      { key: "terminal", label: "终端", desc: "终端字体、字号、行高、光标样式与默认 Shell", icon: CodeOutlined },
       { key: "notify", label: "通知", desc: "站内汇总、待确认提醒、会话完成通知与提示音", icon: BellOutlined },
       { key: "remote", label: "远程控制", desc: "零服务器端到端加密远程访问、扫码配对与手机审批通知", icon: CloudServerOutlined },
       { key: "about", label: "关于", desc: "版本信息与软件更新", icon: InfoCircleOutlined },
@@ -1860,6 +1869,7 @@ const activeNav = computed(() => {
             </section>
           </div>
 
+          <TerminalSettingsPane v-else-if="tab === 'terminal' && local" :local="local" />
           <RemoteSettingsPane v-else-if="tab === 'remote' && local" :local="local" />
           <div v-else-if="!local" class="flex flex-col gap-4 py-1">
             <Skeleton active :title="{ width: '32%' }" :paragraph="{ rows: 3, width: ['90%', '76%', '62%'] }" />

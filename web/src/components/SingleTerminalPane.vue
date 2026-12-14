@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ClearOutlined, ReloadOutlined } from "@antdv-next/icons";
+import { ClearOutlined, ReloadOutlined, SettingOutlined } from "@antdv-next/icons";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
@@ -7,7 +7,7 @@ import { Tooltip, message } from "antdv-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { ILink, ILinkProvider } from "@xterm/xterm";
 import { api, inApp } from "../api";
-import { isDark, onTermExit, onTermOut, openWorkspaceFile, themeBackground } from "../store";
+import { isDark, onTermExit, onTermOut, openWorkspaceFile, store, terminalConfig, themeBackground } from "../store";
 import { patchXtermFastTyping } from "../terminalInput";
 import { folderLabelFor } from "../workspaceTabs";
 
@@ -291,13 +291,14 @@ function teardownInstance() {
 
 function mountXterm() {
   if (term || !mountRef.value) return;
+  const cfg = terminalConfig.value;
   const instance = new Terminal({
-    fontFamily: '"SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace',
-    fontSize: 12.5,
-    lineHeight: 1.42,
-    cursorBlink: true,
-    cursorStyle: "bar",
-    scrollback: 5000,
+    fontFamily: cfg.fontFamily,
+    fontSize: cfg.fontSize,
+    lineHeight: cfg.lineHeight,
+    cursorBlink: cfg.cursorBlink,
+    cursorStyle: cfg.cursorStyle,
+    scrollback: cfg.scrollback,
     allowProposedApi: false,
     theme: termTheme(isDark.value, themeBackground.value === "solid"),
   });
@@ -378,6 +379,11 @@ function clearTerminal() {
   term?.focus();
 }
 
+function openTerminalSettings() {
+  store.settingsTab = "terminal";
+  store.settingsOpen = true;
+}
+
 watch(
   () => props.visible,
   async (vis) => {
@@ -398,6 +404,25 @@ watch(
 watch([isDark, themeBackground], ([dark, bg]) => {
   if (term) {
     term.options.theme = termTheme(dark, bg === "solid");
+  }
+});
+
+watch(terminalConfig, (cfg) => {
+  if (!term) return;
+  const metricsChanged =
+    term.options.fontFamily !== cfg.fontFamily ||
+    term.options.fontSize !== cfg.fontSize ||
+    term.options.lineHeight !== cfg.lineHeight;
+  term.options.fontFamily = cfg.fontFamily;
+  term.options.fontSize = cfg.fontSize;
+  term.options.lineHeight = cfg.lineHeight;
+  term.options.cursorStyle = cfg.cursorStyle;
+  term.options.cursorBlink = cfg.cursorBlink;
+  term.options.scrollback = cfg.scrollback;
+  if (metricsChanged) {
+    term.clearTextureAtlas?.();
+    requestAnimationFrame(() => fitTerminal(true));
+    void document.fonts?.ready?.then(() => fitTerminal(true));
   }
 });
 
@@ -463,6 +488,15 @@ defineExpose({ clearTerminal, restartTerminal });
             @click="clearTerminal"
           >
             <ClearOutlined />
+          </button>
+        </Tooltip>
+        <Tooltip title="终端设置" :mouse-enter-delay="0.35">
+          <button
+            type="button"
+            class="inline-grid place-items-center w-[22px] h-[22px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer text-[11.5px] transition-colors duration-120 hover:bg-hover hover:text-ink"
+            @click="openTerminalSettings"
+          >
+            <SettingOutlined />
           </button>
         </Tooltip>
       </div>

@@ -32,6 +32,7 @@ import {
   mergeCachedConfigOption,
 } from "./modelOptions";
 import { SpaceTranscriptSession } from "./spaceTranscript";
+import { resolveTerminalConfig } from "./terminalConfig";
 import {
   apply,
   applySpace,
@@ -61,6 +62,7 @@ import type {
   SpaceMemberLive,
   SpacePendingDispatch,
   SpaceQueuedTask,
+  TerminalSettings,
 } from "./types";
 
 export type NavMode = "chat" | "bot" | "space";
@@ -196,6 +198,8 @@ export const store = reactive({
     themeBackground?: "acrylic" | "solid";
     width?: number;
   } | null,
+  /** Live preview override while editing terminal settings before saving. */
+  terminalPreview: null as TerminalSettings | null,
   /** Live remote-control status of the local desktop host. */
   remoteStatus: null as RemoteStatus | null,
   /** True when opened as a standalone static web/PWA client with no local host connected yet. */
@@ -629,6 +633,10 @@ export const chatWidth = computed(() => {
   const raw = store.themePreview?.width ?? store.settings?.chatWidth ?? 0;
   return raw > 0 ? Math.min(CHAT_WIDTH_MAX, Math.max(CHAT_WIDTH_MIN, raw)) : CHAT_WIDTH_DEFAULT;
 });
+
+export const terminalConfig = computed(() =>
+  resolveTerminalConfig(store.terminalPreview ?? store.settings?.terminal),
+);
 
 watch(
   chatWidth,
