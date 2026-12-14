@@ -797,7 +797,11 @@ p {
   color: var(--text);
 }
 .xc-plan-ic {
-  color: var(--ok);
+  color: var(--text-2);
+  transition: color 0.25s;
+  .xc-plan.all-done & {
+    color: var(--ok);
+  }
 }
 .xc-plan-bar {
   margin-left: auto;
@@ -812,7 +816,7 @@ p {
     height: 100%;
     background: var(--ok);
     border-radius: 999px;
-    transition: width 0.35s var(--ease-out);
+    transition: width 0.3s var(--ease-out);
   }
 }
 .xc-plan-count {
@@ -822,24 +826,92 @@ p {
 }
 .xc-plan-list {
   margin: 0;
-  padding: 2px 12px 9px;
+  padding: 6px 10px 9px;
   list-style: none;
   display: grid;
-  gap: 5px;
+  gap: 4px;
   border-top: 1px solid rgb(255 255 255 / 0.045);
   li {
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 12px;
+    min-height: 24px;
+    padding: 2px 6px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    color: var(--text-2);
+    transition:
+      background-color 0.2s,
+      color 0.2s;
+  }
+  li[data-state="in_progress"] {
+    background: rgb(255 255 255 / 0.055);
+    color: var(--text);
+    font-weight: 500;
+  }
+  li[data-state="completed"] .xc-plan-txt {
     color: var(--muted);
-    svg {
-      color: var(--ok);
+    text-decoration: line-through;
+    text-decoration-color: rgb(255 255 255 / 0.22);
+  }
+  li[data-state="completed"] .xc-plan-prio {
+    display: none;
+  }
+}
+.xc-plan-st {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  flex: none;
+  .st-done,
+  .st-spin,
+  .st-dot {
+    display: none;
+  }
+  .st-done {
+    color: var(--ok);
+  }
+  .st-spin {
+    color: var(--text);
+    @media (prefers-reduced-motion: no-preference) {
+      animation: xc-spin 0.8s linear infinite;
     }
   }
-  .is-done & li span {
-    text-decoration: line-through;
-    text-decoration-color: rgb(255 255 255 / 0.2);
+  .st-dot {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 1.5px solid var(--border-2);
+  }
+}
+.xc-plan-list li[data-state="completed"] .st-done {
+  display: block;
+}
+.xc-plan-list li[data-state="in_progress"] .st-spin {
+  display: block;
+}
+.xc-plan-list li[data-state="pending"] .st-dot {
+  display: block;
+}
+.xc-plan-txt {
+  flex: 1;
+  min-width: 0;
+}
+.xc-plan-prio {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 10px;
+  line-height: 16px;
+  font-weight: 540;
+}
+@keyframes xc-spin {
+  to {
+    transform: rotate(360deg);
   }
 }
 

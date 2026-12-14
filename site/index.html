@@ -34,6 +34,7 @@
       <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
       <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
       <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></symbol>
+      <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol>
       <symbol id="i-plan" viewBox="0 0 24 24"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></symbol>
       <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
       <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></symbol>
@@ -257,8 +258,8 @@
               <span class="xc-agent-name">Claude Code</span>
             </div>
 
-            <!-- PlanCard (matches web/src/components/PlanCard.vue) -->
-            <div class="xc-plan" data-step="2">
+            <!-- PlanCard (matches web/src/components/PlanCard.vue with completed / in_progress / pending states) -->
+            <div class="xc-plan all-done" id="demo-plan" data-step="2">
               <div class="xc-plan-head">
                 <svg class="i i-xs xc-plan-ic" aria-hidden="true"><use href="#i-plan"/></svg>
                 <span><span data-l="en">Execution plan</span><span data-l="zh">执行计划</span></span>
@@ -266,9 +267,32 @@
                 <span class="xc-plan-count" id="demo-plan-count">3/3</span>
               </div>
               <ul class="xc-plan-list" role="list">
-                <li><svg class="i i-xs" aria-hidden="true"><use href="#i-check-circle"/></svg><span data-l="en">Locate chargeOrder &amp; idempotency check</span><span data-l="zh">定位扣款入口与现有幂等检查逻辑</span></li>
-                <li><svg class="i i-xs" aria-hidden="true"><use href="#i-check-circle"/></svg><span data-l="en">Add Redis SET NX EX atomic lock with rollback</span><span data-l="zh">引入 SET NX EX 原子幂等锁与异常释放</span></li>
-                <li><svg class="i i-xs" aria-hidden="true"><use href="#i-check-circle"/></svg><span data-l="en">Add 50-way concurrency spec &amp; run vitest</span><span data-l="zh">补充 50 并发同单测试并运行 vitest 验证</span></li>
+                <li data-plan-item="0" data-state="completed">
+                  <span class="xc-plan-st" aria-hidden="true">
+                    <svg class="i i-xs st-done"><use href="#i-check-circle"/></svg>
+                    <svg class="i i-xs st-spin"><use href="#i-loader"/></svg>
+                    <i class="st-dot"></i>
+                  </span>
+                  <span class="xc-plan-txt"><span data-l="en">Locate chargeOrder &amp; idempotency check</span><span data-l="zh">定位扣款入口与现有幂等检查逻辑</span></span>
+                  <span class="xc-plan-prio"><span data-l="en">High</span><span data-l="zh">高</span></span>
+                </li>
+                <li data-plan-item="1" data-state="completed">
+                  <span class="xc-plan-st" aria-hidden="true">
+                    <svg class="i i-xs st-done"><use href="#i-check-circle"/></svg>
+                    <svg class="i i-xs st-spin"><use href="#i-loader"/></svg>
+                    <i class="st-dot"></i>
+                  </span>
+                  <span class="xc-plan-txt"><span data-l="en">Add Redis SET NX EX atomic lock with rollback</span><span data-l="zh">引入 SET NX EX 原子幂等锁与异常释放</span></span>
+                  <span class="xc-plan-prio"><span data-l="en">High</span><span data-l="zh">高</span></span>
+                </li>
+                <li data-plan-item="2" data-state="completed">
+                  <span class="xc-plan-st" aria-hidden="true">
+                    <svg class="i i-xs st-done"><use href="#i-check-circle"/></svg>
+                    <svg class="i i-xs st-spin"><use href="#i-loader"/></svg>
+                    <i class="st-dot"></i>
+                  </span>
+                  <span class="xc-plan-txt"><span data-l="en">Add 50-way concurrency spec &amp; run vitest</span><span data-l="zh">补充 50 并发同单测试并运行 vitest 验证</span></span>
+                </li>
               </ul>
             </div>
 

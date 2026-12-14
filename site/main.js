@@ -206,19 +206,21 @@
   const deck = document.getElementById('demo-deck');
   const perm = win.querySelector('.xc-perm');
   const allowBtn = win.querySelector('.xc-pbtn-allow');
+  const planEl = document.getElementById('demo-plan');
+  const planItems = [...win.querySelectorAll('[data-plan-item]')];
   const planFill = document.getElementById('demo-plan-fill');
   const planCount = document.getElementById('demo-plan-count');
 
   // [step, delay after showing (ms), phase, isRunningRow, planDone]
   const SCRIPT = [
     [1, 550, null, false, 0],
-    [2, 700, 'trace', false, 1],
-    [3, 800, 'trace', true, 1],
-    [4, 900, 'trace', true, 1],
-    [5, 900, 'trace', true, 2],
-    [6, 1150, 'diff', false, 2],
-    [7, 2100, 'perm', false, 2],
-    [8, 1200, 'trace', true, 3],
+    [2, 700, 'trace', false, 0],
+    [3, 850, 'trace', true, 0],
+    [4, 950, 'trace', true, 0],
+    [5, 950, 'trace', true, 1],
+    [6, 1150, 'diff', false, 1],
+    [7, 2100, 'perm', false, 1],
+    [8, 1250, 'trace', true, 2],
     [9, 850, 'diff', false, 3],
     [10, 0, 'diff', false, 3],
   ];
@@ -227,8 +229,13 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function setPlan(done) {
-    if (planFill) planFill.style.width = `${Math.round((done / 3) * 100)}%`;
-    if (planCount) planCount.textContent = `${done}/3`;
+    const total = planItems.length || 3;
+    if (planFill) planFill.style.width = `${Math.round((done / total) * 100)}%`;
+    if (planCount) planCount.textContent = `${done}/${total}`;
+    planEl?.classList.toggle('all-done', done >= total);
+    planItems.forEach((li, i) => {
+      li.dataset.state = i < done ? 'completed' : i === done ? 'in_progress' : 'pending';
+    });
   }
 
   function setPhase(phase) {
