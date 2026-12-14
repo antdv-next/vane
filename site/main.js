@@ -144,6 +144,52 @@
     });
   });
 
+  /* ── Interactive agent & model picker mini-preview ────────── */
+  const vizSwitch = document.getElementById('viz-switch');
+  const vizModels = document.getElementById('viz-models');
+  if (vizSwitch && vizModels) {
+    const CATALOG = {
+      claude: { icon: '#ag-claude', color: '#d97757', models: ['Claude Opus 4.6', 'Claude Sonnet 4.6', 'Claude Haiku 4.5', 'Default (recommended)'] },
+      codex: { icon: '#ag-codex', color: '#e9edf5', models: ['GPT-5.4', 'o3-pro', 'GPT-5.3 Codex', 'Default (recommended)'] },
+      qoder: { icon: '#ag-qoder', color: '#2adb5c', models: ['Qoder Auto', 'Qoder Pro', 'Qoder Fast', 'Default (recommended)'] },
+      antigravity: { icon: '#ag-antigravity', color: '#4285f4', models: ['Gemini 3 Pro', 'Gemini 3 Flash', 'Claude Opus 4.6', 'Default (recommended)'] },
+      opencode: { icon: '#ag-opencode', color: '#e9edf5', models: ['Claude Sonnet 4.6', 'GPT-5.4', 'DeepSeek V3.2', 'Local Ollama'] },
+    };
+    const railBtns = [...vizSwitch.querySelectorAll('.rail-dot[data-agent]')];
+    let selectedModel = 0;
+
+    function renderAgent(id) {
+      const cfg = CATALOG[id];
+      if (!cfg) return;
+      railBtns.forEach((b) => {
+        const on = b.dataset.agent === id;
+        b.classList.toggle('is-on', on);
+        b.setAttribute('aria-selected', String(on));
+      });
+      vizModels.innerHTML = cfg.models
+        .map(
+          (m, idx) =>
+            `<li class="${idx === selectedModel ? 'is-on' : ''}" data-idx="${idx}"><svg class="ag-i ag-i-sm" style="--c:${cfg.color}" aria-hidden="true"><use href="${cfg.icon}"/></svg><span>${m}</span>${idx === selectedModel ? '<svg class="i i-xs" aria-hidden="true"><use href="#i-check"/></svg>' : ''}</li>`,
+        )
+        .join('');
+    }
+
+    railBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selectedModel = 0;
+        renderAgent(btn.dataset.agent);
+      });
+    });
+
+    vizModels.addEventListener('click', (e) => {
+      const li = e.target.closest('li[data-idx]');
+      if (!li) return;
+      selectedModel = Number(li.dataset.idx);
+      const active = railBtns.find((b) => b.classList.contains('is-on'))?.dataset.agent || 'claude';
+      renderAgent(active);
+    });
+  }
+
   /* ── Card spotlight follows the pointer ───────────────────── */
   document.querySelectorAll('.card').forEach((card) => {
     card.addEventListener('pointermove', (e) => {
