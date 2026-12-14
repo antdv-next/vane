@@ -913,7 +913,7 @@ function formatTime(ms?: number): string {
               v-model:value="remote.webAppUrl"
               size="small"
               class="flex-1 min-w-0"
-              placeholder="留空则跟随「自定义 / Tailscale」地址，再留空用官方页面"
+              placeholder="留空优先跟随「自定义 / Tailscale」地址，否则默认 https://antdv-next.github.io/x-chat/app"
             />
             <Button size="small" :loading="busyToggle" @click="applyRemoteNow()">应用</Button>
           </div>
@@ -921,6 +921,9 @@ function formatTime(ms?: number): string {
             填你自己的域名（缺协议按 https:// 处理），手机扫码打开与审批通知直达的都是它。
             <template v-if="pairLinkOrigin">
               当前链接：<code class="font-mono text-ink-2">{{ pairLinkOrigin }}</code>
+            </template>
+            <template v-else-if="!remote.webAppUrl?.trim()">
+              默认官方地址：<code class="font-mono text-ink-2">https://antdv-next.github.io/x-chat/app</code>
             </template>
           </div>
         </div>
