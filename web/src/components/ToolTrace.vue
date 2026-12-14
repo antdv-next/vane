@@ -35,8 +35,6 @@ const props = defineProps<{
   summaryAlert?: string;
   summaryStatus?: TraceStatus;
   steps: TraceStep[];
-  /** While live the summary stays open; it folds again unless the user pinned it. */
-  live?: boolean;
   /** `open`: the summary row only emits `open` (feed rows that open a detail dialog). */
   mode?: "expand" | "open";
 }>();
@@ -53,7 +51,7 @@ defineSlots<{
 }>();
 
 const summaryOverride = ref<boolean>();
-const summaryOpen = computed(() => summaryOverride.value ?? Boolean(props.live));
+const summaryOpen = computed(() => summaryOverride.value ?? false);
 
 const openSteps = ref<Set<string>>(new Set());
 const mountedSteps = ref<Set<string>>(new Set());

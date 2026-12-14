@@ -540,7 +540,6 @@ watch([expandedKeys, allToolCalls, () => props.spaceId, () => props.sessionId], 
       :summary-alert="failedCount > 0 ? `${failedCount} 步失败` : undefined"
       :summary-status="summaryStatus"
       :steps="traceSteps"
-      :live="props.live"
       :mode="props.clickMode"
       @open="emit('open')"
       @expand="onStepExpand"
