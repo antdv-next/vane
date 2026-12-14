@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.0.20
+
+### English
+
+- Landing page & Pages routing: added a zero-build bilingual Swiss-editorial landing page under `site/` published at the GitHub Pages root (`https://antdv-next.github.io/x-chat/`), with a top-nav link to the hosted Web Console at `/app/` and pre-paint redirects for legacy `?pair=`, `?data=`, `?host=`, and `?conv=` links.
+- Remote pairing default URL: updated the default hosted pairing & webhook base URL to `https://antdv-next.github.io/x-chat/app` in the Go host (`defaultRemoteWebAppURL`) and surfaced the default address in 设置 › 远程控制.
+- Screenshots & README: refreshed `docs/screenshots/` and both READMEs with real v0.0.19 captures featuring official provider icons, inline diffs, the unified permission approval deck, and the three-column workspace.
+
+### 简体中文
+
+- 项目落地页与 Pages 路由：新增零构建中英双语极简落地页（`site/`）并发布至 GitHub Pages 根路径（`https://antdv-next.github.io/x-chat/`），原远程工作台迁至 `/app/` 子路径，落地页顶部提供「远程工作台」入口，并兼容自动跳转旧版 `?pair=` / `?data=` / `?host=` / `?conv=` 链接。
+- 远程配对默认地址：Go 端默认托管地址（`defaultRemoteWebAppURL`）与 设置 › 远程控制 均更新指向 `https://antdv-next.github.io/x-chat/app`。
+- 截图与 README 刷新：将 `docs/screenshots/` 与中英文 README 的截图全部更新为带官方 Agent 图标、行级 Diff、一体化权限审批条与三栏代码工作区的实机高清截图。
+
 ## 0.0.19
 
 ### English
