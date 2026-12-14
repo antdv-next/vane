@@ -8,6 +8,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import type { ILink, ILinkProvider } from "@xterm/xterm";
 import { api, inApp } from "../api";
 import { isDark, onTermExit, onTermOut, openWorkspaceFile, themeBackground } from "../store";
+import { patchXtermFastTyping } from "../xtermTyping";
 import { folderLabelFor } from "../workspaceTabs";
 
 const props = defineProps<{
@@ -235,72 +236,6 @@ function terminalLinks(instance: Terminal, cwd: string): ILinkProvider {
       }
       callback(links.length ? links : undefined);
     },
-  };
-}
-
-function patchXtermFastTyping(instance: Terminal) {
-  const core = (instance as unknown as {
-    _core?: {
-      _keyDown?: (ev: KeyboardEvent) => boolean;
-      _keyPress?: (ev: KeyboardEvent) => boolean;
-      _inputEvent?: (ev: InputEvent) => boolean;
-      _keyDownSeen?: boolean;
-      _keyDownHandled?: boolean;
-      _keyPressHandled?: boolean;
-      _unprocessedDeadKey?: boolean;
-      _compositionHelper?: { _isComposing?: boolean; _isSendingComposition?: boolean };
-      optionsService?: { rawOptions?: { screenReaderMode?: boolean } };
-      coreService?: { triggerDataEvent: (data: string, wasFromUserInput?: boolean) => void };
-      textarea?: HTMLTextAreaElement;
-      cancel?: (ev: Event, force?: boolean) => boolean;
-    };
-  })._core;
-  if (!core || typeof core._inputEvent !== "function") return;
-
-  const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock"]);
-
-  if (typeof core._keyDown === "function") {
-    const origKeyDown = core._keyDown.bind(core);
-    core._keyDown = (ev: KeyboardEvent) => {
-      const res = origKeyDown(ev);
-      if (MODIFIER_KEYS.has(ev.key)) {
-        core._keyDownSeen = false;
-      }
-      return res;
-    };
-  }
-
-  if (typeof core._keyPress === "function") {
-    const origKeyPress = core._keyPress.bind(core);
-    core._keyPress = (ev: KeyboardEvent) => {
-      const res = origKeyPress(ev);
-      if (core._keyPressHandled) {
-        queueMicrotask(() => {
-          core._keyPressHandled = false;
-        });
-      }
-      return res;
-    };
-  }
-
-  const origInputEvent = core._inputEvent.bind(core);
-  core._inputEvent = (ev: InputEvent) => {
-    const comp = core._compositionHelper;
-    const isComposing = Boolean(ev.isComposing || comp?._isComposing || comp?._isSendingComposition);
-    const screenReader = Boolean(core.optionsService?.rawOptions?.screenReaderMode);
-    if (ev.data && ev.inputType === "insertText" && !isComposing && !screenReader) {
-      if (core._keyPressHandled || core._keyDownHandled) {
-        return false;
-      }
-      core._unprocessedDeadKey = false;
-      core.coreService?.triggerDataEvent(ev.data, true);
-      if (core.textarea) {
-        core.textarea.value = "";
-      }
-      core.cancel?.(ev);
-      return true;
-    }
-    return origInputEvent(ev);
   };
 }
 
