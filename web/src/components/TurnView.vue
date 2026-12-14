@@ -366,7 +366,7 @@ const actionItems = computed<ActionItemType[]>(() => {
 
 <template>
   <div
-    class="xc-turn group/turn pt-[6px] pb-1 [&+.xc-turn]:pt-[18px]"
+    class="xc-turn pt-[6px] pb-1 [&+.xc-turn]:pt-[18px]"
     :class="isLast || live ? '[content-visibility:visible]' : '[content-visibility:auto] [contain-intrinsic-size:auto_220px]'"
   >
     <!-- Bot / Handoff context divider bubble (outside user bubble, clean & non-intrusive) -->
@@ -469,7 +469,7 @@ const actionItems = computed<ActionItemType[]>(() => {
     </div>
 
     <!-- Agent Bubble with XMarkdown rendering and @antdv-next/x Actions -->
-    <div v-if="!isStandaloneNotice && hasAgentContent" class="min-w-0 animate-xc-bubble-in">
+    <div v-if="!isStandaloneNotice && hasAgentContent" class="group/turn min-w-0 animate-xc-bubble-in">
       <Bubble
         placement="start"
         variant="borderless"
