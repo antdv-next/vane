@@ -1,0 +1,23 @@
+# X-Chat landing page
+
+A zero-build static landing page: `index.html`, `styles.css`, `main.js` and `assets/`.
+
+```bash
+cd site && python3 -m http.server 4399   # or any static file server
+```
+
+- **Bilingual**: both English and Simplified Chinese copy live in the markup as
+  `data-l="en"` / `data-l="zh"` siblings; CSS shows one based on `<html lang>`.
+  The language is resolved before first paint (stored choice, else browser language)
+  and toggled from the nav. Language-specific screenshots use `data-src-en` / `data-src-zh`.
+- **Progressive enhancement**: the page is fully readable without JS. Scroll reveals
+  and the hero tilt use native scroll-driven animations only where supported; all
+  motion is gated on `prefers-reduced-motion: no-preference`. The live demo shows its
+  final state when motion is reduced.
+- **Assets**: screenshots are WebP conversions of `docs/screenshots/*.png`
+  (`cwebp -q 84 -m 6`). Regenerate them when the README screenshots change.
+- **GitHub stats**: star count and latest release tag are fetched from the public
+  GitHub API (cached for an hour); the static fallbacks stay if the request fails.
+
+> Note: the GitHub Pages root (`antdv-next.github.io/x-chat`) currently serves the
+> remote web workbench, so deploying this page there needs a routing decision first.

@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none">
+  <defs>
+    <linearGradient id="tileBg" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F1F5FB"/>
+    </linearGradient>
+    <clipPath id="tileClip">
+      <path d="M 300 100 H 724 C 852 100 924 172 924 300 V 724 C 924 852 852 924 724 924 H 300 C 172 924 100 852 100 724 V 300 C 100 172 172 100 300 100 Z"/>
+    </clipPath>
+    <linearGradient id="aRightGrad" x1="512" y1="300" x2="760" y2="710" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1D4ED8"/>
+      <stop offset="30%" stop-color="#1677FF"/>
+      <stop offset="100%" stop-color="#22D3EE"/>
+    </linearGradient>
+    <linearGradient id="aLeftGrad" x1="256" y1="710" x2="545" y2="245" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0052FF"/>
+      <stop offset="56%" stop-color="#1677FF"/>
+      <stop offset="100%" stop-color="#2CE0FF"/>
+    </linearGradient>
+    <linearGradient id="xBackGrad" x1="436" y1="720" x2="588" y2="568" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5B4EFF"/>
+      <stop offset="52%" stop-color="#9656F5"/>
+      <stop offset="100%" stop-color="#D666E8"/>
+    </linearGradient>
+    <linearGradient id="xFrontGrad" x1="436" y1="568" x2="588" y2="720" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#72F2DC"/>
+      <stop offset="50%" stop-color="#57B8FF"/>
+      <stop offset="100%" stop-color="#557DFF"/>
+    </linearGradient>
+    <filter id="emblemShadow" x="60" y="100" width="904" height="840" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#1677FF" flood-opacity="0.2"/>
+    </filter>
+    <mask id="aArchMask" maskUnits="userSpaceOnUse" x="160" y="180" width="704" height="620">
+      <path d="M 272 698 L 466 346 C 488 306 536 306 558 346 L 752 698" stroke="#FFFFFF" stroke-width="106" stroke-linecap="round" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+
+  <!-- White tile -->
+  <path d="M 300 100 H 724 C 852 100 924 172 924 300 V 724 C 924 852 852 924 724 924 H 300 C 172 924 100 852 100 724 V 300 C 100 172 172 100 300 100 Z" fill="url(#tileBg)"/>
+  <path d="M 300 100 H 724 C 852 100 924 172 924 300 V 724 C 924 852 852 924 724 924 H 300 C 172 924 100 852 100 724 V 300 C 100 172 172 100 300 100 Z" fill="none" stroke="#0F172A" stroke-opacity="0.14" stroke-width="8" stroke-linejoin="round" clip-path="url(#tileClip)"/>
+
+  <g transform="translate(512 512) scale(1.02) translate(-512 -502)" filter="url(#emblemShadow)">
+    <g mask="url(#aArchMask)">
+      <rect x="160" y="180" width="704" height="620" fill="url(#aRightGrad)"/>
+      <path d="M 160 180 H 640 C 612 316 566 334 522 336 C 492 338 476 358 462 384 L 280 790 H 160 Z" fill="url(#aLeftGrad)"/>
+    </g>
+    <line x1="440" y1="718" x2="584" y2="574" stroke="url(#xBackGrad)" stroke-width="56" stroke-linecap="round"/>
+    <line x1="440" y1="574" x2="584" y2="718" stroke="url(#xFrontGrad)" stroke-width="56" stroke-linecap="round"/>
+  </g>
+</svg>

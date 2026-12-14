@@ -1,0 +1,262 @@
+// X-Chat landing page — progressive enhancements only. Everything readable without JS.
+(() => {
+  const root = document.documentElement;
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const isZh = () => root.lang.toLowerCase().startsWith('zh');
+
+  /* ── Language ─────────────────────────────────────────────── */
+  const META = {
+    en: {
+      title: 'Antdv Next X-Chat — every coding agent, one transparent workbench',
+      desc: 'A local-first desktop and web workbench for Claude Code, Codex, Qoder, Antigravity, OpenCode and any ACP agent — every thought, tool call and diff laid out for review.',
+    },
+    zh: {
+      title: 'Antdv Next X-Chat — 本机所有编程 Agent，一个透明的工作台',
+      desc: '本地优先的桌面与 Web 编程工作台，通过 ACP 连接 Claude Code、Codex、Qoder、Antigravity、OpenCode 等 Agent，思考、工具调用与代码 Diff 每一步清晰可见。',
+    },
+  };
+
+  function applyLang() {
+    const key = isZh() ? 'zh' : 'en';
+    document.title = META[key].title;
+    document.querySelector('meta[name="description"]')?.setAttribute('content', META[key].desc);
+    for (const img of document.querySelectorAll('img[data-src-en]')) {
+      const src = img.getAttribute(`data-src-${key}`);
+      if (src && img.getAttribute('src') !== src) img.src = src;
+    }
+    for (const img of document.querySelectorAll('img[data-alt-en]')) {
+      img.alt = img.getAttribute(`data-alt-${key}`);
+    }
+  }
+
+  function setLang(lang) {
+    root.lang = lang;
+    try {
+      localStorage.setItem('xchat-lang', lang);
+    } catch {}
+    applyLang();
+  }
+
+  document.getElementById('lang-toggle')?.addEventListener('click', () => {
+    setLang(isZh() ? 'en' : 'zh-CN');
+  });
+
+  // Stay in sync if another tab flips the language.
+  addEventListener('storage', (e) => {
+    if (e.key === 'xchat-lang' && e.newValue) {
+      root.lang = e.newValue;
+      applyLang();
+    }
+  });
+
+  applyLang();
+
+  /* ── Nav: gain a surface once the page scrolls ────────────── */
+  const nav = document.querySelector('.nav');
+  const sentinel = document.createElement('div');
+  sentinel.setAttribute('aria-hidden', 'true');
+  sentinel.style.cssText = 'position:absolute;top:0;height:8px;width:1px;';
+  document.body.prepend(sentinel);
+  new IntersectionObserver(([entry]) => {
+    nav?.classList.toggle('is-scrolled', !entry.isIntersecting);
+  }).observe(sentinel);
+
+  /* ── Download button: name the visitor's OS ───────────────── */
+  const platform = (navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || '').toLowerCase();
+  const os = /mac|iphone|ipad/.test(platform) ? 'macOS' : /win/.test(platform) ? 'Windows' : /linux|x11/.test(platform) ? 'Linux' : '';
+  if (os && !/android|iphone|ipad/.test(navigator.userAgent.toLowerCase())) {
+    document.querySelectorAll('[data-os-suffix]').forEach((el) => (el.textContent = ` for ${os}`));
+    document.querySelectorAll('[data-os-suffix-zh]').forEach((el) => (el.textContent = ` ${os} 版`));
+  }
+
+  /* ── GitHub stars + latest release (cached, best effort) ──── */
+  const CACHE_KEY = 'xchat-gh';
+  const fmt = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n));
+
+  function paintGitHub({ stars, tag }) {
+    if (typeof stars === 'number') {
+      document.querySelectorAll('[data-stars]').forEach((el) => {
+        el.textContent = fmt(stars);
+        el.hidden = false;
+      });
+    }
+    if (tag) document.querySelectorAll('[data-version]').forEach((el) => (el.textContent = tag));
+  }
+
+  (async () => {
+    try {
+      const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
+      if (cached && Date.now() - cached.at < 3600_000) return paintGitHub(cached);
+    } catch {}
+    try {
+      const [repo, rel] = await Promise.all([
+        fetch('https://api.github.com/repos/antdv-next/x-chat').then((r) => (r.ok ? r.json() : null)),
+        fetch('https://api.github.com/repos/antdv-next/x-chat/releases/latest').then((r) => (r.ok ? r.json() : null)),
+      ]);
+      const data = { stars: repo?.stargazers_count, tag: rel?.tag_name, at: Date.now() };
+      paintGitHub(data);
+      try {
+        localStorage.setItem(CACHE_KEY, JSON.stringify(data));
+      } catch {}
+    } catch {
+      /* offline or rate-limited: keep the static fallbacks */
+    }
+  })();
+
+  /* ── Gallery tabs (WAI-ARIA tabs with arrow-key support) ──── */
+  const tabs = [...document.querySelectorAll('[role="tab"]')];
+  function selectTab(tab, focus) {
+    for (const t of tabs) {
+      const on = t === tab;
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+    }
+    if (focus) tab.focus();
+  }
+  tabs.forEach((tab, i) => {
+    tab.addEventListener('click', () => selectTab(tab));
+    tab.addEventListener('keydown', (e) => {
+      const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+      if (next === undefined) return;
+      e.preventDefault();
+      selectTab(tabs[(next + tabs.length) % tabs.length], true);
+    });
+  });
+
+  /* ── Copy buttons ─────────────────────────────────────────── */
+  document.querySelectorAll('[data-copy]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const text = document.getElementById(btn.dataset.copy)?.textContent.trim() ?? '';
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        return;
+      }
+      const label = btn.querySelector('.copy-label');
+      const original = label.innerHTML;
+      label.innerHTML = '<span data-l="en">Copied</span><span data-l="zh">已复制</span>';
+      btn.classList.add('is-copied');
+      setTimeout(() => {
+        label.innerHTML = original;
+        btn.classList.remove('is-copied');
+      }, 1600);
+    });
+  });
+
+  /* ── Card spotlight follows the pointer ───────────────────── */
+  document.querySelectorAll('.card').forEach((card) => {
+    card.addEventListener('pointermove', (e) => {
+      const r = card.getBoundingClientRect();
+      card.style.setProperty('--mx', `${e.clientX - r.left}px`);
+      card.style.setProperty('--my', `${e.clientY - r.top}px`);
+    });
+  });
+
+  /* ── Live demo: replay an agent turn step by step ─────────── */
+  const section = document.querySelector('.demo-section');
+  const win = document.getElementById('demo-window');
+  const replay = document.getElementById('demo-replay');
+  if (!section || !win) return;
+
+  const steps = new Map([...win.querySelectorAll('[data-step]')].map((el) => [Number(el.dataset.step), el]));
+  const points = Object.fromEntries([...section.querySelectorAll('[data-phase]')].map((el) => [el.dataset.phase, el]));
+  const perm = win.querySelector('.perm');
+  const allowBtn = win.querySelector('.pbtn-primary');
+
+  // [step, delay after showing (ms), phase, isRunningRow]
+  const SCRIPT = [
+    [1, 650],
+    [2, 850],
+    [3, 950, 'trace', true],
+    [4, 1150, 'trace', true],
+    [5, 900, 'trace', true],
+    [6, 1050, 'trace', true],
+    [7, 1500, 'perm'],
+    [8, 1500, 'trace', true],
+    [9, 1300, 'diff'],
+    [10, 0, 'diff'],
+  ];
+
+  let run = 0;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function setPhase(phase) {
+    for (const [key, el] of Object.entries(points)) el.classList.toggle('is-active', key === phase);
+  }
+
+  function showFinal() {
+    section.classList.remove('demo-armed');
+    steps.forEach((el) => el.classList.add('is-shown'));
+    win.querySelectorAll('.is-running').forEach((el) => el.classList.remove('is-running'));
+    perm?.classList.add('is-resolved');
+    win.classList.add('is-done');
+    setPhase(null);
+  }
+
+  function reset() {
+    section.classList.add('demo-armed');
+    win.classList.remove('is-done');
+    steps.forEach((el) => el.classList.remove('is-shown', 'is-running'));
+    perm?.classList.remove('is-resolved');
+    allowBtn?.classList.remove('is-pressed');
+    setPhase(null);
+  }
+
+  async function play() {
+    const id = ++run;
+    reset();
+    let running = null;
+    for (const [n, wait, phase, isRow] of SCRIPT) {
+      if (id !== run) return;
+      running?.classList.remove('is-running');
+      running = null;
+      const el = steps.get(n);
+      el.classList.add('is-shown');
+      if (isRow) {
+        el.classList.add('is-running');
+        running = el;
+      }
+      if (phase) setPhase(phase);
+      if (n === 7) {
+        await sleep(wait - 450);
+        if (id !== run) return;
+        allowBtn?.classList.add('is-pressed');
+        await sleep(450);
+        if (id !== run) return;
+        perm.classList.add('is-resolved');
+        continue;
+      }
+      await sleep(wait);
+    }
+    if (id !== run) return;
+    win.classList.add('is-done');
+    await sleep(900);
+    if (id === run) section.classList.remove('demo-armed');
+  }
+
+  function init() {
+    if (reduceMotion.matches) {
+      run++;
+      showFinal();
+      if (replay) replay.hidden = true;
+      return;
+    }
+    if (replay) replay.hidden = false;
+    reset();
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          io.disconnect();
+          play();
+        }
+      },
+      { threshold: 0.3 },
+    );
+    io.observe(win);
+  }
+
+  replay?.addEventListener('click', play);
+  reduceMotion.addEventListener('change', init);
+  init();
+})();
