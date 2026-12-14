@@ -2187,7 +2187,7 @@ const commandActions = computed<CommandMenuItem[]>(() => {
       description: "创建一个人设",
       icon: "lucide:bot",
       group: "操作",
-      onSelect: () => openBots("create"),
+      onSelect: () => openBots(),
     });
   } else {
     out.push({
@@ -2558,7 +2558,7 @@ watch(
           <button
             type="button"
             class="flex-1 h-[34px] flex items-center gap-2 px-[10px] rounded-[9px] border border-solid border-transparent bg-[color-mix(in_srgb,var(--ink)_4.5%,transparent)] text-ink text-[13px] fw-530 whitespace-nowrap cursor-pointer transition-all duration-140 ease-xc hover:bg-surface hover:border-line active:scale-[0.99]"
-            @click="openBots('create')"
+            @click="openBots()"
           >
             <Icon icon="lucide:bot" :width="14.5" :height="14.5" class="text-ink-2 flex-none" />
             <span>新建 Bot</span>
@@ -2684,7 +2684,7 @@ watch(
             <div class="text-[12.5px] text-ink-3">还没有创建任何 Bot</div>
             <button
               class="border border-solid border-line bg-surface text-ink-2 text-[11.5px] rounded-[7px] px-[10px] py-[4px] cursor-pointer hover:text-ink hover:border-line-strong"
-              @click="openBots('create')"
+              @click="openBots()"
             >
               + 创建第一个 Bot
             </button>

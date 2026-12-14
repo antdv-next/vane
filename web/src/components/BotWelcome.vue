@@ -83,7 +83,7 @@ async function chatWith(botId: string) {
           <div
             class="xc-space-avatar-deck is-stacked cursor-pointer"
             :style="{ '--fan-count': HERO_MASCOTS.length }"
-            @click="bots.length > 0 ? openBotPanel({ picker: true }) : openBots('create')"
+            @click="bots.length > 0 ? openBotPanel({ picker: true }) : openBots()"
           >
             <div
               v-for="(m, mi) in HERO_MASCOTS"
@@ -114,7 +114,7 @@ async function chatWith(botId: string) {
             <button
               type="button"
               class="inline-flex items-center gap-1.5 h-[30px] px-3.5 rounded-full border-0 bg-ink-solid text-ink-inv text-[12px] fw-560 cursor-pointer transition-opacity hover:opacity-90"
-              @click="openBots('create')"
+              @click="openBots()"
             >
               <Icon icon="lucide:plus" :width="13" :height="13" />
               <span>新建 Bot</span>

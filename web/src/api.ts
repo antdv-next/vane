@@ -127,7 +127,6 @@ export const api = {
   deleteSchedule: (id: string) => call<void>("DeleteSchedule", id),
   toggleSchedule: (id: string, enabled: boolean) => call<ScheduledJob>("ToggleSchedule", id, enabled),
   runScheduleNow: (id: string) => call<ScheduleRun>("RunScheduleNow", id),
-  listScheduleRuns: (jobId: string, limit = 30) => call<ScheduleRun[]>("ListScheduleRuns", jobId, limit),
   createSpace: (input: SpaceInput) => call<Space>("CreateSpace", input),
   updateSpace: (id: string, input: SpaceInput) => call<Space>("UpdateSpace", id, input),
   setSpaceCwd: (id: string, cwd: string) => call<Space>("SetSpaceCwd", id, cwd),

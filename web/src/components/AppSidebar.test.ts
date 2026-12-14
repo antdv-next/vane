@@ -912,7 +912,7 @@ describe("command menu and notifications", () => {
       "act:mode-chat", "act:mode-space",
     ]);
     pick(vm.commandActions, "act:new-bot").onSelect?.();
-    expect(openBots).toHaveBeenCalledWith("create");
+    expect(openBots).toHaveBeenCalledWith();
   });
 
   it("lists space sessions grouped by space and opens the picked one", () => {

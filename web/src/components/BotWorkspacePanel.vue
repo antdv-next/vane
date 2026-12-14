@@ -1041,7 +1041,7 @@ const PERMISSION_SEGMENTS: { key: AutoAllowChoice; label: string; icon: string }
       <button
         type="button"
         class="h-[30px] px-3.5 rounded-[8px] border-0 bg-[var(--accent)] text-[var(--ink-inv)] text-[12px] fw-560 cursor-pointer transition-opacity hover:opacity-88 inline-flex items-center gap-1.5"
-        @click="openBots('create')"
+        @click="openBots()"
       >
         <Icon icon="lucide:plus" :width="13" :height="13" />
         <span>新建 Bot</span>
@@ -1060,7 +1060,7 @@ const PERMISSION_SEGMENTS: { key: AutoAllowChoice; label: string; icon: string }
         <button
           type="button"
           class="inline-flex items-center gap-1 h-[26px] px-2.5 rounded-[7px] border-0 bg-[var(--accent)] text-[var(--ink-inv)] text-[11.5px] fw-560 cursor-pointer transition-opacity hover:opacity-88"
-          @click="openBots('create')"
+          @click="openBots()"
         >
           <Icon icon="lucide:plus" :width="12" :height="12" />
           <span>新建</span>
@@ -1305,7 +1305,7 @@ const PERMISSION_SEGMENTS: { key: AutoAllowChoice; label: string; icon: string }
               <button
                 type="button"
                 class="border-0 bg-transparent p-0 text-[10.5px] text-ink-2 cursor-pointer hover:text-ink"
-                @click="openBots('create'); botSwitcherOpen = false"
+                @click="openBots(); botSwitcherOpen = false"
               >
                 + 新建
               </button>

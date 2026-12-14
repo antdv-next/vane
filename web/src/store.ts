@@ -164,8 +164,6 @@ export const store = reactive({
   /** Currently active tab inside SettingsDialog (used to suppress overlapping global toasts). */
   settingsActiveTab: "agents" as string,
   botsOpen: false,
-  botsInitialMode: "list" as "list" | "create",
-  botsInitialBotId: null as string | null,
   commandMenuOpen: false,
   userAvatar: localStorage.getItem("x-chat.userAvatar") || "",
   /** Tracks turn completion outcomes per conversation for sidebar status badges. */
@@ -1888,14 +1886,8 @@ export function botById(id?: string) {
   return store.settings?.bots?.find((b) => b.id === id);
 }
 
-export function openBots(initialMode: "list" | "create" = "list", botId?: string) {
+export function openBots() {
   closeSidebarOnMobile();
-  if (initialMode === "list") {
-    openBotPanel(botId ? { botId } : { picker: true });
-    return;
-  }
-  store.botsInitialMode = initialMode;
-  store.botsInitialBotId = botId ?? null;
   store.botsOpen = true;
 }
 
@@ -2016,7 +2008,6 @@ export async function toggleSchedule(id: string, enabled: boolean) {
 }
 
 export const runScheduleNow = (id: string) => api.runScheduleNow(id);
-export const listScheduleRuns = (jobId: string, limit = 20) => api.listScheduleRuns(jobId, limit);
 
 // --------------------------------------------------------------- navigation & spaces
 
