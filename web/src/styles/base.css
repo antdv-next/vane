@@ -150,10 +150,10 @@ kbd,
 
 @keyframes xc-shimmer {
   0% {
-    background-position: -200% 0;
+    background-position: 200% 0;
   }
   100% {
-    background-position: 200% 0;
+    background-position: -200% 0;
   }
 }
 
@@ -186,12 +186,25 @@ kbd,
 }
 
 .shimmer-text {
-  background: linear-gradient(90deg, var(--text-3) 0%, var(--text-3) 35%, var(--text) 50%, var(--text-3) 65%, var(--text-3) 100%);
+  background: linear-gradient(
+    90deg,
+    var(--shimmer-base, var(--text-3)) 0%,
+    var(--shimmer-base, var(--text-3)) 35%,
+    var(--shimmer-peak, var(--text)) 50%,
+    var(--shimmer-base, var(--text-3)) 65%,
+    var(--shimmer-base, var(--text-3)) 100%
+  );
   background-size: 200% 100%;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
   animation: xc-shimmer 2.2s linear infinite;
+}
+
+/* Failed rows sweep too, in the error hue so the failure still reads red. */
+.shimmer-text.is-error {
+  --shimmer-base: color-mix(in srgb, var(--err) 55%, var(--text-3));
+  --shimmer-peak: var(--err);
 }
 
 .rise {

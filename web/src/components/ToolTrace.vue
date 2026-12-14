@@ -92,6 +92,13 @@ function toggleStep(id: string) {
   });
 }
 
+/** Live rows sweep; failed rows sweep in the error hue but still read red. */
+function shimmerClass(status?: TraceStatus) {
+  if (status === "running") return "shimmer-text";
+  if (status === "error") return "shimmer-text is-error";
+  return undefined;
+}
+
 function onSummaryClick() {
   if (props.mode === "open") {
     emit("open");
@@ -123,7 +130,7 @@ function onSummaryClick() {
           <Icon v-else icon="lucide:circle-check" :width="15" :height="15" aria-hidden="true" />
         </slot>
       </span>
-      <span class="xc-trace-title" :class="{ 'shimmer-text': props.summaryStatus === 'running' }">
+      <span class="xc-trace-title" :class="shimmerClass(props.summaryStatus)">
         {{ props.summary }}<template v-if="props.summaryAlert"
           >{{ " · " }}<span class="xc-trace-alert">{{ props.summaryAlert }}</span></template
         >
@@ -165,7 +172,7 @@ function onSummaryClick() {
                 <span v-if="step.status === 'running'" class="xc-trace-spinner" aria-hidden="true" />
                 <Icon v-else-if="step.icon" :icon="step.icon" :width="15" :height="15" aria-hidden="true" />
               </span>
-              <span class="xc-trace-title" :class="{ 'shimmer-text': step.status === 'running' }">
+              <span class="xc-trace-title" :class="shimmerClass(step.status)">
                 {{ step.verb }}<template v-if="step.code">{{ " " }}<code>{{ step.code }}</code></template
                 ><template v-if="step.text">{{ " " }}{{ step.text }}</template
                 ><template v-if="step.note">{{ " " }}<span class="xc-trace-note">{{ step.note }}</span></template>
@@ -190,7 +197,7 @@ function onSummaryClick() {
                 <span v-if="step.status === 'running'" class="xc-trace-spinner" aria-hidden="true" />
                 <Icon v-else-if="step.icon" :icon="step.icon" :width="15" :height="15" aria-hidden="true" />
               </span>
-              <span class="xc-trace-title" :class="{ 'shimmer-text': step.status === 'running' }">
+              <span class="xc-trace-title" :class="shimmerClass(step.status)">
                 {{ step.verb }}<template v-if="step.code">{{ " " }}<code>{{ step.code }}</code></template
                 ><template v-if="step.text">{{ " " }}{{ step.text }}</template
                 ><template v-if="step.note">{{ " " }}<span class="xc-trace-note">{{ step.note }}</span></template>
