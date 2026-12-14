@@ -335,7 +335,6 @@ function collapseAllProjects() {
   persistCollapsedProjects(next);
 }
 
-
 const groupMode = computed<"time" | "project">(() =>
   store.settings?.conversationGroupBy === "project" ? "project" : "time",
 );

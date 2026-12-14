@@ -429,7 +429,6 @@ func TestOpenBotChatReusesEmptyConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.flush)
-	t.Cleanup(st.flush)
 	s := loadSettings(dataDir)
 	s.Bots = []Bot{{ID: "bot-reuse", Name: "巡检", AgentID: "codex"}}
 	h := &Host{
@@ -567,43 +566,45 @@ func TestFormatBotTaskTitle(t *testing.T) {
 }
 
 func TestOpenBotChatSkipsScheduledJobConversation(t *testing.T) {
-	dir := t.TempDir()
-	st, err := openStore(filepath.Join(dir, "sessions"))
+	dataDir := t.TempDir()
+	st, err := openStore(dataDir)
 	if err != nil {
-		t.Fatalf("openStore: %v", err)
+		t.Fatal(err)
 	}
-	schedConv, err := st.create("codex", "Codex", dir, func(m *Meta) {
-		m.BotID = "bot-1"
-		m.BotName = "巡检助手"
-		m.ScheduleJobID = "job-1"
-		m.ScheduleJobName = "日报汇总"
-	})
-	if err != nil {
-		t.Fatalf("st.create: %v", err)
-	}
-
+	t.Cleanup(st.flush)
+	s := loadSettings(dataDir)
+	s.Bots = []Bot{{ID: "bot-1", Name: "巡检助手", AgentID: "codex"}}
 	h := &Host{
-		opts: Options{DataDir: dir},
-		settings: Settings{
-			Bots: []Bot{{
-				ID:      "bot-1",
-				Name:    "巡检助手",
-				AgentID: "codex",
-			}},
-		},
-		agents: []AgentInfo{{ID: "codex", Name: "Codex"}},
-		store:  st,
-		live:   map[string]*liveState{},
+		store:     st,
+		opts:      Options{DataDir: dataDir, CacheDir: dataDir, Push: func(Push) {}},
+		settings:  s,
+		envLoaded: true,
+		env:       os.Environ(),
+		presets:   []preset{{ID: "codex", Name: "Codex", Command: "codex", Probe: "codex"}},
+		lives:     map[string]*live{},
 	}
 
-	chat, err := h.openBotChat("bot-1")
+	// The scheduled run left an untouched conversation behind for the same bot.
+	st.create(Meta{
+		ID:              "sched",
+		AgentID:         "codex",
+		BotID:           "bot-1",
+		BotName:         "巡检助手",
+		ScheduleJobID:   "job-1",
+		ScheduleJobName: "日报汇总",
+	})
+
+	m, err := h.openBotChat("bot-1")
 	if err != nil {
-		t.Fatalf("openBotChat: %v", err)
+		t.Fatal(err)
 	}
-	if chat.ID == schedConv.ID {
-		t.Fatalf("openBotChat reused scheduled job conversation %q", schedConv.ID)
+	if m.ID == "sched" {
+		t.Fatalf("scheduled job conversation must not be reused for an interactive chat")
 	}
-	if chat.ScheduleJobID != "" {
-		t.Fatalf("expected empty ScheduleJobID on interactive chat, got %q", chat.ScheduleJobID)
+	if m.ScheduleJobID != "" {
+		t.Fatalf("interactive chat carries schedule job id %q", m.ScheduleJobID)
 	}
+	h.liveMu.Lock()
+	delete(h.lives, m.ID)
+	h.liveMu.Unlock()
 }
