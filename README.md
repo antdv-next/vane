@@ -22,7 +22,7 @@
 <p align="center">
   <img src="docs/screenshots/hero-dark-en.png" alt="Antdv Next X-Chat — local-first multi-agent desktop workbench" width="96%" />
   <br />
-  <sub><em>Note: English screenshots are localized previews; the app UI is currently in Chinese.</em></sub>
+  <sub><em>Note: English screenshots are localized previews; the app UI is currently in Chinese. The agent picker screenshot in the showcase is a real capture, with demo data.</em></sub>
 </p>
 
 ## ✨ Features
@@ -70,9 +70,9 @@
       <sub><strong>Structured Operation Chain & Inline Diff</strong> — Every search, edit, test run, and diff line is auditable at a glance.</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/hot-switch-dark-en.png" alt="Mid-conversation local ACP Agent hot-switching" width="100%" />
+      <img src="docs/screenshots/agent-picker-dark.png" alt="Agent and model picker, used to switch agents inside a running conversation" width="100%" />
       <br />
-      <sub><strong>Mid-Conversation Agent Hot-Switch</strong> — Hand off between Claude Code, Codex, Qoder, and custom ACP agents seamlessly.</sub>
+      <sub><strong>Mid-Conversation Agent Hot-Switch</strong> — Hand off between Claude Code, Codex, Qoder, and custom ACP agents from one picker (real capture).</sub>
     </td>
   </tr>
 </table>

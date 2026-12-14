@@ -68,9 +68,9 @@
       <sub><strong>结构化操作链与内联 Diff</strong> — 搜索、改码、单测执行与代码变更行级可查。</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/hot-switch-dark-zh.png" alt="同一会话中途无缝热切换本地 ACP Agent" width="100%" />
+      <img src="docs/screenshots/agent-picker-dark.png" alt="会话内热切换 Agent 的 Agent 与模型选择器，左侧为 Agent 导轨，右侧为模型列表" width="100%" />
       <br />
-      <sub><strong>同会话热切换本地 Agent</strong> — 在 Claude Code、Codex、Qoder 等本地 Agent 间无缝交接上下文。</sub>
+      <sub><strong>同会话热切换本地 Agent</strong> — 一个选择器在 Claude Code、Codex、Qoder 等本地 Agent 间交接上下文（真实截图，演示数据）。</sub>
     </td>
   </tr>
 </table>
