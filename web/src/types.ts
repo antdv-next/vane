@@ -420,6 +420,8 @@ export interface ChatModelPref {
   value: string;
 }
 
+export type SendKeyMode = "enter" | "modEnter" | "cmdEnter";
+
 export type TerminalCursorStyle = "bar" | "block" | "underline";
 
 export interface TerminalSettings {
@@ -437,7 +439,7 @@ export interface Settings {
   themeBackground?: "acrylic" | "solid";
   fileViewerMode?: "docked" | "floating";
   chatWidth?: number;
-  sendKey: "enter" | "modEnter";
+  sendKey: SendKeyMode;
   autoAllow: boolean;
   notifyNeedYou: boolean;
   notifyTurnDone: boolean;

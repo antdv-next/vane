@@ -19,10 +19,12 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { api } from "../api";
 import { creditOf, flattenModels, isFreeCredit, resolveModelLabel } from "../modelOptions";
 import { sendTestNotification } from "../notify";
+import { SEND_KEY_MODES, normalizeSendKey, sendKeyOptionLabel } from "../sendKey";
 import {
   CHAT_WIDTH_DEFAULT,
   CHAT_WIDTH_MAX,
   CHAT_WIDTH_MIN,
+  isMac,
   onAgentUpdate,
   probeModels,
   refreshAgents,
@@ -72,6 +74,7 @@ watch(
       local.value.recentDirs = local.value.recentDirs ?? [];
       local.value.themeBackground = local.value.themeBackground === "solid" ? "solid" : "acrylic";
       local.value.fileViewerMode = local.value.fileViewerMode === "floating" ? "floating" : "docked";
+      local.value.sendKey = normalizeSendKey(local.value.sendKey);
       local.value.chatWidth = local.value.chatWidth ?? 0;
       local.value.terminal = { ...(local.value.terminal ?? {}) };
       if (store.settingsTab) {
@@ -1750,35 +1753,29 @@ const activeNav = computed(() => {
             </div>
           </section>
 
-          <section class="flex items-center gap-[14px] py-[10px] border-0 border-b border-solid border-line last-of-type:border-b-0">
+          <section class="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-[14px] py-[10px] border-0 border-b border-solid border-line last-of-type:border-b-0">
             <div class="flex-1 min-w-0">
               <div class="text-[13px] fw-530">发送快捷键</div>
-              <div class="text-[11.5px] text-ink-3 mt-[1px]">输入框内按 Enter 或 Shift + Enter 发送</div>
+              <div class="text-[11.5px] text-ink-3 mt-[1px]">
+                输入框内按 Enter、Shift + Enter 或 {{ isMac ? "⌘ + Enter" : "Ctrl + Enter" }} 发送
+              </div>
             </div>
-            <div class="inline-flex items-center gap-[2px] p-[3px] rounded-[9px] bg-hover border border-solid border-line-strong flex-none" role="radiogroup" aria-label="发送快捷键">
+            <div class="inline-flex items-center gap-[2px] p-[3px] rounded-[9px] bg-hover border border-solid border-line-strong flex-none self-start sm:self-auto" role="radiogroup" aria-label="发送快捷键">
               <button
+                v-for="mode in SEND_KEY_MODES"
+                :key="mode"
                 type="button"
-                class="h-[26px] px-[11px] border-0 rounded-[6px] text-[12px] cursor-pointer whitespace-nowrap transition-all duration-160 ease-xc"
+                role="radio"
+                :aria-checked="normalizeSendKey(local.sendKey) === mode"
+                class="h-[26px] px-[10px] border-0 rounded-[6px] text-[12px] cursor-pointer whitespace-nowrap transition-all duration-160 ease-xc"
                 :class="
-                  local.sendKey === 'enter'
+                  normalizeSendKey(local.sendKey) === mode
                     ? 'bg-ink-solid text-ink-inv fw-580 shadow-[0_1px_4px_rgba(0,0,0,0.24)]'
                     : 'bg-transparent text-ink-2 font-medium hover:text-ink hover:bg-surface-2'
                 "
-                @click="local.sendKey = 'enter'"
+                @click="local.sendKey = mode"
               >
-                Enter
-              </button>
-              <button
-                type="button"
-                class="h-[26px] px-[11px] border-0 rounded-[6px] text-[12px] cursor-pointer whitespace-nowrap transition-all duration-160 ease-xc"
-                :class="
-                  local.sendKey !== 'enter'
-                    ? 'bg-ink-solid text-ink-inv fw-580 shadow-[0_1px_4px_rgba(0,0,0,0.24)]'
-                    : 'bg-transparent text-ink-2 font-medium hover:text-ink hover:bg-surface-2'
-                "
-                @click="local.sendKey = 'modEnter'"
-              >
-                ⇧ Shift + Enter
+                {{ sendKeyOptionLabel(mode, isMac) }}
               </button>
             </div>
           </section>

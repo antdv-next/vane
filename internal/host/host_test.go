@@ -494,6 +494,45 @@ func TestProjectFolderPrefsPersist(t *testing.T) {
 	}
 }
 
+func TestSaveSettingsSendKey(t *testing.T) {
+	dir := t.TempDir()
+	h := &Host{
+		opts:     Options{DataDir: dir, Push: func(Push) {}},
+		settings: loadSettings(dir),
+		lives:    map[string]*live{},
+	}
+	api := NewAPI(h)
+
+	if h.settings.SendKey != "modEnter" {
+		t.Fatalf("default SendKey = %q, want modEnter", h.settings.SendKey)
+	}
+
+	for _, key := range []string{"enter", "cmdEnter", "modEnter"} {
+		s := h.getSettings()
+		s.SendKey = key
+		saved, err := api.SaveSettings(s)
+		if err != nil {
+			t.Fatalf("SaveSettings(%q): %v", key, err)
+		}
+		if saved.SendKey != key {
+			t.Fatalf("saved SendKey = %q, want %q", saved.SendKey, key)
+		}
+		if reloaded := loadSettings(dir); reloaded.SendKey != key {
+			t.Fatalf("reloaded SendKey = %q, want %q", reloaded.SendKey, key)
+		}
+	}
+
+	s := h.getSettings()
+	s.SendKey = "invalid"
+	normalized, err := api.SaveSettings(s)
+	if err != nil {
+		t.Fatalf("SaveSettings(invalid): %v", err)
+	}
+	if normalized.SendKey != "modEnter" {
+		t.Fatalf("invalid SendKey normalized to %q, want modEnter", normalized.SendKey)
+	}
+}
+
 func TestCanonicalDirWindows(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows path semantics")

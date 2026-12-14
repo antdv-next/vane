@@ -8,8 +8,10 @@ import { Checkbox, Dropdown, Input, Modal, Popover, Select, Tooltip, message } f
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch, type VNode } from "vue";
 import { api } from "../api";
 import { effortTierOf, findThoughtOption, flattenThoughtOptions, resolveThoughtOption, type EffortKey } from "../modelOptions";
+import { sendKeyShortcutLabel, senderSubmitTypeFor, shouldCustomSubmitOnKeydown } from "../sendKey";
 import {
   getChatPreferredEffort,
+  isMac,
   isPiAgent,
   isStarting,
   resolvePermissionTarget,
@@ -148,7 +150,8 @@ const draft = computed({
 });
 
 const running = computed(() => props.live.status === "running");
-const sendKey = computed(() => (store.settings?.sendKey === "enter" ? "enter" : "shiftEnter"));
+const senderSubmitType = computed(() => senderSubmitTypeFor(store.settings?.sendKey));
+const sendKeyHint = computed(() => sendKeyShortcutLabel(store.settings?.sendKey, isMac.value));
 
 // Pi / Oh My Pi only supports full access mode. Match on the agent id only,
 // exactly like the host: a display name is user-editable and must not be able
@@ -841,6 +844,11 @@ function onKeydown(e: KeyboardEvent): void | false {
       }
     }
   }
+  if (shouldCustomSubmitOnKeydown(store.settings?.sendKey, e, isMac.value)) {
+    e.preventDefault();
+    if (!e.repeat) submit();
+    return false;
+  }
   return;
 }
 
@@ -1314,7 +1322,7 @@ defineExpose({ addFiles });
           :skill="senderSkill"
           :loading="false"
           :disabled="disabled"
-          :submit-type="sendKey"
+          :submit-type="senderSubmitType"
           :auto-size="senderAutoSize"
           :placeholder="selectedSkill ? `使用 /${selectedSkill.name}，输入补充说明或直接发送…` : (placeholder ?? '描述你想完成的任务…')"
           :on-change="onSenderChange"
@@ -1389,7 +1397,7 @@ defineExpose({ addFiles });
                 <template v-if="running">
                   <Tooltip
                     v-if="canSend"
-                    :title="`加入待发队列 (${sendKey === 'enter' ? 'Enter' : 'Shift+Enter'})`"
+                    :title="`加入待发队列 (${sendKeyHint})`"
                     :mouse-enter-delay="0.3"
                   >
                     <button
@@ -1414,7 +1422,7 @@ defineExpose({ addFiles });
                     </button>
                   </Tooltip>
                 </template>
-                <Tooltip v-else :title="`发送 (${sendKey === 'enter' ? 'Enter' : 'Shift+Enter'})`" :mouse-enter-delay="0.3">
+                <Tooltip v-else :title="`发送 (${sendKeyHint})`" :mouse-enter-delay="0.3">
                   <button
                     class="w-[30px] h-[30px] rounded-full border-0 p-0 bg-ink-solid text-ink-inv inline-grid place-items-center cursor-pointer flex-none transition-all duration-140 ease-xc hover:not-disabled:scale-[1.04] active:not-disabled:scale-[0.96] disabled:bg-hover disabled:text-ink-3 disabled:cursor-not-allowed disabled:opacity-65"
                     :disabled="!canSend"

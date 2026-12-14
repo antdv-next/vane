@@ -804,6 +804,15 @@ func cloneEvent(e Event) Event {
 
 // settings.json
 
+func normalizeSendKey(raw string) string {
+	switch raw {
+	case "enter", "modEnter", "cmdEnter":
+		return raw
+	default:
+		return "modEnter"
+	}
+}
+
 func loadSettings(dir string) Settings {
 	s := Settings{
 		Theme:           "system",
@@ -844,9 +853,7 @@ func loadSettings(dir string) Settings {
 		s.ProjectSort = "recent"
 	}
 	s.ProjectOrder = normalizeProjectOrder(s.ProjectOrder)
-	if s.SendKey == "" {
-		s.SendKey = "modEnter"
-	}
+	s.SendKey = normalizeSendKey(s.SendKey)
 	s.Terminal = normalizeTerminalSettings(s.Terminal)
 	return s
 }

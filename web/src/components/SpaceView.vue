@@ -17,6 +17,7 @@ import { Checkbox, Dropdown, Image, Modal, Tooltip, message } from "antdv-next";
 import { computed, h, nextTick, provide, ref, watch } from "vue";
 import { api, inApp, spaceArtifactUrl } from "../api";
 import { createSpaceMarkdownConfig } from "../markdown";
+import { sendKeyShortcutLabel, senderSubmitTypeFor, shouldCustomSubmitOnKeydown } from "../sendKey";
 import {
   LEADER_BOT_ID,
   activeSpace,
@@ -244,7 +245,8 @@ const draft = computed({
 // Stable Sender props & IME composition guard
 const senderRef = ref<SenderRef | null>(null);
 const senderAutoSize = { minRows: 1, maxRows: 10 };
-const sendKey = computed(() => (store.settings?.sendKey === "enter" ? "enter" : "shiftEnter"));
+const senderSubmitType = computed(() => senderSubmitTypeFor(store.settings?.sendKey));
+const sendKeyHint = computed(() => sendKeyShortcutLabel(store.settings?.sendKey, isMac.value));
 const senderPlaceholder = "发消息，@ 提及成员";
 const composing = ref(false);
 let lastCompositionEndAt = 0;
@@ -585,10 +587,9 @@ function onComposerKeydown(e: KeyboardEvent): void | false {
       return false;
     }
   }
-  const modKey = isMac.value ? e.metaKey : e.ctrlKey;
-  if (store.settings?.sendKey !== "enter" && modKey && e.key === "Enter") {
+  if (shouldCustomSubmitOnKeydown(store.settings?.sendKey, e, isMac.value)) {
     e.preventDefault();
-    void onSendClick();
+    if (!e.repeat) void onSendClick();
     return false;
   }
   return;
@@ -2695,7 +2696,7 @@ async function confirmDelete() {
               :slot-config="draftSlots"
               :loading="false"
               :placeholder="senderPlaceholder"
-              :submit-type="sendKey"
+              :submit-type="senderSubmitType"
               :auto-size="senderAutoSize"
               :on-change="onDraftChange"
               :on-submit="onSenderSubmit"
@@ -2782,10 +2783,8 @@ async function confirmDelete() {
                       v-if="!anyRunning || hasDraftContent"
                       :title="
                         hasActiveWork && hasDraftContent
-                          ? `不打断当前执行，排队发送 (${sendKey === 'enter' ? 'Enter' : `${isMac ? '⌘' : 'Ctrl'}↵`})`
-                          : sendKey === 'enter'
-                            ? '发送 (Enter)'
-                            : `发送 (${isMac ? '⌘' : 'Ctrl'}↵)`
+                          ? `不打断当前执行，排队发送 (${sendKeyHint})`
+                          : `发送 (${sendKeyHint})`
                       "
                       :mouse-enter-delay="0.3"
                     >
