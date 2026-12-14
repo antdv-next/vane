@@ -235,4 +235,23 @@ describe("patchXtermFastTyping", () => {
     expect(kp.defaultPrevented).toBe(false);
     expect(emitted).toEqual(["D"]);
   });
+
+  it("does not swallow later non-keyboard insertText input if keyup was missed after focus loss", () => {
+    vi.useFakeTimers();
+    try {
+      const { core, emitted } = createMockTerminal();
+
+      // Press "D", preventDefault suppressed follow-up input, and focus was lost before keyup.
+      core._keyDown!(keyEv({ key: "D", keyCode: 68 }));
+      core._keyPress!(keyEv({ key: "D", charCode: 68, keyCode: 68, which: 68 }));
+
+      // Later, dictation or an emoji picker emits insertText directly without keydown.
+      vi.advanceTimersByTime(100);
+      core._inputEvent!(inputEv("🚀"));
+
+      expect(emitted).toEqual(["D", "🚀"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

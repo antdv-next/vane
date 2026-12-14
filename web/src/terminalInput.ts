@@ -16,6 +16,13 @@ export interface XtermCoreLike {
 }
 
 const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock"]);
+/**
+ * Maximum window (ms) in which a follow-up `input` (insertText) event can belong
+ * to the preceding `keypress` of the same keystroke. Beyond this window, a lingering
+ * `_keyPressHandled` (for example after losing focus before `keyup`) is stale and
+ * must not swallow non-keyboard input such as dictation or emoji pickers.
+ */
+const KEYPRESS_INPUT_WINDOW_MS = 50;
 
 /**
  * Works around xterm.js 6.0.0's `_keyDownSeen` gate bug on macOS WKWebView/Safari
@@ -34,17 +41,21 @@ const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock"]);
  * 1. Clear stale `_keyPressHandled` at the start of the next non-modifier `_keyDown`.
  * 2. Call `ev.preventDefault()` when `_keyPress` handled the key (outside screenReaderMode)
  *    so the browser does not also insert the character into the hidden textarea.
- * 3. Consume `_keyPressHandled` inside `_inputEvent` if a fallback `input` still fires.
+ * 3. Consume `_keyPressHandled` inside `_inputEvent` if a fallback `input` still fires
+ *    within the same keystroke window.
  */
 export function patchXtermFastTyping(term: Terminal) {
   const core = (term as unknown as { _core?: XtermCoreLike })._core;
   if (!core || typeof core._inputEvent !== "function") return;
+
+  let lastKeyPressAt = 0;
 
   if (typeof core._keyDown === "function") {
     const origKeyDown = core._keyDown.bind(core);
     core._keyDown = (ev: KeyboardEvent) => {
       if (!MODIFIER_KEYS.has(ev.key)) {
         core._keyPressHandled = false;
+        lastKeyPressAt = 0;
       }
       const res = origKeyDown(ev);
       if (MODIFIER_KEYS.has(ev.key)) {
@@ -61,10 +72,13 @@ export function patchXtermFastTyping(term: Terminal) {
       const comp = core._compositionHelper;
       const isComposing = Boolean(comp?._isComposing || comp?._isSendingComposition);
       const screenReader = Boolean(core.optionsService?.rawOptions?.screenReaderMode);
-      if (core._keyPressHandled && !isComposing && !screenReader) {
-        ev.preventDefault?.();
-        if (core.textarea) {
-          core.textarea.value = "";
+      if (core._keyPressHandled) {
+        lastKeyPressAt = Date.now();
+        if (!isComposing && !screenReader) {
+          ev.preventDefault?.();
+          if (core.textarea) {
+            core.textarea.value = "";
+          }
         }
       }
       return res;
@@ -77,13 +91,19 @@ export function patchXtermFastTyping(term: Terminal) {
     const isComposing = Boolean(ev.isComposing || comp?._isComposing || comp?._isSendingComposition);
     const screenReader = Boolean(core.optionsService?.rawOptions?.screenReaderMode);
     if (ev.data && ev.inputType === "insertText" && !isComposing && !screenReader) {
-      if (core._keyPressHandled || core._keyDownHandled) {
+      const recentKeyPress =
+        Boolean(core._keyPressHandled) &&
+        (lastKeyPressAt === 0 || Date.now() - lastKeyPressAt < KEYPRESS_INPUT_WINDOW_MS);
+      if (recentKeyPress || core._keyDownHandled) {
         core._keyPressHandled = false;
+        lastKeyPressAt = 0;
         if (core.textarea) {
           core.textarea.value = "";
         }
         return false;
       }
+      core._keyPressHandled = false;
+      lastKeyPressAt = 0;
       core._unprocessedDeadKey = false;
       core.coreService?.triggerDataEvent(ev.data, true);
       if (core.textarea) {
