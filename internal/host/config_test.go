@@ -209,3 +209,67 @@ func TestThoughtConfigHelpersAndExtractors(t *testing.T) {
 		t.Fatalf("extractThoughtFromConfigOptions = (%q, %q), want (high, High)", tv, tl)
 	}
 }
+
+func TestTerminalSettingsPersistAndNormalize(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	blinkOff := false
+	s := h.getSettings()
+	s.Terminal = TerminalSettings{
+		FontFamily:  "  Cascadia Mono  ",
+		FontSize:    14.26,
+		LineHeight:  1.356,
+		CursorStyle: "block",
+		CursorBlink: &blinkOff,
+		Scrollback:  12000,
+		Shell:       "  /bin/zsh  ",
+	}
+	saved, err := api.SaveSettings(s)
+	if err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+	if saved.Terminal.FontFamily != "Cascadia Mono" ||
+		saved.Terminal.FontSize != 14.3 ||
+		saved.Terminal.LineHeight != 1.36 ||
+		saved.Terminal.CursorStyle != "block" ||
+		saved.Terminal.CursorBlink == nil || *saved.Terminal.CursorBlink != false ||
+		saved.Terminal.Scrollback != 12000 ||
+		saved.Terminal.Shell != "/bin/zsh" {
+		t.Fatalf("unexpected saved terminal settings: %+v", saved.Terminal)
+	}
+
+	reloaded := loadSettings(h.opts.DataDir)
+	if reloaded.Terminal.FontFamily != "Cascadia Mono" ||
+		reloaded.Terminal.FontSize != 14.3 ||
+		reloaded.Terminal.CursorBlink == nil || *reloaded.Terminal.CursorBlink != false ||
+		reloaded.Terminal.Shell != "/bin/zsh" {
+		t.Fatalf("unexpected reloaded terminal settings: %+v", reloaded.Terminal)
+	}
+
+	// Verify out-of-range values are clamped and invalid cursorStyle is cleared.
+	s.Terminal = TerminalSettings{
+		FontSize:    99,
+		LineHeight:  0.4,
+		CursorStyle: "invalid",
+		Scrollback:  50,
+	}
+	clamped, err := api.SaveSettings(s)
+	if err != nil {
+		t.Fatalf("SaveSettings clamped: %v", err)
+	}
+	if clamped.Terminal.FontSize != 32 ||
+		clamped.Terminal.LineHeight != 1.0 ||
+		clamped.Terminal.CursorStyle != "" ||
+		clamped.Terminal.Scrollback != 100 {
+		t.Fatalf("unexpected clamped terminal settings: %+v", clamped.Terminal)
+	}
+
+	// Custom shell takes precedence in defaultShell().
+	s.Terminal = TerminalSettings{Shell: "/custom/my-shell"}
+	if _, err := api.SaveSettings(s); err != nil {
+		t.Fatalf("SaveSettings custom shell: %v", err)
+	}
+	sh, _ := h.defaultShell()
+	if sh != "/custom/my-shell" {
+		t.Fatalf("defaultShell() = %q, want /custom/my-shell", sh)
+	}
+}

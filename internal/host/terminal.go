@@ -64,7 +64,32 @@ func (s *termSession) closeInput() {
 	s.inMu.Unlock()
 }
 
+func shellArgsFor(shellPath string) []string {
+	base := strings.ToLower(filepath.Base(shellPath))
+	if runtime.GOOS == "windows" {
+		switch base {
+		case "pwsh.exe", "pwsh", "powershell.exe", "powershell":
+			return []string{"-NoLogo"}
+		default:
+			return nil
+		}
+	}
+	switch base {
+	case "zsh", "bash", "fish", "sh", "ksh":
+		return []string{"-l"}
+	default:
+		return nil
+	}
+}
+
 func (h *Host) defaultShell() (string, []string) {
+	if custom := strings.TrimSpace(h.getSettings().Terminal.Shell); custom != "" {
+		expanded := expandHome(custom)
+		if p := lookPath(h.environ(), expanded); p != "" {
+			return p, shellArgsFor(p)
+		}
+		return expanded, shellArgsFor(expanded)
+	}
 	if runtime.GOOS == "windows" {
 		if p := lookPath(h.environ(), "pwsh.exe"); p != "" {
 			return p, []string{"-NoLogo"}

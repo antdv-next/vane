@@ -420,6 +420,18 @@ export interface ChatModelPref {
   value: string;
 }
 
+export type TerminalCursorStyle = "bar" | "block" | "underline";
+
+export interface TerminalSettings {
+  fontFamily?: string;
+  fontSize?: number;
+  lineHeight?: number;
+  cursorStyle?: TerminalCursorStyle;
+  cursorBlink?: boolean;
+  scrollback?: number;
+  shell?: string;
+}
+
 export interface Settings {
   theme: "system" | "light" | "dark";
   themeBackground?: "acrylic" | "solid";
@@ -443,6 +455,7 @@ export interface Settings {
   customAgents: CustomAgent[] | null;
   bots?: Bot[] | null;
   remote?: RemoteSettings;
+  terminal?: TerminalSettings;
 }
 
 export type RemoteWebhookPreset = "bark" | "ntfy" | "feishu" | "dingtalk" | "wecom" | "telegram" | "custom";
