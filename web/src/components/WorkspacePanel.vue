@@ -62,6 +62,7 @@ import WorkspaceNewTab from "./WorkspaceNewTab.vue";
 
 addCollection(rawLucide as unknown as IconifyJSON);
 
+const BotWorkspacePanel = defineSkeletonAsyncComponent(() => import("./BotWorkspacePanel.vue"), "panel");
 const FloatingCodeWindow = defineAsyncComponent(() => import("./FloatingCodeWindow.vue"));
 const SingleTerminalPane = defineSkeletonAsyncComponent(() => import("./SingleTerminalPane.vue"), "panel");
 const SpaceBotList = defineSkeletonAsyncComponent(() => import("./SpaceBotList.vue"), "panel");
@@ -101,7 +102,11 @@ const activeEditorPath = computed(() =>
 );
 
 const visibleTabs = computed<WorkspacePanelTab[]>(() =>
-  workspaceTabs.tabs.filter((t) => t.kind !== "bots" || store.navMode === "space"),
+  workspaceTabs.tabs.filter((t) => {
+    if (t.kind === "bots" && store.navMode !== "space") return false;
+    if (t.kind === "botPanel" && store.navMode !== "bot") return false;
+    return true;
+  }),
 );
 
 const activeTab = computed<WorkspacePanelTab | null>(
@@ -116,18 +121,28 @@ const hasFilesTab = computed(() => workspaceTabs.tabs.some((t) => t.kind === "fi
 const hasSearchTab = computed(() => workspaceTabs.tabs.some((t) => t.kind === "search"));
 const hasChangesTab = computed(() => workspaceTabs.tabs.some((t) => t.kind === "changes"));
 const hasBotsTab = computed(() => store.navMode === "space" && workspaceTabs.tabs.some((t) => t.kind === "bots"));
+const hasBotPanelTab = computed(() => store.navMode === "bot" && workspaceTabs.tabs.some((t) => t.kind === "botPanel"));
 
-// When leaving space mode while the Bots tab is active, switch to another visible tab.
+// Keep mode-scoped tabs coherent when switching between chat / bot / space modes.
 watch(
   () => store.navMode,
   (mode) => {
-    if (mode !== "space") {
-      const cur = workspaceTabs.tabs.find((t) => t.id === workspaceTabs.activeId);
-      if (cur?.kind === "bots") {
-        const fallback = visibleTabs.value[0];
-        if (fallback) selectPanelTab(fallback.id);
-        else openNewTab();
+    const cur = workspaceTabs.tabs.find((t) => t.id === workspaceTabs.activeId);
+    if (mode === "bot") {
+      if (!cur || cur.kind === "bots" || cur.kind === "new") {
+        openSingletonTab("botPanel", cur?.kind === "new" ? cur.id : undefined);
+        return;
       }
+    }
+    if (mode !== "space" && cur?.kind === "bots") {
+      const fallback = visibleTabs.value[0];
+      if (fallback) selectPanelTab(fallback.id);
+      else openNewTab();
+    }
+    if (mode !== "bot" && cur?.kind === "botPanel") {
+      const fallback = visibleTabs.value[0];
+      if (fallback) selectPanelTab(fallback.id);
+      else openNewTab();
     }
   },
 );
@@ -242,6 +257,8 @@ function panelTabLabel(tab: WorkspacePanelTab): string {
       return "变更";
     case "bots":
       return "成员 Bot";
+    case "botPanel":
+      return "Bot 面板";
     case "terminal":
       return terminalDisplayTitles.value.get(tab.id) || tab.termTitle || "终端";
     case "file":
@@ -473,6 +490,10 @@ async function onTabCtxAction(
 
 // New Tab Launcher handlers
 function onLauncherOpenTool(kind: SingletonPanelTabKind) {
+  if (kind === "botPanel") {
+    store.botPanelPicker = true;
+    store.botPanelBotId = null;
+  }
   const cur = activeTab.value;
   openSingletonTab(kind, cur?.kind === "new" ? cur.id : undefined);
   if (kind === "search") {
@@ -1257,6 +1278,13 @@ async function refreshFiles() {
                 class="flex-none opacity-80"
               />
               <Icon
+                v-else-if="tab.kind === 'botPanel'"
+                icon="lucide:calendar-clock"
+                :width="13.5"
+                :height="13.5"
+                class="flex-none opacity-80"
+              />
+              <Icon
                 v-else
                 icon="lucide:plus"
                 :width="13.5"
@@ -1365,6 +1393,11 @@ async function refreshFiles() {
         <!-- Bots Tab (space mode only) -->
         <div v-if="hasBotsTab" v-show="activeTab?.kind === 'bots'" class="flex-1 min-h-0 flex flex-col">
           <SpaceBotList />
+        </div>
+
+        <!-- Bot Workspace Panel Tab (bot mode only) -->
+        <div v-if="hasBotPanelTab" v-show="activeTab?.kind === 'botPanel'" class="flex-1 min-h-0 flex flex-col">
+          <BotWorkspacePanel />
         </div>
 
         <!-- Files Explorer Tab (flat, no nested editor/search tabs) -->

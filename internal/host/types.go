@@ -155,6 +155,7 @@ type ScheduledJob struct {
 	Schedule               string `json:"schedule"`           // "daily HH:MM" | "every 30m" | 5-field cron | "at <RFC3339>"
 	Timezone               string `json:"timezone,omitempty"` // optional IANA timezone; empty = local
 	Prompt                 string `json:"prompt"`
+	TitleFormat            string `json:"titleFormat,omitempty"`      // e.g. "{YYYY-MM-DD HH:mm:ss} {task}"
 	SessionPolicy          string `json:"sessionPolicy,omitempty"`    // "new_session" | "reuse_session"
 	MisfirePolicy          string `json:"misfirePolicy,omitempty"`    // "skip" | "run_once"
 	NotifyPolicy           string `json:"notifyPolicy,omitempty"`     // "on_error" | "always" | "never"
@@ -183,6 +184,7 @@ type ScheduledJobInput struct {
 	Schedule               string `json:"schedule"`
 	Timezone               string `json:"timezone,omitempty"`
 	Prompt                 string `json:"prompt"`
+	TitleFormat            string `json:"titleFormat,omitempty"`
 	SessionPolicy          string `json:"sessionPolicy,omitempty"`
 	MisfirePolicy          string `json:"misfirePolicy,omitempty"`
 	NotifyPolicy           string `json:"notifyPolicy,omitempty"`

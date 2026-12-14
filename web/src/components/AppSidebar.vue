@@ -34,6 +34,7 @@ import {
   newConversationInDir,
   newSpaceSession,
   openBotChat,
+  openBotPanel,
   openBots,
   openSpaceDialog,
   pin,
@@ -1190,6 +1191,8 @@ function renderConvRow(item: ConversationItemType) {
   const checked = selecting.value && selectedIds.value.has(m.id);
   const disabled = isRowDisabled(m);
   const dir = m.worktree ? `wt:${m.worktreeBranch || shortDir(m.cwd)}` : shortDir(m.cwd);
+  const isScheduledRun = Boolean(m.scheduleJobId);
+  const scheduledName = m.scheduleJobName || "";
 
   return h(
     "div",
@@ -1201,7 +1204,9 @@ function renderConvRow(item: ConversationItemType) {
       "aria-disabled": disabled ? "true" : void 0,
       title: disabled
         ? "所属 Bot 已删除，无法打开或恢复"
-        : [m.botName, m.agentName, dir, ago(m.updatedAt)].filter(Boolean).join(" · "),
+        : [isScheduledRun ? (scheduledName ? `定时任务 · ${scheduledName}` : "定时任务") : "", m.botName, m.agentName, dir, ago(m.updatedAt)]
+            .filter(Boolean)
+            .join(" · "),
     },
     [
       selecting.value
@@ -1214,7 +1219,17 @@ function renderConvRow(item: ConversationItemType) {
             },
             checked ? [lucideIcon("lucide:check", 11, "conv-check-ic")] : [],
           )
-        : h(ProviderIcon, { id: m.agentId, name: m.agentName, size: 13, class: "conv-logo" }),
+        : isScheduledRun
+          ? h(
+              "span",
+              {
+                class: "conv-logo inline-grid place-items-center text-ink-3",
+                title: scheduledName ? `定时任务 · ${scheduledName}` : "定时任务",
+                "aria-label": "定时任务",
+              },
+              [lucideIcon("lucide:clock", 12.5)],
+            )
+          : h(ProviderIcon, { id: m.agentId, name: m.agentName, size: 13, class: "conv-logo" }),
       m.pinned ? lucideIcon("lucide:pin", 11, "conv-pin") : null,
       m.forkedFrom
         ? h("span", { class: "conv-fork-mark", title: "分叉自另一个对话", "aria-label": "分叉" }, [h(ForkIcon, { size: 11 })])
@@ -1549,7 +1564,7 @@ watch(
 
 function botMetasOf(botId: string): Meta[] {
   return sortedMetas.value
-    .filter((m) => !isArchived(m.id) && m.botId === botId && hasConversationContent(m))
+    .filter((m) => !isArchived(m.id) && m.botId === botId && (Boolean(m.scheduleJobId) || hasConversationContent(m)))
     .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updatedAt - a.updatedAt);
 }
 
@@ -1763,7 +1778,7 @@ function renderBotGroupLabel(group: string) {
       ? null
       : h("span", { class: "xc-folder-acts" }, [
           act("lucide:plus", `与「${name}」新对话`, () => void startBotConversation(group)),
-          act("lucide:sliders-horizontal", `配置「${name}」`, () => openBots("list", group)),
+          act("lucide:sliders-horizontal", `配置「${name}」`, () => openBotPanel({ botId: group })),
         ]),
     lucideIcon("lucide:chevron-down", 11, open ? "xc-chevron is-open" : "xc-chevron"),
   ]);
@@ -1783,7 +1798,7 @@ const archivedBotGroupable = {
 
 function rankInBot(botId: string, id: string): number {
   return sortedMetas.value
-    .filter((m) => !isArchived(m.id) && m.botId === botId && hasConversationContent(m))
+    .filter((m) => !isArchived(m.id) && m.botId === botId && (Boolean(m.scheduleJobId) || hasConversationContent(m)))
     .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updatedAt - a.updatedAt)
     .findIndex((m) => m.id === id);
 }
@@ -2133,7 +2148,7 @@ const commandSessions = computed<CommandMenuItem[]>(() => {
   const wantBot = store.navMode === "bot";
   return sortedMetas.value
     .filter((m) => Boolean(m.botId) === wantBot)
-    .filter((m) => isArchived(m.id) || hasConversationContent(m))
+    .filter((m) => isArchived(m.id) || Boolean(m.scheduleJobId) || hasConversationContent(m))
     .map((m) => {
       const archived = isArchived(m.id);
       const dir = shortDir(m.worktreeRepo || m.cwd);
@@ -2172,14 +2187,7 @@ const commandActions = computed<CommandMenuItem[]>(() => {
       description: "创建一个人设",
       icon: "lucide:bot",
       group: "操作",
-      onSelect: () => openBots("create"),
-    });
-    out.push({
-      value: "act:manage-bots",
-      label: "管理全部 Bots",
-      icon: "lucide:sliders-horizontal",
-      group: "操作",
-      onSelect: () => openBots("list"),
+      onSelect: () => openBots(),
     });
   } else {
     out.push({
@@ -2550,22 +2558,12 @@ watch(
           <button
             type="button"
             class="flex-1 h-[34px] flex items-center gap-2 px-[10px] rounded-[9px] border border-solid border-transparent bg-[color-mix(in_srgb,var(--ink)_4.5%,transparent)] text-ink text-[13px] fw-530 whitespace-nowrap cursor-pointer transition-all duration-140 ease-xc hover:bg-surface hover:border-line active:scale-[0.99]"
-            @click="openBots('create')"
+            @click="openBots()"
           >
             <Icon icon="lucide:bot" :width="14.5" :height="14.5" class="text-ink-2 flex-none" />
             <span>新建 Bot</span>
             <Icon icon="lucide:plus" :width="13" :height="13" class="ml-auto text-ink-3" />
           </button>
-          <Tooltip v-if="bots.length > 0" title="管理全部 Bots" :mouse-enter-delay="0.3">
-            <button
-              type="button"
-              class="inline-grid place-items-center w-[34px] h-[34px] rounded-[9px] border border-solid border-transparent bg-[color-mix(in_srgb,var(--ink)_4.5%,transparent)] text-ink-2 cursor-pointer flex-none transition-all duration-140 hover:bg-surface hover:border-line hover:text-ink p-0"
-              aria-label="管理全部 Bots"
-              @click="openBots('list')"
-            >
-              <Icon icon="lucide:sliders-horizontal" :width="14" :height="14" />
-            </button>
-          </Tooltip>
         </div>
       </div>
 
@@ -2686,7 +2684,7 @@ watch(
             <div class="text-[12.5px] text-ink-3">还没有创建任何 Bot</div>
             <button
               class="border border-solid border-line bg-surface text-ink-2 text-[11.5px] rounded-[7px] px-[10px] py-[4px] cursor-pointer hover:text-ink hover:border-line-strong"
-              @click="openBots('create')"
+              @click="openBots()"
             >
               + 创建第一个 Bot
             </button>

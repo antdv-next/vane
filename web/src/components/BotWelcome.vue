@@ -4,7 +4,7 @@ import { Icon } from "@iconify/vue";
 import { Tooltip, message } from "antdv-next";
 import { computed, watch } from "vue";
 import { effortTierOf, resolveModelLabel, resolveThoughtLabel } from "../modelOptions";
-import { hasTrafficLights, isMac, openBotChat, openBots, probeModels, store } from "../store";
+import { hasTrafficLights, isMac, openBotChat, openBotPanel, openBots, probeModels, store } from "../store";
 import type { Bot } from "../types";
 import BotAvatar from "./BotAvatar.vue";
 import ProviderIcon from "./ProviderIcon.vue";
@@ -83,7 +83,7 @@ async function chatWith(botId: string) {
           <div
             class="xc-space-avatar-deck is-stacked cursor-pointer"
             :style="{ '--fan-count': HERO_MASCOTS.length }"
-            @click="openBots(bots.length > 0 ? 'list' : 'create')"
+            @click="bots.length > 0 ? openBotPanel({ picker: true }) : openBots()"
           >
             <div
               v-for="(m, mi) in HERO_MASCOTS"
@@ -114,19 +114,10 @@ async function chatWith(botId: string) {
             <button
               type="button"
               class="inline-flex items-center gap-1.5 h-[30px] px-3.5 rounded-full border-0 bg-ink-solid text-ink-inv text-[12px] fw-560 cursor-pointer transition-opacity hover:opacity-90"
-              @click="openBots('create')"
+              @click="openBots()"
             >
               <Icon icon="lucide:plus" :width="13" :height="13" />
               <span>新建 Bot</span>
-            </button>
-            <button
-              v-if="bots.length > 0"
-              type="button"
-              class="inline-flex items-center gap-1.5 h-[30px] px-3 rounded-full border border-solid border-line-strong bg-transparent text-ink-2 text-[12px] fw-520 cursor-pointer transition-colors hover:bg-hover hover:text-ink"
-              @click="openBots('list')"
-            >
-              <Icon icon="lucide:sliders-horizontal" :width="12" :height="12" />
-              <span>管理</span>
             </button>
           </div>
         </div>
@@ -183,7 +174,7 @@ async function chatWith(botId: string) {
                   <button
                     type="button"
                     class="w-7 h-7 rounded-[7px] border-0 p-0 bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer opacity-0 group-hover:opacity-100 transition-opacity hover:bg-active hover:text-ink"
-                    @click.stop="openBots('list', b.id)"
+                    @click.stop="openBotPanel({ botId: b.id })"
                   >
                     <Icon icon="lucide:sliders-horizontal" :width="13" :height="13" />
                   </button>

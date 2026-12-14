@@ -6,10 +6,11 @@ export type WorkspacePanelTabKind =
   | "search"
   | "changes"
   | "bots"
+  | "botPanel"
   | "terminal"
   | "file";
 
-export type SingletonPanelTabKind = "files" | "search" | "changes" | "bots";
+export type SingletonPanelTabKind = "files" | "search" | "changes" | "bots" | "botPanel";
 
 export interface WorkspacePanelTab {
   id: string;
@@ -24,7 +25,7 @@ export interface WorkspacePanelTab {
 }
 
 const STORAGE_KEY = "x-chat.workspacePanelTabs.v1";
-const PERSISTABLE_KINDS = new Set<WorkspacePanelTabKind>(["new", "files", "search", "changes", "bots"]);
+const PERSISTABLE_KINDS = new Set<WorkspacePanelTabKind>(["new", "files", "search", "changes", "bots", "botPanel"]);
 
 let seq = 0;
 function nextTabId(prefix: string): string {
@@ -57,7 +58,7 @@ interface StoredTabSnapshot {
 }
 
 function isSingletonKind(k: WorkspacePanelTabKind): k is SingletonPanelTabKind {
-  return k === "files" || k === "search" || k === "changes" || k === "bots";
+  return k === "files" || k === "search" || k === "changes" || k === "bots" || k === "botPanel";
 }
 
 function loadInitialTabs(): { tabs: WorkspacePanelTab[]; activeId: string } {
@@ -389,7 +390,7 @@ export function resetWorkspaceTabsForTest(initialKinds?: WorkspacePanelTabKind[]
   if (initialKinds && initialKinds.length > 0) {
     for (const k of initialKinds) {
       if (k === "new") workspaceTabs.tabs.push(makeNewTab());
-      else if (k === "files" || k === "search" || k === "changes" || k === "bots") {
+      else if (k === "files" || k === "search" || k === "changes" || k === "bots" || k === "botPanel") {
         workspaceTabs.tabs.push(makeSingletonTab(k));
       }
     }

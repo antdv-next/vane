@@ -276,20 +276,6 @@ export interface LiveState {
   pendingRequests?: Record<string, unknown>[];
 }
 
-export interface PendingPermission {
-  scope: string;
-  conversationId?: string;
-  spaceId?: string;
-  sessionId?: string;
-  botId?: string;
-  botName?: string;
-  title?: string;
-  agentId?: string;
-  agentName?: string;
-  requestId: string;
-  event: Record<string, unknown>;
-}
-
 /** Meta describes a conversation in the sidebar. */
 export interface Meta {
   id: string;
@@ -365,6 +351,27 @@ export interface PendingPair {
   name: string;
   remoteAddr?: string;
   createdAt: number;
+}
+
+/**
+ * PendingPermission is a snapshot of an unresolved permission_request across
+ * Chat, Bot, or Space sessions, delivered in Bootstrap so the global
+ * notification panel can display and approve requests without opening each
+ * conversation first.
+ */
+export interface PendingPermission {
+  /** "chat" | "bot" | "space" */
+  scope: string;
+  conversationId?: string;
+  spaceId?: string;
+  sessionId?: string;
+  botId?: string;
+  botName?: string;
+  title?: string;
+  agentId?: string;
+  agentName?: string;
+  requestId: string;
+  event: Record<string, unknown>;
 }
 
 /** Push is what the host tells the pages, as the "push" event. */
@@ -496,6 +503,8 @@ export interface ScheduledJob {
   /** optional IANA timezone; empty = local */
   timezone?: string;
   prompt: string;
+  /** e.g. "{YYYY-MM-DD HH:mm:ss} {task}" */
+  titleFormat?: string;
   /** "new_session" | "reuse_session" */
   sessionPolicy?: string;
   /** "skip" | "run_once" */
@@ -532,6 +541,7 @@ export interface ScheduledJobInput {
   schedule: string;
   timezone?: string;
   prompt: string;
+  titleFormat?: string;
   sessionPolicy?: string;
   misfirePolicy?: string;
   notifyPolicy?: string;

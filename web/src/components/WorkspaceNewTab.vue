@@ -188,6 +188,14 @@ const cards = computed<LauncherCard[]>(() => {
       onClick: () => emit("openTool", "bots"),
     });
   }
+  if (store.navMode === "bot") {
+    list.push({
+      key: "botPanel",
+      label: "Bot 面板",
+      icon: "lucide:calendar-clock",
+      onClick: () => emit("openTool", "botPanel"),
+    });
+  }
   return list;
 });
 </script>

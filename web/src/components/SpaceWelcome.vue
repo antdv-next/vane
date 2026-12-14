@@ -131,7 +131,7 @@ async function enterSpace(spaceId: string) {
               v-if="!hasBots"
               type="button"
               class="inline-flex items-center gap-1.5 h-[30px] px-3 rounded-full border border-solid border-line-strong bg-transparent text-ink-2 text-[12px] fw-520 cursor-pointer transition-colors hover:bg-hover hover:text-ink"
-              @click="openBots('create')"
+              @click="openBots()"
             >
               <Icon icon="lucide:bot" :width="12.5" :height="12.5" />
               <span>先建 Bot</span>

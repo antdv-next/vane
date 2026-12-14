@@ -394,6 +394,78 @@ func normalizeBots(bots []Bot) ([]Bot, error) {
 	return out, nil
 }
 
+const defaultBotTaskTitleFormat = "{YYYY-MM-DD HH:mm:ss} {task}"
+
+// formatBotTaskTitle renders a user-configured scheduled job title template
+// with date/time tokens (YYYY, MM, DD, HH, mm, ss) and semantic variables
+// ({task}, {bot}, {schedule}).
+func formatBotTaskTitle(format string, bot Bot, job ScheduledJob, wakeTime time.Time) string {
+	tpl := strings.TrimSpace(format)
+	if tpl == "" {
+		tpl = defaultBotTaskTitleFormat
+	}
+	taskName := strings.TrimSpace(job.Name)
+	if taskName == "" {
+		taskName = "定时任务"
+	}
+	botName := strings.TrimSpace(bot.Name)
+	if botName == "" {
+		botName = "Bot"
+	}
+	dateReplacer := strings.NewReplacer(
+		"YYYY", wakeTime.Format("2006"),
+		"MM", wakeTime.Format("01"),
+		"DD", wakeTime.Format("02"),
+		"HH", wakeTime.Format("15"),
+		"mm", wakeTime.Format("04"),
+		"ss", wakeTime.Format("05"),
+	)
+	// Support braced date expressions like {YYYY-MM-DD HH:mm:ss} as well as bare tokens,
+	// without applying date replacements to expanded semantic variable values.
+	var b strings.Builder
+	var lit strings.Builder
+	flushLit := func() {
+		if lit.Len() > 0 {
+			b.WriteString(dateReplacer.Replace(lit.String()))
+			lit.Reset()
+		}
+	}
+	for i := 0; i < len(tpl); {
+		if tpl[i] == '{' {
+			if end := strings.IndexByte(tpl[i+1:], '}'); end >= 0 {
+				flushLit()
+				inner := tpl[i+1 : i+1+end]
+				switch strings.TrimSpace(inner) {
+				case "task", "name":
+					b.WriteString(taskName)
+				case "bot":
+					b.WriteString(botName)
+				case "schedule":
+					b.WriteString(strings.TrimSpace(job.Schedule))
+				default:
+					replaced := dateReplacer.Replace(inner)
+					if replaced != inner {
+						b.WriteString(replaced)
+					} else {
+						b.WriteString(tpl[i : i+2+end])
+					}
+				}
+				i += end + 2
+				continue
+			}
+		}
+		lit.WriteByte(tpl[i])
+		i++
+	}
+	flushLit()
+	out := b.String()
+	out = cleanTitle(out, 120)
+	if out == "" {
+		return cleanTitle(fmt.Sprintf("%s %s", wakeTime.Format("2006-01-02 15:04:05"), taskName), 120)
+	}
+	return out
+}
+
 // piAgentIDs are the built-in agents whose UI only offers full access. Match
 // exactly: "omp" is Oh My Pi's binary name, not an agent id, and custom agents
 // (including ones named "PI" or "Oh-My-Pi") must keep their own policy.
@@ -667,7 +739,7 @@ func (h *Host) openBotChat(botID string) (Meta, error) {
 		return Meta{}, err
 	}
 	for _, existing := range h.store.list() {
-		if existing.BotID != bot.ID || existing.Archived || existing.AgentID != bot.AgentID {
+		if existing.BotID != bot.ID || existing.ScheduleJobID != "" || existing.Archived || existing.AgentID != bot.AgentID {
 			continue
 		}
 		if existing.Preview != "" || len(h.store.transcript(existing.ID)) > 0 {

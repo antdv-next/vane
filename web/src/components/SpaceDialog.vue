@@ -22,7 +22,7 @@ import {
 } from "../modelOptions";
 import {
   createSpace,
-  openBots,
+  openBotPanel,
   probeModels,
   refreshAgents,
   refreshModels,
@@ -267,7 +267,7 @@ const activePaneTitle = computed(() => {
 function editDetailBot() {
   if (!detailBot.value) return;
   emit("update:open", false);
-  openBots("list", detailBot.value.id);
+  openBotPanel({ botId: detailBot.value.id });
 }
 
 const enabledAgents = computed(() =>
