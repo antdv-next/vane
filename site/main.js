@@ -1,4 +1,4 @@
-// X-Chat landing page — progressive enhancements only. Everything readable without JS.
+// Antdv Next X-Chat landing page — progressive enhancements only. Fully readable without JS.
 (() => {
   const root = document.documentElement;
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -20,10 +20,6 @@
     const key = isZh() ? 'zh' : 'en';
     document.title = META[key].title;
     document.querySelector('meta[name="description"]')?.setAttribute('content', META[key].desc);
-    for (const img of document.querySelectorAll('img[data-src-en]')) {
-      const src = img.getAttribute(`data-src-${key}`);
-      if (src && img.getAttribute('src') !== src) img.src = src;
-    }
     for (const img of document.querySelectorAll('img[data-alt-en]')) {
       img.alt = img.getAttribute(`data-alt-${key}`);
     }
@@ -41,7 +37,6 @@
     setLang(isZh() ? 'en' : 'zh-CN');
   });
 
-  // Stay in sync if another tab flips the language.
   addEventListener('storage', (e) => {
     if (e.key === 'xchat-lang' && e.newValue) {
       root.lang = e.newValue;
@@ -51,17 +46,26 @@
 
   applyLang();
 
-  /* ── Nav: gain a surface once the page scrolls ────────────── */
-  const nav = document.querySelector('.nav');
-  const sentinel = document.createElement('div');
-  sentinel.setAttribute('aria-hidden', 'true');
-  sentinel.style.cssText = 'position:absolute;top:0;height:8px;width:1px;';
-  document.body.prepend(sentinel);
-  new IntersectionObserver(([entry]) => {
-    nav?.classList.toggle('is-scrolled', !entry.isIntersecting);
-  }).observe(sentinel);
+  /* ── Active-section nav tracking ──────────────────────────── */
+  const navLinks = [...document.querySelectorAll('.nav-links a[data-nav]')];
+  const sections = navLinks.map((a) => document.getElementById(a.dataset.nav)).filter(Boolean);
+  if (sections.length) {
+    const setCurrent = (id) => {
+      navLinks.forEach((a) => a.classList.toggle('is-current', a.dataset.nav === id));
+    };
+    const navIO = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((e) => e.isIntersecting)
+          .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
+        if (visible) setCurrent(visible.target.id);
+      },
+      { rootMargin: '-22% 0px -60% 0px', threshold: [0, 0.25, 0.5] },
+    );
+    sections.forEach((s) => navIO.observe(s));
+  }
 
-  /* ── Download button: name the visitor's OS ───────────────── */
+  /* ── Download button: name visitor OS ─────────────────────── */
   const platform = (navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || '').toLowerCase();
   const os = /mac|iphone|ipad/.test(platform) ? 'macOS' : /win/.test(platform) ? 'Windows' : /linux|x11/.test(platform) ? 'Linux' : '';
   if (os && !/android|iphone|ipad/.test(navigator.userAgent.toLowerCase())) {
@@ -69,7 +73,7 @@
     document.querySelectorAll('[data-os-suffix-zh]').forEach((el) => (el.textContent = ` ${os} 版`));
   }
 
-  /* ── GitHub stars + latest release (cached, best effort) ──── */
+  /* ── GitHub stars + latest release (1h cache, best effort) ── */
   const CACHE_KEY = 'xchat-gh';
   const fmt = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n));
 
@@ -98,50 +102,83 @@
       try {
         localStorage.setItem(CACHE_KEY, JSON.stringify(data));
       } catch {}
-    } catch {
-      /* offline or rate-limited: keep the static fallbacks */
-    }
+    } catch {}
   })();
 
-  /* ── Gallery tabs (WAI-ARIA tabs with arrow-key support) ──── */
-  const tabs = [...document.querySelectorAll('[role="tab"]')];
-  function selectTab(tab, focus) {
-    for (const t of tabs) {
+  /* ── Gallery tabs (WAI-ARIA + caption sync) ───────────────── */
+  const gTabs = [...document.querySelectorAll('.gallery-tabs [role="tab"]')];
+  const gCap = document.getElementById('gallery-caption');
+
+  function selectGalleryTab(tab, focus) {
+    for (const t of gTabs) {
       const on = t === tab;
       t.setAttribute('aria-selected', String(on));
       t.tabIndex = on ? 0 : -1;
       document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
     }
+    if (gCap) {
+      const en = tab.dataset.capEn || '';
+      const zh = tab.dataset.capZh || '';
+      gCap.innerHTML = `<span data-l="en">${en}</span><span data-l="zh">${zh}</span>`;
+    }
     if (focus) tab.focus();
   }
-  tabs.forEach((tab, i) => {
-    tab.addEventListener('click', () => selectTab(tab));
+
+  gTabs.forEach((tab, i) => {
+    tab.addEventListener('click', () => selectGalleryTab(tab));
     tab.addEventListener('keydown', (e) => {
-      const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+      const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: gTabs.length - 1 }[e.key];
       if (next === undefined) return;
       e.preventDefault();
-      selectTab(tabs[(next + tabs.length) % tabs.length], true);
+      selectGalleryTab(gTabs[(next + gTabs.length) % gTabs.length], true);
     });
   });
 
-  /* ── Copy buttons ─────────────────────────────────────────── */
-  document.querySelectorAll('[data-copy]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const text = document.getElementById(btn.dataset.copy)?.textContent.trim() ?? '';
-      try {
-        await navigator.clipboard.writeText(text);
-      } catch {
-        return;
-      }
-      const label = btn.querySelector('.copy-label');
-      const original = label.innerHTML;
-      label.innerHTML = '<span data-l="en">Copied</span><span data-l="zh">已复制</span>';
-      btn.classList.add('is-copied');
-      setTimeout(() => {
-        label.innerHTML = original;
-        btn.classList.remove('is-copied');
-      }, 1600);
+  /* ── Quick-start CLI tabs + smart Copy button ─────────────── */
+  const cTabs = [...document.querySelectorAll('[data-code-tab]')];
+  const cPanels = [...document.querySelectorAll('[data-code-panel]')];
+  const copyBtn = document.getElementById('code-copy-btn');
+  let activeCode = 'serve';
+
+  function selectCodeTab(tab, focus) {
+    activeCode = tab.dataset.codeTab;
+    cTabs.forEach((t) => {
+      const on = t === tab;
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
     });
+    cPanels.forEach((p) => {
+      p.hidden = p.dataset.codePanel !== activeCode;
+    });
+    if (focus) tab.focus();
+  }
+
+  cTabs.forEach((tab, i) => {
+    tab.addEventListener('click', () => selectCodeTab(tab));
+    tab.addEventListener('keydown', (e) => {
+      const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: cTabs.length - 1 }[e.key];
+      if (next === undefined) return;
+      e.preventDefault();
+      selectCodeTab(cTabs[(next + cTabs.length) % cTabs.length], true);
+    });
+  });
+
+  copyBtn?.addEventListener('click', async () => {
+    const panel = document.querySelector(`[data-code-panel="${activeCode}"]`);
+    const text = panel?.textContent.trim() ?? '';
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      return;
+    }
+    const label = copyBtn.querySelector('.copy-label');
+    const original = label.innerHTML;
+    label.innerHTML = '<span data-l="en">Copied</span><span data-l="zh">已复制</span>';
+    copyBtn.classList.add('is-copied');
+    setTimeout(() => {
+      label.innerHTML = original;
+      copyBtn.classList.remove('is-copied');
+    }, 1500);
   });
 
   /* ── Interactive agent & model picker mini-preview ────────── */
@@ -150,10 +187,10 @@
   if (vizSwitch && vizModels) {
     const CATALOG = {
       claude: { icon: '#ag-claude', color: '#d97757', models: ['Claude Opus 4.6', 'Claude Sonnet 4.6', 'Claude Haiku 4.5', 'Default (recommended)'] },
-      codex: { icon: '#ag-codex', color: '#e9edf5', models: ['GPT-5.4', 'o3-pro', 'GPT-5.3 Codex', 'Default (recommended)'] },
-      qoder: { icon: '#ag-qoder', color: '#2adb5c', models: ['Qoder Auto', 'Qoder Pro', 'Qoder Fast', 'Default (recommended)'] },
+      codex: { icon: '#ag-codex', color: '#f1f4f9', models: ['GPT-5.4', 'o3-pro', 'GPT-5.3 Codex', 'Default (recommended)'] },
+      qoder: { icon: '#ag-qoder', color: '#2adb5c', models: ['Auto (default)', 'Ultimate', 'Fast', 'Efficient'] },
       antigravity: { icon: '#ag-antigravity', color: '#4285f4', models: ['Gemini 3 Pro', 'Gemini 3 Flash', 'Claude Opus 4.6', 'Default (recommended)'] },
-      opencode: { icon: '#ag-opencode', color: '#e9edf5', models: ['Claude Sonnet 4.6', 'GPT-5.4', 'DeepSeek V3.2', 'Local Ollama'] },
+      opencode: { icon: '#ag-opencode', color: '#f1f4f9', models: ['Claude Sonnet 4.6', 'GPT-5.4', 'DeepSeek V3.2', 'Local Ollama'] },
     };
     const railBtns = [...vizSwitch.querySelectorAll('.rail-dot[data-agent]')];
     let selectedModel = 0;
@@ -190,7 +227,7 @@
     });
   }
 
-  /* ── Live demo: replay an authentic X-Chat turn step by step ─ */
+  /* ── Interactive Live Demo: phase scrubbing + clickable perm ─ */
   const section = document.querySelector('.demo-section');
   const win = document.getElementById('demo-window');
   const replay = document.getElementById('demo-replay');
@@ -202,30 +239,32 @@
     if (!steps.has(n)) steps.set(n, []);
     steps.get(n).push(el);
   }
-  const points = Object.fromEntries([...section.querySelectorAll('[data-phase]')].map((el) => [el.dataset.phase, el]));
+  const phaseBtns = [...section.querySelectorAll('.phase-btn[data-phase]')];
   const deck = document.getElementById('demo-deck');
   const perm = win.querySelector('.xc-perm');
   const allowBtn = win.querySelector('.xc-pbtn-allow');
+  const deniedBanner = document.getElementById('demo-denied');
   const planEl = document.getElementById('demo-plan');
   const planItems = [...win.querySelectorAll('[data-plan-item]')];
   const planFill = document.getElementById('demo-plan-fill');
   const planCount = document.getElementById('demo-plan-count');
 
-  // [step, delay after showing (ms), phase, isRunningRow, planDone]
+  // [step, delay (ms), phase, isRunningRow, planDone]
   const SCRIPT = [
-    [1, 550, null, false, 0],
-    [2, 700, 'trace', false, 0],
-    [3, 850, 'trace', true, 0],
-    [4, 950, 'trace', true, 0],
-    [5, 950, 'trace', true, 1],
-    [6, 1150, 'diff', false, 1],
-    [7, 2100, 'perm', false, 1],
-    [8, 1250, 'trace', true, 2],
-    [9, 850, 'diff', false, 3],
+    [1, 500, null, false, 0],
+    [2, 650, 'trace', false, 0],
+    [3, 800, 'trace', true, 0],
+    [4, 900, 'trace', true, 0],
+    [5, 900, 'trace', true, 1],
+    [6, 1100, 'diff', false, 1],
+    [7, 2300, 'perm', false, 1],
+    [8, 1150, 'trace', true, 2],
+    [9, 800, 'diff', false, 3],
     [10, 0, 'diff', false, 3],
   ];
 
   let run = 0;
+  let permResolver = null;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function setPlan(done) {
@@ -239,18 +278,23 @@
   }
 
   function setPhase(phase) {
-    for (const [key, el] of Object.entries(points)) el.classList.toggle('is-active', key === phase);
+    phaseBtns.forEach((btn) => btn.classList.toggle('is-active', btn.dataset.phase === phase));
+  }
+
+  function clearRunning() {
+    win.querySelectorAll('.is-running').forEach((el) => el.classList.remove('is-running'));
   }
 
   function showFinal() {
     section.classList.remove('demo-armed');
     steps.forEach((els) => els.forEach((el) => el.classList.add('is-shown')));
-    win.querySelectorAll('.is-running').forEach((el) => el.classList.remove('is-running'));
+    clearRunning();
     perm?.classList.add('is-resolved');
     deck?.classList.remove('has-perm');
+    if (deniedBanner) deniedBanner.hidden = true;
     win.classList.add('is-done');
     setPlan(3);
-    setPhase(null);
+    setPhase('diff');
   }
 
   function reset() {
@@ -260,20 +304,59 @@
     perm?.classList.remove('is-resolved');
     deck?.classList.remove('has-perm');
     allowBtn?.classList.remove('is-pressed');
+    if (deniedBanner) deniedBanner.hidden = true;
     setPlan(0);
     setPhase(null);
   }
 
-  async function play() {
-    const id = ++run;
+  // Jump directly to a phase when user clicks one of the 3 numbered phase buttons.
+  function jumpTo(targetStep) {
+    run++;
+    permResolver = null;
+    if (targetStep >= 10) return showFinal();
     reset();
+    let lastPlan = 0;
+    let lastPhase = null;
+    for (const [n, , phase, isRow, planDone] of SCRIPT) {
+      if (n > targetStep) break;
+      clearRunning();
+      const els = steps.get(n) || [];
+      els.forEach((el) => el.classList.add('is-shown'));
+      if (n === targetStep && isRow) {
+        els.find((el) => el.tagName === 'LI')?.classList.add('is-running');
+      }
+      lastPlan = planDone;
+      if (phase) lastPhase = phase;
+    }
+    setPlan(lastPlan);
+    setPhase(lastPhase);
+    if (targetStep === 7) {
+      deck?.classList.add('has-perm');
+      // Wait for user click on Allow / Deny interactively!
+      const id = run;
+      permResolver = (decision) => {
+        if (id !== run) return;
+        permResolver = null;
+        perm?.classList.add('is-resolved');
+        deck?.classList.remove('has-perm');
+        if (decision === 'deny') {
+          if (deniedBanner) deniedBanner.hidden = false;
+          return;
+        }
+        continueFrom(8, id);
+      };
+    }
+  }
+
+  async function continueFrom(startStep, id) {
     let running = null;
     for (const [n, wait, phase, isRow, planDone] of SCRIPT) {
+      if (n < startStep) continue;
       if (id !== run) return;
       running?.classList.remove('is-running');
       running = null;
       const els = steps.get(n) || [];
-      for (const el of els) el.classList.add('is-shown');
+      els.forEach((el) => el.classList.add('is-shown'));
       if (isRow) {
         const row = els.find((el) => el.tagName === 'LI');
         if (row) {
@@ -285,13 +368,23 @@
       if (phase) setPhase(phase);
       if (n === 7) {
         deck?.classList.add('has-perm');
-        await sleep(wait - 450);
-        if (id !== run) return;
-        allowBtn?.classList.add('is-pressed');
-        await sleep(450);
+        const decision = await new Promise((resolve) => {
+          permResolver = resolve;
+          setTimeout(() => {
+            if (permResolver === resolve) {
+              permResolver = null;
+              allowBtn?.classList.add('is-pressed');
+              setTimeout(() => resolve('auto-allow'), 400);
+            }
+          }, wait - 400);
+        });
         if (id !== run) return;
         perm?.classList.add('is-resolved');
         deck?.classList.remove('has-perm');
+        if (decision === 'deny') {
+          if (deniedBanner) deniedBanner.hidden = false;
+          return;
+        }
         continue;
       }
       await sleep(wait);
@@ -299,18 +392,40 @@
     if (id !== run) return;
     running?.classList.remove('is-running');
     win.classList.add('is-done');
-    await sleep(800);
+    await sleep(600);
     if (id === run) section.classList.remove('demo-armed');
   }
+
+  function play() {
+    const id = ++run;
+    permResolver = null;
+    reset();
+    continueFrom(1, id);
+  }
+
+  // Interactive permission buttons inside the demo window
+  win.querySelectorAll('[data-perm-act]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!permResolver) return;
+      const resolve = permResolver;
+      permResolver = null;
+      resolve(btn.dataset.permAct);
+    });
+  });
+
+  // Clickable left-hand phase scrubbers
+  phaseBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      jumpTo(Number(btn.dataset.jump));
+    });
+  });
 
   function init() {
     if (reduceMotion.matches) {
       run++;
       showFinal();
-      if (replay) replay.hidden = true;
       return;
     }
-    if (replay) replay.hidden = false;
     reset();
     const io = new IntersectionObserver(
       ([entry]) => {
@@ -319,7 +434,7 @@
           play();
         }
       },
-      { threshold: 0.3 },
+      { threshold: 0.25 },
     );
     io.observe(win);
   }

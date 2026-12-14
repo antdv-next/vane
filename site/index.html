@@ -15,7 +15,7 @@
   </script>
   <title>Antdv Next X-Chat — every coding agent, one transparent workbench</title>
   <meta name="description" content="A local-first desktop and web workbench for Claude Code, Codex, Qoder, Antigravity, OpenCode and any ACP agent — every thought, tool call and diff laid out for review.">
-  <meta name="theme-color" content="#090a0d">
+  <meta name="theme-color" content="#08090b">
   <meta name="color-scheme" content="dark">
   <meta property="og:title" content="Antdv Next X-Chat">
   <meta property="og:description" content="Every coding agent on your machine. One transparent workbench.">
@@ -23,15 +23,22 @@
   <meta property="og:image" content="assets/hero-real.webp">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <!-- Subtle tactile grain (pure monochrome, zero gradients) -->
+  <div class="grain" aria-hidden="true"></div>
+
   <!-- Icon sprite -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <defs>
       <symbol id="i-github" viewBox="0 0 24 24"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></symbol>
       <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol>
       <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+      <symbol id="i-arrow-ur" viewBox="0 0 24 24"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></symbol>
       <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
       <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></symbol>
       <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></symbol>
@@ -77,19 +84,21 @@
     <span data-l="en">Skip to content</span><span data-l="zh">跳到正文</span>
   </a>
 
-  <!-- ───────────────────────── Nav ───────────────────────── -->
+  <!-- ───────────────────────── Header ───────────────────────── -->
   <header class="nav">
-    <div class="nav-inner container">
+    <div class="nav-inner rail-width">
       <a class="brand" href="#top" aria-label="Antdv Next X-Chat">
-        <img src="assets/logo.svg" width="26" height="26" alt="">
+        <img src="assets/logo.svg" width="24" height="24" alt="">
         <span>X-Chat</span>
       </a>
+      <span class="nav-tag" aria-hidden="true">ACP · LOCAL-FIRST</span>
       <nav class="nav-links" aria-label="Primary">
-        <a href="#demo"><span data-l="en">Live trace</span><span data-l="zh">操作链</span></a>
-        <a href="#features"><span data-l="en">Features</span><span data-l="zh">功能</span></a>
-        <a href="#gallery"><span data-l="en">Interface</span><span data-l="zh">界面</span></a>
-        <a href="#architecture"><span data-l="en">Architecture</span><span data-l="zh">架构</span></a>
-        <a href="#start"><span data-l="en">Get started</span><span data-l="zh">开始使用</span></a>
+        <a href="#agents" data-nav="agents"><span data-l="en">Agents</span><span data-l="zh">Agents</span></a>
+        <a href="#demo" data-nav="demo"><span data-l="en">Trace</span><span data-l="zh">操作链</span></a>
+        <a href="#features" data-nav="features"><span data-l="en">Capabilities</span><span data-l="zh">能力</span></a>
+        <a href="#gallery" data-nav="gallery"><span data-l="en">Interface</span><span data-l="zh">界面</span></a>
+        <a href="#architecture" data-nav="architecture"><span data-l="en">Architecture</span><span data-l="zh">架构</span></a>
+        <a href="#start" data-nav="start"><span data-l="en">Start</span><span data-l="zh">开始</span></a>
       </nav>
       <div class="nav-actions">
         <button class="icon-btn lang-toggle" type="button" id="lang-toggle">
@@ -104,60 +113,76 @@
         </a>
       </div>
     </div>
+    <div class="scroll-progress" aria-hidden="true"></div>
   </header>
 
-  <main id="main">
+  <main id="main" class="rail-width page-rail">
     <!-- ───────────────────────── Hero ───────────────────────── -->
     <section class="hero" id="top">
-      <div class="container hero-copy">
-        <a class="eyebrow" href="https://github.com/antdv-next/x-chat/releases/latest" rel="noopener">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span data-l="en">ACP-native · Open source</span><span data-l="zh">基于 ACP · 开源</span>
-          <span class="eyebrow-sep" aria-hidden="true"></span>
-          <span data-version>v0.0.19</span>
-          <svg class="i i-xs" aria-hidden="true"><use href="#i-arrow"/></svg>
-        </a>
-
-        <h1 class="display">
-          <span data-l="en">Every coding agent.<br><span class="display-muted">One transparent workbench.</span></span>
-          <span data-l="zh">本机所有编程 Agent，<br><span class="display-muted">一个透明的工作台。</span></span>
-        </h1>
-
-        <p class="lede" data-l="en">
-          X-Chat connects Claude Code, Codex, Qoder and every ACP agent already on your machine —
-          with each thought, tool call and diff laid out for you to review. Local-first. One binary. Desktop and browser.
-        </p>
-        <p class="lede" data-l="zh">
-          X-Chat 通过 ACP 连接你本机已装好的 Claude Code、Codex、Qoder 等编程 Agent——
-          思考、工具调用、代码 Diff，每一步都摊开给你审。本地优先，单个二进制，桌面与浏览器通用。
-        </p>
-
-        <div class="cta-row">
-          <a class="btn btn-primary" href="https://github.com/antdv-next/x-chat/releases/latest" rel="noopener">
-            <svg class="i i-sm" aria-hidden="true"><use href="#i-download"/></svg>
-            <span data-l="en">Download<span data-os-suffix></span></span>
-            <span data-l="zh">下载<span data-os-suffix-zh></span></span>
-          </a>
-          <a class="btn btn-ghost" href="https://github.com/antdv-next/x-chat" rel="noopener">
-            <svg class="i i-sm" aria-hidden="true"><use href="#i-star"/></svg>
-            <span data-l="en">Star on GitHub</span><span data-l="zh">在 GitHub 上 Star</span>
-          </a>
+      <!-- Top architectural telemetry bar -->
+      <div class="spec-strip">
+        <div class="spec-cell">
+          <span class="spec-idx">00</span>
+          <span data-l="en">MULTI-AGENT WORKBENCH</span><span data-l="zh">多 AGENT 编程工作台</span>
         </div>
-        <p class="fineprint">
-          <span>macOS · Windows · Linux</span>
-          <span aria-hidden="true">·</span>
-          <span data-l="en">MIT licensed</span><span data-l="zh">MIT 协议</span>
-          <span aria-hidden="true">·</span>
-          <span data-l="en">No account, no cloud</span><span data-l="zh">无需账号，不上云</span>
-        </p>
+        <div class="spec-cell spec-cell-mid">
+          <span>PROTOCOL: ACP / STDIO</span>
+        </div>
+        <a class="spec-cell spec-cell-link" href="https://github.com/antdv-next/x-chat/releases/latest" rel="noopener">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span data-version>v0.0.19</span>
+          <svg class="i i-xs" aria-hidden="true"><use href="#i-arrow-ur"/></svg>
+        </a>
       </div>
 
-      <div class="container hero-stage">
-        <div class="app-shell">
+      <!-- Editorial asymmetric hero header -->
+      <div class="hero-grid">
+        <h1 class="display">
+          <span class="line-mask"><span class="line-inner" data-l="en">Every coding agent.</span><span class="line-inner" data-l="zh">本机所有编程 Agent，</span></span>
+          <span class="line-mask"><span class="line-inner display-muted" data-l="en">One transparent workbench.</span><span class="line-inner display-muted" data-l="zh">一个透明的工作台。</span></span>
+        </h1>
+
+        <div class="hero-meta">
+          <p class="lede" data-l="en">
+            Connect Claude Code, Codex, Qoder, Antigravity, OpenCode and any ACP agent already on your machine —
+            with every thought, execution plan, tool call and line-level diff laid out for review. Local-first. One binary. Desktop and browser.
+          </p>
+          <p class="lede" data-l="zh">
+            通过 ACP 接入你本机已装好的 Claude Code、Codex、Qoder、Antigravity、OpenCode 等编程 Agent——
+            思考、执行计划、工具调用与行级 Diff，每一步清晰可审。本地优先，单个二进制，桌面与浏览器通用。
+          </p>
+
+          <div class="cta-row">
+            <a class="btn btn-primary" href="https://github.com/antdv-next/x-chat/releases/latest" rel="noopener">
+              <svg class="i i-sm" aria-hidden="true"><use href="#i-download"/></svg>
+              <span data-l="en">Download<span data-os-suffix></span></span>
+              <span data-l="zh">下载<span data-os-suffix-zh></span></span>
+            </a>
+            <a class="btn btn-ghost" href="https://github.com/antdv-next/x-chat" rel="noopener">
+              <svg class="i i-sm" aria-hidden="true"><use href="#i-star"/></svg>
+              <span data-l="en">Star on GitHub</span><span data-l="zh">GitHub Star</span>
+            </a>
+          </div>
+
+          <ul class="hero-specs" role="list">
+            <li>macOS · Windows · Linux</li>
+            <li><span data-l="en">MIT License</span><span data-l="zh">MIT 协议</span></li>
+            <li><span data-l="en">Zero cloud · Plain JSON</span><span data-l="zh">不上云 · 本地 JSON</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Precision framed real capture -->
+      <div class="hero-stage">
+        <span class="xhair xh-tl" aria-hidden="true"></span>
+        <span class="xhair xh-tr" aria-hidden="true"></span>
+        <span class="xhair xh-bl" aria-hidden="true"></span>
+        <span class="xhair xh-br" aria-hidden="true"></span>
+        <div class="app-shell hero-shell">
           <div class="app-chrome" aria-hidden="true">
             <span class="dots"><i></i><i></i><i></i></span>
             <span class="app-chrome-title">Antdv Next X-Chat</span>
-            <span class="app-chrome-badge">v0.0.19 · ACP</span>
+            <span class="app-chrome-badge">v0.0.19 · REAL CAPTURE</span>
           </div>
           <img id="hero-shot" class="hero-img"
                src="assets/hero-real.webp"
@@ -169,168 +194,236 @@
       </div>
     </section>
 
-    <!-- ───────────────────────── Agents ───────────────────────── -->
-    <section class="agents container" aria-labelledby="agents-title">
-      <h2 class="kicker" id="agents-title">
-        <span data-l="en">Bring the agents you already use</span><span data-l="zh">直接接入你已经在用的 Agent</span>
-      </h2>
-      <ul class="agent-list" role="list">
-        <li class="agent-chip" style="--c:#d97757"><svg class="ag-i" aria-hidden="true"><use href="#ag-claude"/></svg><span>Claude Code</span></li>
-        <li class="agent-chip" style="--c:#f1f4f9"><svg class="ag-i" aria-hidden="true"><use href="#ag-codex"/></svg><span>Codex</span></li>
-        <li class="agent-chip" style="--c:#2adb5c"><svg class="ag-i" aria-hidden="true"><use href="#ag-qoder"/></svg><span>Qoder</span></li>
-        <li class="agent-chip" style="--c:#4285f4"><svg class="ag-i" aria-hidden="true"><use href="#ag-antigravity"/></svg><span>Antigravity</span></li>
-        <li class="agent-chip" style="--c:#f1f4f9"><svg class="ag-i" aria-hidden="true"><use href="#ag-opencode"/></svg><span>OpenCode</span></li>
-        <li class="agent-chip" style="--c:#f1f4f9"><svg class="ag-i" aria-hidden="true"><use href="#ag-grok"/></svg><span>Grok Build</span></li>
-        <li class="agent-chip" style="--c:#f1f4f9"><svg class="ag-i" aria-hidden="true"><use href="#ag-commandcode"/></svg><span>Command Code</span></li>
-        <li class="agent-chip" style="--c:#f1f4f9"><svg class="ag-i" aria-hidden="true"><use href="#ag-pi"/></svg><span>Pi</span></li>
-        <li class="agent-chip" style="--c:#38bdf8"><svg class="ag-i" aria-hidden="true"><use href="#ag-omp"/></svg><span>Oh My Pi</span></li>
-        <li class="agent-chip" style="--c:#00bc90"><svg class="ag-i" aria-hidden="true"><use href="#ag-codebuddy"/></svg><span>CodeBuddy</span></li>
-        <li class="agent-chip agent-chip-custom">
-          <svg class="i i-sm" aria-hidden="true"><use href="#i-terminal"/></svg>
-          <span data-l="en">+ any ACP agent</span><span data-l="zh">+ 任意 ACP Agent</span>
+    <!-- ───────────────────────── 01 Agents Matrix ───────────────────────── -->
+    <section class="band" id="agents" aria-labelledby="agents-title">
+      <div class="band-head">
+        <div class="band-kicker">
+          <span class="band-num">01</span>
+          <span data-l="en">ECOSYSTEM</span><span data-l="zh">接入生态</span>
+        </div>
+        <div class="band-copy">
+          <h2 class="h2" id="agents-title">
+            <span data-l="en">Bring the agents already on your machine.</span>
+            <span data-l="zh">直接接入你已经在用的 Agent。</span>
+          </h2>
+          <p class="band-sub" data-l="en">No vendor lock-in, no API keys to re-enter. If an ACP agent works in your terminal, it works in X-Chat.</p>
+          <p class="band-sub" data-l="zh">不绑定单一厂商，无需重复配置密钥。只要能在终端里跑的 ACP Agent，这里开箱即用。</p>
+        </div>
+      </div>
+
+      <ul class="agent-matrix" role="list">
+        <li class="ag-cell" style="--c:#d97757">
+          <span class="ag-num">01</span>
+          <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-claude"/></svg>
+          <div class="ag-foot"><b>Claude Code</b><span>ACP</span></div>
+        </li>
+        <li class="ag-cell" style="--c:#f1f4f9">
+          <span class="ag-num">02</span>
+          <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-codex"/></svg>
+          <div class="ag-foot"><b>Codex</b><span>ACP</span></div>
+        </li>
+        <li class="ag-cell" style="--c:#2adb5c">
+          <span class="ag-num">03</span>
+          <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-qoder"/></svg>
+          <div class="ag-foot"><b>Qoder</b><span>ACP</span></div>
+        </li>
+        <li class="ag-cell" style="--c:#4285f4">
+          <span class="ag-num">04</span>
+          <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-antigravity"/></svg>
+          <div class="ag-foot"><b>Antigravity</b><span>ACP</span></div>
+        </li>
+        <li class="ag-cell" style="--c:#f1f4f9">
+          <span class="ag-num">05</span>
+          <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-opencode"/></svg>
+          <div class="ag-foot"><b>OpenCode</b><span>ACP</span></div>
+        </li>
+        <li class="ag-cell" style="--c:#f1f4f9">
+          <span class="ag-num">06</span>
+          <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-grok"/></svg>
+          <div class="ag-foot"><b>Grok Build</b><span>ACP</span></div>
+        </li>
+        <li class="ag-cell" style="--c:#f1f4f9">
+          <span class="ag-num">07</span>
+          <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-commandcode"/></svg>
+          <div class="ag-foot"><b>Command Code</b><span>ACP</span></div>
+        </li>
+        <li class="ag-cell" style="--c:#f1f4f9">
+          <span class="ag-num">08</span>
+          <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-pi"/></svg>
+          <div class="ag-foot"><b>Pi</b><span>ACP</span></div>
+        </li>
+        <li class="ag-cell" style="--c:#38bdf8">
+          <span class="ag-num">09</span>
+          <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-omp"/></svg>
+          <div class="ag-foot"><b>Oh My Pi</b><span>ACP</span></div>
+        </li>
+        <li class="ag-cell" style="--c:#00bc90">
+          <span class="ag-num">10</span>
+          <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-codebuddy"/></svg>
+          <div class="ag-foot"><b>CodeBuddy</b><span>ACP</span></div>
         </li>
       </ul>
+
+      <div class="agent-custom-bar">
+        <svg class="i i-sm" aria-hidden="true"><use href="#i-terminal"/></svg>
+        <span data-l="en"><b>+ Any custom ACP agent</b> — register any local command &amp; stdio adapter in Settings.</span>
+        <span data-l="zh"><b>+ 任意自定义 ACP Agent</b> — 在设置里填入本机命令与参数即可接入。</span>
+        <a class="inline-link" href="https://agentclientprotocol.com" rel="noopener">
+          <span>agentclientprotocol.com</span>
+          <svg class="i i-xs" aria-hidden="true"><use href="#i-arrow-ur"/></svg>
+        </a>
+      </div>
     </section>
 
-    <!-- ───────────────────────── Live demo (faithful to real X-Chat UI) ───────────────────────── -->
-    <section class="section demo-section" id="demo" aria-labelledby="demo-title">
-      <div class="container demo-grid">
-        <div class="demo-copy reveal">
-          <p class="section-tag"><span data-l="en">No more black boxes</span><span data-l="zh">告别黑盒</span></p>
+    <!-- ───────────────────────── 02 Interactive Live Trace ───────────────────────── -->
+    <section class="band demo-section" id="demo" aria-labelledby="demo-title">
+      <div class="band-head">
+        <div class="band-kicker">
+          <span class="band-num">02</span>
+          <span data-l="en">TRANSPARENCY</span><span data-l="zh">全链路透明</span>
+        </div>
+        <div class="band-copy">
           <h2 class="h2" id="demo-title">
             <span data-l="en">Watch the agent work.<br>Step in when it matters.</span>
             <span data-l="zh">看着 Agent 干活，<br>关键时刻由你拍板。</span>
           </h2>
-          <ol class="demo-points" role="list">
-            <li data-phase="trace">
-              <span class="point-icon"><svg class="i i-sm" aria-hidden="true"><use href="#i-layers"/></svg></span>
-              <div>
-                <h3><span data-l="en">Plan &amp; operation chain</span><span data-l="zh">执行计划与操作链</span></h3>
-                <p data-l="en">Execution plans, reasoning, searches, edits and terminal runs stream in as clean rows — inspectable on demand.</p>
-                <p data-l="zh">执行计划、思考、搜索、编辑与终端执行逐条流式展开，按需点开细看，不再翻一屏日志。</p>
-              </div>
-            </li>
-            <li data-phase="perm">
-              <span class="point-icon"><svg class="i i-sm" aria-hidden="true"><use href="#i-shield"/></svg></span>
-              <div>
-                <h3><span data-l="en">Permission deck above the composer</span><span data-l="zh">权限确认，就在输入框上方</span></h3>
-                <p data-l="en">Allow once, allow for the session, or deny right above the input bar. Switch between Ask, Auto and Full live over ACP.</p>
-                <p data-l="zh">允许一次、本会话允许或拒绝直接浮在输入框上方；随时在每次确认、自动批准与完全访问间切换。</p>
-              </div>
-            </li>
-            <li data-phase="diff">
-              <span class="point-icon"><svg class="i i-sm" aria-hidden="true"><use href="#i-diff"/></svg></span>
-              <div>
-                <h3><span data-l="en">Inline line-level diffs</span><span data-l="zh">行级内联 Diff 快照</span></h3>
-                <p data-l="en">Every file edit expands inline with exact additions and deletions, plus a changed-files summary at the end of the turn.</p>
-                <p data-l="zh">每次改码都能行内展开查看红绿增删，回合结束后汇总所有变更文件，一眼可审。</p>
-              </div>
-            </li>
-          </ol>
+          <p class="band-sub" data-l="en">Click any step on the left to jump directly to that state — or approve the live permission prompt yourself.</p>
+          <p class="band-sub" data-l="zh">点击左侧任意阶段可立即定格查看——也可以亲自点击输入框上方的「允许一次」体验审批流。</p>
         </div>
+      </div>
 
-        <!-- Faithful replica of real X-Chat v0.0.19 conversation pane -->
-        <figure class="xc-win" id="demo-window" aria-label="Animated replay of an X-Chat agent turn">
-          <div class="xc-bar">
-            <span class="xc-title">
-              <span data-l="en">Fix duplicate charges under retry</span><span data-l="zh">高并发重试偶发重复扣款排查</span>
-            </span>
-            <span class="xc-agent-pill"><i aria-hidden="true"></i>Claude Code</span>
-            <button class="icon-btn demo-replay" type="button" id="demo-replay">
-              <svg class="i i-xs" aria-hidden="true"><use href="#i-replay"/></svg>
-              <span data-l="en">Replay</span><span data-l="zh">重播</span>
+      <div class="demo-split">
+        <ol class="demo-points" role="list">
+          <li>
+            <button type="button" class="phase-btn" data-phase="trace" data-jump="5">
+              <span class="phase-num">01</span>
+              <div class="phase-body">
+                <h3><span data-l="en">Plan &amp; operation chain</span><span data-l="zh">执行计划与操作链</span></h3>
+                <p data-l="en">Execution plans tick through pending, active and done while thoughts, searches and edits stream in as clean rows.</p>
+                <p data-l="zh">执行计划实时在待执行、进行中与已完成之间推进，思考、搜索与改码逐条清晰展开。</p>
+              </div>
             </button>
-          </div>
-
-          <div class="xc-body">
-            <!-- User bubble + avatar (matches real X-Chat right-aligned user row) -->
-            <div class="xc-user-row" data-step="1">
-              <div class="xc-user-bubble">
-                <span data-l="en">Add an atomic idempotency lock to chargeOrder and a 50-way concurrency test.</span>
-                <span data-l="zh">帮我加上原子幂等键保护，补一组 50 并发测试验证不会重复扣款。</span>
+          </li>
+          <li>
+            <button type="button" class="phase-btn" data-phase="perm" data-jump="7">
+              <span class="phase-num">02</span>
+              <div class="phase-body">
+                <h3><span data-l="en">Permission deck above the composer</span><span data-l="zh">权限确认，就在输入框上方</span></h3>
+                <p data-l="en">An amber confirmation header wraps the composer seamlessly — allow once, allow for the session, or deny on the spot.</p>
+                <p data-l="zh">琥珀色审批栏与输入框一体化贴合，允许一次、本会话允许或拒绝，一步拍板。</p>
               </div>
-              <span class="xc-user-av" aria-hidden="true"><svg class="i i-sm"><use href="#i-user"/></svg></span>
+            </button>
+          </li>
+          <li>
+            <button type="button" class="phase-btn" data-phase="diff" data-jump="10">
+              <span class="phase-num">03</span>
+              <div class="phase-body">
+                <h3><span data-l="en">Inline line-level diffs</span><span data-l="zh">行级内联 Diff 快照</span></h3>
+                <p data-l="en">Every file edit expands inline with exact additions and deletions, plus a changed-files summary at turn end.</p>
+                <p data-l="zh">每次改码都能行内查看红绿增删，回合结束汇总变更文件与总耗时，一眼可审。</p>
+              </div>
+            </button>
+          </li>
+        </ol>
+
+        <div class="demo-canvas">
+          <!-- Faithful replica of real X-Chat v0.0.19 conversation pane -->
+          <figure class="xc-win" id="demo-window" aria-label="Interactive replay of an X-Chat agent turn">
+            <div class="xc-bar">
+              <span class="xc-title">
+                <span data-l="en">Fix duplicate charges under retry</span><span data-l="zh">高并发重试偶发重复扣款排查</span>
+              </span>
+              <span class="xc-agent-pill"><i aria-hidden="true"></i>Claude Code</span>
+              <button class="icon-btn demo-replay" type="button" id="demo-replay">
+                <svg class="i i-xs" aria-hidden="true"><use href="#i-replay"/></svg>
+                <span data-l="en">Replay</span><span data-l="zh">重播</span>
+              </button>
             </div>
 
-            <!-- Agent head (matches real X-Chat) -->
-            <div class="xc-agent-head" data-step="2">
-              <span class="xc-agent-av" aria-hidden="true"><svg class="ag-i ag-i-sm" style="--c:#d97757"><use href="#ag-claude"/></svg></span>
-              <span class="xc-agent-name">Claude Code</span>
-            </div>
-
-            <!-- PlanCard (matches web/src/components/PlanCard.vue with completed / in_progress / pending states) -->
-            <div class="xc-plan all-done" id="demo-plan" data-step="2">
-              <div class="xc-plan-head">
-                <svg class="i i-xs xc-plan-ic" aria-hidden="true"><use href="#i-plan"/></svg>
-                <span><span data-l="en">Execution plan</span><span data-l="zh">执行计划</span></span>
-                <span class="xc-plan-bar" aria-hidden="true"><i id="demo-plan-fill"></i></span>
-                <span class="xc-plan-count" id="demo-plan-count">3/3</span>
-              </div>
-              <ul class="xc-plan-list" role="list">
-                <li data-plan-item="0" data-state="completed">
-                  <span class="xc-plan-st" aria-hidden="true">
-                    <svg class="i i-xs st-done"><use href="#i-check-circle"/></svg>
-                    <svg class="i i-xs st-spin"><use href="#i-loader"/></svg>
-                    <i class="st-dot"></i>
-                  </span>
-                  <span class="xc-plan-txt"><span data-l="en">Locate chargeOrder &amp; idempotency check</span><span data-l="zh">定位扣款入口与现有幂等检查逻辑</span></span>
-                  <span class="xc-plan-prio"><span data-l="en">High</span><span data-l="zh">高</span></span>
-                </li>
-                <li data-plan-item="1" data-state="completed">
-                  <span class="xc-plan-st" aria-hidden="true">
-                    <svg class="i i-xs st-done"><use href="#i-check-circle"/></svg>
-                    <svg class="i i-xs st-spin"><use href="#i-loader"/></svg>
-                    <i class="st-dot"></i>
-                  </span>
-                  <span class="xc-plan-txt"><span data-l="en">Add Redis SET NX EX atomic lock with rollback</span><span data-l="zh">引入 SET NX EX 原子幂等锁与异常释放</span></span>
-                  <span class="xc-plan-prio"><span data-l="en">High</span><span data-l="zh">高</span></span>
-                </li>
-                <li data-plan-item="2" data-state="completed">
-                  <span class="xc-plan-st" aria-hidden="true">
-                    <svg class="i i-xs st-done"><use href="#i-check-circle"/></svg>
-                    <svg class="i i-xs st-spin"><use href="#i-loader"/></svg>
-                    <i class="st-dot"></i>
-                  </span>
-                  <span class="xc-plan-txt"><span data-l="en">Add 50-way concurrency spec &amp; run vitest</span><span data-l="zh">补充 50 并发同单测试并运行 vitest 验证</span></span>
-                </li>
-              </ul>
-            </div>
-
-            <!-- Operation chain summary + clean rows (matches ToolTrace.vue, NO grey pill clutter) -->
-            <div class="xc-trace-wrap">
-              <div class="xc-trace-summary" data-step="3">
-                <span class="xc-trace-run"><span data-l="en">Working · inspecting files…</span><span data-l="zh">处理中 · 正在执行操作链…</span></span>
-                <span class="xc-trace-done"><span data-l="en">Completed 4 steps · Thought 2s · 3 tool calls</span><span data-l="zh">已完成 4 个步骤 · 思考 2 秒 · 工具调用 3 次</span></span>
-                <svg class="i i-xs xc-chev-open" aria-hidden="true"><use href="#i-chevron"/></svg>
-              </div>
-
-              <ol class="xc-trace" role="list">
-                <li data-step="3">
-                  <svg class="i i-xs" aria-hidden="true"><use href="#i-think"/></svg>
-                  <span class="t-act"><span data-l="en">Thought</span><span data-l="zh">思考</span></span>
-                  <span class="t-arg">2s</span>
-                  <svg class="i i-xs t-chev" aria-hidden="true"><use href="#i-chevron"/></svg>
-                </li>
-                <li data-step="4">
-                  <svg class="i i-xs" aria-hidden="true"><use href="#i-search"/></svg>
-                  <span class="t-act"><span data-l="en">Search</span><span data-l="zh">搜索</span></span>
-                  <span class="t-arg">chargeOrder|idempotencyKey</span>
-                  <svg class="i i-xs t-chev" aria-hidden="true"><use href="#i-chevron"/></svg>
-                </li>
-                <li data-step="5">
-                  <svg class="i i-xs" aria-hidden="true"><use href="#i-file-edit"/></svg>
-                  <span class="t-act"><span data-l="en">Edit</span><span data-l="zh">编辑</span></span>
-                  <span class="t-arg">chargeService.ts <span class="t-ln"><span data-l="en">L14</span><span data-l="zh">行 14</span></span></span>
-                  <svg class="i i-xs t-chev t-chev-down" aria-hidden="true"><use href="#i-chevron"/></svg>
-                </li>
-              </ol>
-
-              <!-- Inline diff indented directly under Edit row (matches real DiffView) -->
-              <div class="xc-diff" data-step="6">
-                <div class="xc-diff-head">
-                  <span>chargeService.ts</span>
-                  <span class="add">+6</span><span class="del">-3</span>
+            <div class="xc-body">
+              <div class="xc-user-row" data-step="1">
+                <div class="xc-user-bubble">
+                  <span data-l="en">Add an atomic idempotency lock to chargeOrder and a 50-way concurrency test.</span>
+                  <span data-l="zh">帮我加上原子幂等键保护，补一组 50 并发测试验证不会重复扣款。</span>
                 </div>
+                <span class="xc-user-av" aria-hidden="true"><svg class="i i-sm"><use href="#i-user"/></svg></span>
+              </div>
+
+              <div class="xc-agent-head" data-step="2">
+                <span class="xc-agent-av" aria-hidden="true"><svg class="ag-i ag-i-sm" style="--c:#d97757"><use href="#ag-claude"/></svg></span>
+                <span class="xc-agent-name">Claude Code</span>
+              </div>
+
+              <div class="xc-plan all-done" id="demo-plan" data-step="2">
+                <div class="xc-plan-head">
+                  <svg class="i i-xs xc-plan-ic" aria-hidden="true"><use href="#i-plan"/></svg>
+                  <span><span data-l="en">Execution plan</span><span data-l="zh">执行计划</span></span>
+                  <span class="xc-plan-bar" aria-hidden="true"><i id="demo-plan-fill"></i></span>
+                  <span class="xc-plan-count" id="demo-plan-count">3/3</span>
+                </div>
+                <ul class="xc-plan-list" role="list">
+                  <li data-plan-item="0" data-state="completed">
+                    <span class="xc-plan-st" aria-hidden="true">
+                      <svg class="i i-xs st-done"><use href="#i-check-circle"/></svg>
+                      <svg class="i i-xs st-spin"><use href="#i-loader"/></svg>
+                      <i class="st-dot"></i>
+                    </span>
+                    <span class="xc-plan-txt"><span data-l="en">Locate chargeOrder &amp; idempotency check</span><span data-l="zh">定位扣款入口与现有幂等检查逻辑</span></span>
+                    <span class="xc-plan-prio"><span data-l="en">High</span><span data-l="zh">高</span></span>
+                  </li>
+                  <li data-plan-item="1" data-state="completed">
+                    <span class="xc-plan-st" aria-hidden="true">
+                      <svg class="i i-xs st-done"><use href="#i-check-circle"/></svg>
+                      <svg class="i i-xs st-spin"><use href="#i-loader"/></svg>
+                      <i class="st-dot"></i>
+                    </span>
+                    <span class="xc-plan-txt"><span data-l="en">Add Redis SET NX EX atomic lock with rollback</span><span data-l="zh">引入 SET NX EX 原子幂等锁与异常释放</span></span>
+                    <span class="xc-plan-prio"><span data-l="en">High</span><span data-l="zh">高</span></span>
+                  </li>
+                  <li data-plan-item="2" data-state="completed">
+                    <span class="xc-plan-st" aria-hidden="true">
+                      <svg class="i i-xs st-done"><use href="#i-check-circle"/></svg>
+                      <svg class="i i-xs st-spin"><use href="#i-loader"/></svg>
+                      <i class="st-dot"></i>
+                    </span>
+                    <span class="xc-plan-txt"><span data-l="en">Add 50-way concurrency spec &amp; run vitest</span><span data-l="zh">补充 50 并发同单测试并运行 vitest 验证</span></span>
+                  </li>
+                </ul>
+              </div>
+
+              <div class="xc-trace-wrap">
+                <div class="xc-trace-summary" data-step="3">
+                  <span class="xc-trace-run"><span data-l="en">Working · inspecting files…</span><span data-l="zh">处理中 · 正在执行操作链…</span></span>
+                  <span class="xc-trace-done"><span data-l="en">Completed 4 steps · Thought 2s · 3 tool calls</span><span data-l="zh">已完成 4 个步骤 · 思考 2 秒 · 工具调用 3 次</span></span>
+                  <svg class="i i-xs xc-chev-open" aria-hidden="true"><use href="#i-chevron"/></svg>
+                </div>
+
+                <ol class="xc-trace" role="list">
+                  <li data-step="3">
+                    <svg class="i i-xs" aria-hidden="true"><use href="#i-think"/></svg>
+                    <span class="t-act"><span data-l="en">Thought</span><span data-l="zh">思考</span></span>
+                    <span class="t-arg">2s</span>
+                    <svg class="i i-xs t-chev" aria-hidden="true"><use href="#i-chevron"/></svg>
+                  </li>
+                  <li data-step="4">
+                    <svg class="i i-xs" aria-hidden="true"><use href="#i-search"/></svg>
+                    <span class="t-act"><span data-l="en">Search</span><span data-l="zh">搜索</span></span>
+                    <span class="t-arg">chargeOrder|idempotencyKey</span>
+                    <svg class="i i-xs t-chev" aria-hidden="true"><use href="#i-chevron"/></svg>
+                  </li>
+                  <li data-step="5">
+                    <svg class="i i-xs" aria-hidden="true"><use href="#i-file-edit"/></svg>
+                    <span class="t-act"><span data-l="en">Edit</span><span data-l="zh">编辑</span></span>
+                    <span class="t-arg">chargeService.ts <span class="t-ln"><span data-l="en">L14</span><span data-l="zh">行 14</span></span></span>
+                    <svg class="i i-xs t-chev t-chev-down" aria-hidden="true"><use href="#i-chevron"/></svg>
+                  </li>
+                </ol>
+
+                <div class="xc-diff" data-step="6">
+                  <div class="xc-diff-head">
+                    <span>chargeService.ts</span>
+                    <span class="add">+6</span><span class="del">-3</span>
+                  </div>
 <pre class="xc-diff-code"><code><span class="ln">  export async function chargeOrder(req: ChargeReq) {</span>
 <span class="ln ln-del">-   if (await db.hasPaid(req.orderId)) {</span>
 <span class="ln ln-del">-     return db.getReceipt(req.orderId);</span>
@@ -338,108 +431,119 @@
 <span class="ln ln-add">+   const lockKey = `idemp:${req.idempotencyKey}`;</span>
 <span class="ln ln-add">+   const locked = await redis.set(lockKey, req.traceId, "NX", "EX", 60);</span>
 <span class="ln ln-add">+   if (!locked) return waitOrReadReceipt(req.idempotencyKey);</span></code></pre>
-              </div>
-
-              <ol class="xc-trace" role="list">
-                <li data-step="8">
-                  <svg class="i i-xs" aria-hidden="true"><use href="#i-terminal"/></svg>
-                  <span class="t-act"><span data-l="en">Run</span><span data-l="zh">执行</span></span>
-                  <span class="t-arg">pnpm vitest run tests/charge.concurrency.spec.ts</span>
-                  <svg class="i i-xs t-chev" aria-hidden="true"><use href="#i-chevron"/></svg>
-                </li>
-              </ol>
-            </div>
-
-            <!-- Final markdown reply -->
-            <p class="xc-reply" data-step="9">
-              <span data-l="en">Fixed — <b>50 concurrent requests, 1 charge</b>; the other 49 hit the idempotency lock and return the cached receipt.</span>
-              <span data-l="zh">修复完成，<b>50 并发同单压测仅扣款 1 次</b>（其余 49 次命中幂等缓存直接返回同一张收据）。</span>
-            </p>
-
-            <!-- TurnDiffCard (matches web/src/components/TurnDiffCard.vue) -->
-            <div class="xc-changed" data-step="9">
-              <span class="xc-changed-title">
-                <span data-l="en">2 files changed</span><span data-l="zh">已变更 2 个文件</span>
-              </span>
-              <span class="add">+23</span><span class="del">-5</span>
-              <svg class="i i-xs" aria-hidden="true"><use href="#i-chevron"/></svg>
-              <span class="xc-changed-btn">
-                <svg class="i i-xs" aria-hidden="true"><use href="#i-diff"/></svg>
-                <span data-l="en">View changes</span><span data-l="zh">查看变更</span>
-              </span>
-            </div>
-
-            <!-- Turn footer -->
-            <div class="xc-turn-foot" data-step="10">
-              <svg class="i i-xs" aria-hidden="true"><use href="#i-check"/></svg>
-              <span data-l="en">Finished in <b>38s</b> · 3 tools</span>
-              <span data-l="zh">本次任务用时 <b>38s</b> · 3 次工具</span>
-            </div>
-          </div>
-
-          <!-- Real X-Chat unified 2-layer deck: permission header wraps Composer seamlessly (Composer.vue) -->
-          <div class="xc-dock">
-            <div class="xc-deck" id="demo-deck">
-              <div class="xc-perm" data-step="7">
-                <div class="xc-perm-row">
-                  <span class="xc-perm-ic" aria-hidden="true"><svg class="i i-sm"><use href="#i-shield-alert"/></svg></span>
-                  <div class="xc-perm-info">
-                    <span class="xc-perm-title"><span data-l="en">Edit src/payments/chargeService.ts</span><span data-l="zh">编辑 src/payments/chargeService.ts</span></span>
-                    <span class="xc-perm-detail">src/payments/chargeService.ts</span>
-                  </div>
-                  <div class="xc-perm-btns" aria-hidden="true">
-                    <span class="xc-pbtn xc-pbtn-reject"><span data-l="en">Deny</span><span data-l="zh">拒绝</span></span>
-                    <span class="xc-pbtn xc-pbtn-allow"><span data-l="en">Allow once</span><span data-l="zh">允许一次</span></span>
-                    <span class="xc-pbtn xc-pbtn-always"><span data-l="en">Allow for session</span><span data-l="zh">本会话允许</span></span>
-                  </div>
                 </div>
+
+                <ol class="xc-trace" role="list">
+                  <li data-step="8">
+                    <svg class="i i-xs" aria-hidden="true"><use href="#i-terminal"/></svg>
+                    <span class="t-act"><span data-l="en">Run</span><span data-l="zh">执行</span></span>
+                    <span class="t-arg">pnpm vitest run tests/charge.concurrency.spec.ts</span>
+                    <svg class="i i-xs t-chev" aria-hidden="true"><use href="#i-chevron"/></svg>
+                  </li>
+                </ol>
               </div>
 
-              <div class="xc-composer" aria-hidden="true">
-                <span class="xc-placeholder">
-                  <span data-l="en">Ask Claude Code to do something…</span>
-                  <span data-l="zh">让 Claude Code 做点什么…</span>
+              <div class="xc-denied" id="demo-denied" hidden>
+                <span data-l="en">Tool call denied by user — agent paused and awaits instruction.</span>
+                <span data-l="zh">用户已拒绝本次工具调用 — Agent 已暂停并等待进一步指示。</span>
+              </div>
+
+              <p class="xc-reply" data-step="9">
+                <span data-l="en">Fixed — <b>50 concurrent requests, 1 charge</b>; the other 49 hit the idempotency lock and return the cached receipt.</span>
+                <span data-l="zh">修复完成，<b>50 并发同单压测仅扣款 1 次</b>（其余 49 次命中幂等缓存直接返回同一张收据）。</span>
+              </p>
+
+              <div class="xc-changed" data-step="9">
+                <span class="xc-changed-title">
+                  <span data-l="en">2 files changed</span><span data-l="zh">已变更 2 个文件</span>
                 </span>
-                <div class="xc-composer-bar">
-                  <svg class="i i-sm" style="color:var(--muted)"><use href="#i-clip"/></svg>
-                  <span class="xc-model-pill">
-                    <svg class="ag-i ag-i-xs" style="--c:#d97757"><use href="#ag-claude"/></svg>
-                    <span>Default (recommended)</span>
-                  </span>
-                  <span class="xc-send"><svg class="i i-xs"><use href="#i-up"/></svg></span>
-                </div>
+                <span class="add">+23</span><span class="del">-5</span>
+                <svg class="i i-xs" aria-hidden="true"><use href="#i-chevron"/></svg>
+                <span class="xc-changed-btn">
+                  <svg class="i i-xs" aria-hidden="true"><use href="#i-diff"/></svg>
+                  <span data-l="en">View changes</span><span data-l="zh">查看变更</span>
+                </span>
+              </div>
+
+              <div class="xc-turn-foot" data-step="10">
+                <svg class="i i-xs" aria-hidden="true"><use href="#i-check"/></svg>
+                <span data-l="en">Finished in <b>38s</b> · 3 tools</span>
+                <span data-l="zh">本次任务用时 <b>38s</b> · 3 次工具</span>
               </div>
             </div>
 
-            <div class="xc-statusline" aria-hidden="true">
-              <span><svg class="i i-xs"><use href="#i-shield"/></svg><span data-l="en">Ask every time</span><span data-l="zh">每次确认</span></span>
-              <span><svg class="i i-xs"><use href="#i-folder"/></svg>x-chat</span>
-              <span class="xc-wt"><svg class="i i-xs"><use href="#i-branch"/></svg>Worktree · fix/idempotency-lock</span>
+            <!-- Real X-Chat unified 2-layer deck: interactive permission buttons! -->
+            <div class="xc-dock">
+              <div class="xc-deck" id="demo-deck">
+                <div class="xc-perm" data-step="7">
+                  <div class="xc-perm-row">
+                    <span class="xc-perm-ic" aria-hidden="true"><svg class="i i-sm"><use href="#i-shield-alert"/></svg></span>
+                    <div class="xc-perm-info">
+                      <span class="xc-perm-title"><span data-l="en">Edit src/payments/chargeService.ts</span><span data-l="zh">编辑 src/payments/chargeService.ts</span></span>
+                      <span class="xc-perm-detail">src/payments/chargeService.ts</span>
+                    </div>
+                    <div class="xc-perm-btns">
+                      <button type="button" class="xc-pbtn xc-pbtn-reject" data-perm-act="deny"><span data-l="en">Deny</span><span data-l="zh">拒绝</span></button>
+                      <button type="button" class="xc-pbtn xc-pbtn-allow" data-perm-act="allow"><span data-l="en">Allow once</span><span data-l="zh">允许一次</span></button>
+                      <button type="button" class="xc-pbtn xc-pbtn-always" data-perm-act="allow"><span data-l="en">Allow for session</span><span data-l="zh">本会话允许</span></button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="xc-composer" aria-hidden="true">
+                  <span class="xc-placeholder">
+                    <span data-l="en">Ask Claude Code to do something…</span>
+                    <span data-l="zh">让 Claude Code 做点什么…</span>
+                  </span>
+                  <div class="xc-composer-bar">
+                    <svg class="i i-sm" style="color:var(--muted)"><use href="#i-clip"/></svg>
+                    <span class="xc-model-pill">
+                      <svg class="ag-i ag-i-xs" style="--c:#d97757"><use href="#ag-claude"/></svg>
+                      <span>Default (recommended)</span>
+                    </span>
+                    <span class="xc-send"><svg class="i i-xs"><use href="#i-up"/></svg></span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="xc-statusline" aria-hidden="true">
+                <span><svg class="i i-xs"><use href="#i-shield"/></svg><span data-l="en">Ask every time</span><span data-l="zh">每次确认</span></span>
+                <span><svg class="i i-xs"><use href="#i-folder"/></svg>x-chat</span>
+                <span class="xc-wt"><svg class="i i-xs"><use href="#i-branch"/></svg>Worktree · fix/idempotency-lock</span>
+              </div>
             </div>
-          </div>
-        </figure>
+          </figure>
+        </div>
       </div>
     </section>
 
-    <!-- ───────────────────────── Features ───────────────────────── -->
-    <section class="section" id="features" aria-labelledby="features-title">
-      <div class="container">
-        <div class="section-head reveal">
-          <p class="section-tag"><span data-l="en">Everything in one window</span><span data-l="zh">一个窗口，全部搞定</span></p>
+    <!-- ───────────────────────── 03 Architectural Capabilities Matrix ───────────────────────── -->
+    <section class="band" id="features" aria-labelledby="features-title">
+      <div class="band-head">
+        <div class="band-kicker">
+          <span class="band-num">03</span>
+          <span data-l="en">CAPABILITIES</span><span data-l="zh">核心能力</span>
+        </div>
+        <div class="band-copy">
           <h2 class="h2" id="features-title">
             <span data-l="en">Built for people who ship with agents.</span>
             <span data-l="zh">为每天和 Agent 一起交付的人而做。</span>
           </h2>
         </div>
+      </div>
 
-        <div class="bento">
-          <!-- Multi-agent -->
-          <article class="card card-wide reveal">
-            <div class="card-copy">
-              <span class="card-icon"><svg class="i i-sm" aria-hidden="true"><use href="#i-folder"/></svg></span>
+      <div class="bento-matrix">
+        <!-- 01 Multi-agent (2-col) -->
+        <article class="cell cell-span-2">
+          <div class="cell-head">
+            <span class="cell-idx">01</span>
+            <span class="cell-tag">SESSION / LOAD</span>
+          </div>
+          <div class="cell-split">
+            <div class="cell-copy">
               <h3><span data-l="en">Project-grouped, multi-agent sessions</span><span data-l="zh">按项目聚合，多 Agent 并行</span></h3>
-              <p data-l="en">Chats live under the repo they belong to. Hot-switch agents mid-conversation, pick models and thinking levels, use slash commands, attach images and resume any thread.</p>
-              <p data-l="zh">会话归在所属仓库下。对话中途热切换 Agent，切换模型与思考档位，支持斜杠命令、图片附件，随时恢复历史会话。</p>
+              <p data-l="en">Chats stay organized under their local repository. Hot-switch agents mid-conversation, pick models and thinking levels, attach images, use slash commands and resume saved threads.</p>
+              <p data-l="zh">会话归在所属本地仓库下。对话中途热切换 Agent，切换模型与深度思考档位，支持图片附件、斜杠命令，随时恢复历史会话。</p>
             </div>
             <div class="viz viz-switch" id="viz-switch">
               <div class="rail" role="tablist" aria-label="Agent switcher preview">
@@ -450,78 +554,120 @@
                 <button type="button" class="rail-dot" data-agent="opencode" style="--c:#f1f4f9" title="OpenCode" aria-selected="false"><svg class="ag-i"><use href="#ag-opencode"/></svg></button>
               </div>
               <ul class="models" id="viz-models">
-                <li class="is-on"><svg class="ag-i ag-i-sm" style="--c:#d97757"><use href="#ag-claude"/></svg><span>Claude Opus 4.6</span><svg class="i i-xs"><use href="#i-check"/></svg></li>
-                <li><svg class="ag-i ag-i-sm" style="--c:#d97757"><use href="#ag-claude"/></svg><span>Claude Sonnet 4.6</span></li>
-                <li><svg class="ag-i ag-i-sm" style="--c:#d97757"><use href="#ag-claude"/></svg><span>Claude Haiku 4.5</span></li>
-                <li><svg class="ag-i ag-i-sm" style="--c:#d97757"><use href="#ag-claude"/></svg><span>Default (recommended)</span></li>
+                <li class="is-on" data-idx="0"><svg class="ag-i ag-i-sm" style="--c:#d97757"><use href="#ag-claude"/></svg><span>Claude Opus 4.6</span><svg class="i i-xs"><use href="#i-check"/></svg></li>
+                <li data-idx="1"><svg class="ag-i ag-i-sm" style="--c:#d97757"><use href="#ag-claude"/></svg><span>Claude Sonnet 4.6</span></li>
+                <li data-idx="2"><svg class="ag-i ag-i-sm" style="--c:#d97757"><use href="#ag-claude"/></svg><span>Claude Haiku 4.5</span></li>
+                <li data-idx="3"><svg class="ag-i ag-i-sm" style="--c:#d97757"><use href="#ag-claude"/></svg><span>Default (recommended)</span></li>
               </ul>
             </div>
-          </article>
+          </div>
+        </article>
 
-          <!-- Permissions -->
-          <article class="card reveal">
-            <div class="card-copy">
-              <span class="card-icon"><svg class="i i-sm" aria-hidden="true"><use href="#i-shield"/></svg></span>
-              <h3><span data-l="en">Real-time permission control</span><span data-l="zh">实时权限控制</span></h3>
-              <p data-l="en">Pick how much rope the agent gets — synced live over ACP.</p>
-              <p data-l="zh">给 Agent 放多少权，你说了算——通过 ACP 实时同步。</p>
-            </div>
+        <!-- 02 Real-time permissions (1-col) -->
+        <article class="cell">
+          <div class="cell-head">
+            <span class="cell-idx">02</span>
+            <span class="cell-tag">ACP MODE</span>
+          </div>
+          <div class="cell-copy">
+            <h3><span data-l="en">Real-time permission control</span><span data-l="zh">实时权限控制</span></h3>
+            <p data-l="en">Pick how much rope the agent gets — synced live to the running session over ACP.</p>
+            <p data-l="zh">给 Agent 放多少权，由你决定——通过 ACP 实时同步到当前会话。</p>
+          </div>
+          <div class="viz perm-instrument">
             <fieldset class="seg">
               <legend class="sr-only"><span data-l="en">Permission mode</span><span data-l="zh">权限模式</span></legend>
               <label><input type="radio" name="perm-mode" value="ask" checked><span data-l="en">Ask</span><span data-l="zh">每次确认</span></label>
               <label><input type="radio" name="perm-mode" value="auto"><span data-l="en">Auto</span><span data-l="zh">自动批准</span></label>
               <label><input type="radio" name="perm-mode" value="full"><span data-l="en">Full</span><span data-l="zh">完全访问</span></label>
             </fieldset>
-            <p class="seg-note" aria-live="polite">
-              <span data-mode="ask"><span data-l="en">Every tool call waits for your nod.</span><span data-l="zh">每个工具调用都等你点头。</span></span>
-              <span data-mode="auto"><span data-l="en">Edits and reads flow; risky calls still ask.</span><span data-l="zh">读写自动放行，高危操作仍会询问。</span></span>
-              <span data-mode="full"><span data-l="en">Hands off — the agent runs freely.</span><span data-l="zh">全权放手，Agent 自由执行。</span></span>
-            </p>
-          </article>
+            <div class="rpc-readout" aria-live="polite">
+              <span class="rpc-line" data-mode="ask"><code>session/set_mode → "default"</code><em><span data-l="en">Every tool call waits for you.</span><span data-l="zh">每次工具调用都等你点头。</span></em></span>
+              <span class="rpc-line" data-mode="auto"><code>session/set_mode → "acceptEdits"</code><em><span data-l="en">Edits flow; shell commands still ask.</span><span data-l="zh">文件编辑放行，高危操作仍会询问。</span></em></span>
+              <span class="rpc-line" data-mode="full"><code>session/set_mode → "bypassPermissions"</code><em><span data-l="en">Hands off — agent runs autonomously.</span><span data-l="zh">全权放手，Agent 自由执行。</span></em></span>
+            </div>
+          </div>
+        </article>
 
-          <!-- Bots & spaces -->
-          <article class="card reveal">
-            <div class="card-copy">
-              <span class="card-icon"><svg class="i i-sm" aria-hidden="true"><use href="#i-bot"/></svg></span>
-              <h3><span data-l="en">Bots &amp; collaboration spaces</span><span data-l="zh">Bot 与协作空间</span></h3>
-              <p data-l="en">Reusable personas with their own <code>SOUL.md</code> and <code>MEMORY.md</code>, scheduled tasks, and multi-bot spaces with <code>@</code> mentions and handoffs.</p>
-              <p data-l="zh">自带 <code>SOUL.md</code> 与 <code>MEMORY.md</code> 的可复用角色，支持定时任务；多 Bot 协作空间支持 <code>@</code> 提及、派活与交接。</p>
-            </div>
-            <div class="viz viz-space" aria-hidden="true">
-              <div class="sp-msg"><span class="sp-av">P</span><span><em>@reviewer</em> <span data-l="en">check the lock TTL</span><span data-l="zh">看下锁的 TTL</span></span></div>
-              <div class="sp-msg"><span class="sp-av">R</span><span><span data-l="en">On it →</span><span data-l="zh">收到 →</span> <em>@tester</em></span></div>
-              <div class="sp-msg sp-sys"><svg class="i i-xs"><use href="#i-clock"/></svg><span data-l="en">daily 09:00 · nightly-audit</span><span data-l="zh">每天 09:00 · 夜间巡检</span></div>
-            </div>
-          </article>
+        <!-- 03 Bots & Spaces -->
+        <article class="cell">
+          <div class="cell-head">
+            <span class="cell-idx">03</span>
+            <span class="cell-tag">SOUL.MD · CRON</span>
+          </div>
+          <div class="cell-copy">
+            <h3><span data-l="en">Bots &amp; collaboration spaces</span><span data-l="zh">Bot 角色与协作空间</span></h3>
+            <p data-l="en">Reusable personas backed by <code>SOUL.md</code> &amp; <code>MEMORY.md</code>, persistent scheduled jobs, and multi-bot spaces with <code>@</code> mentions and handoffs.</p>
+            <p data-l="zh">自带 <code>SOUL.md</code> 与 <code>MEMORY.md</code> 的可复用角色，支持定时调度任务；多 Bot 空间支持 <code>@</code> 提及与接力交接。</p>
+          </div>
+          <div class="viz viz-space" aria-hidden="true">
+            <div class="sp-msg"><span class="sp-av">P</span><span><em>@reviewer</em> <span data-l="en">audit the lock TTL</span><span data-l="zh">看下锁的 TTL</span></span></div>
+            <div class="sp-msg"><span class="sp-av">R</span><span><span data-l="en">LGTM →</span><span data-l="zh">确认无误 →</span> <em>@tester</em></span></div>
+            <div class="sp-msg sp-sys"><svg class="i i-xs"><use href="#i-clock"/></svg><span data-l="en">daily 09:00 · nightly-audit</span><span data-l="zh">每天 09:00 · 夜间巡检</span></div>
+          </div>
+        </article>
 
-          <!-- IDE & worktrees -->
-          <article class="card reveal">
-            <div class="card-copy">
-              <span class="card-icon"><svg class="i i-sm" aria-hidden="true"><use href="#i-branch"/></svg></span>
-              <h3><span data-l="en">IDE pane &amp; Git worktrees</span><span data-l="zh">内置代码区与 Git Worktree</span></h3>
-              <p data-l="en">File tree, repo search, CodeMirror 6, an integrated terminal — and isolated worktrees with one-click merge, squash or cleanup.</p>
-              <p data-l="zh">文件树、全文搜索、CodeMirror 6 与内置终端；一键创建隔离 Worktree，审查后合并、压缩或清理。</p>
-            </div>
-            <svg class="viz viz-git" viewBox="0 0 300 92" aria-hidden="true">
-              <path class="g-main" d="M10 66 H290"/>
-              <path class="g-br" d="M70 66 C100 66 100 26 130 26 H210 C240 26 240 66 270 66"/>
-              <circle class="g-node" cx="40" cy="66" r="5.5"/>
-              <circle class="g-node" cx="70" cy="66" r="5.5"/>
-              <circle class="g-node g-alt" cx="150" cy="26" r="5.5"/>
-              <circle class="g-node g-alt" cx="190" cy="26" r="5.5"/>
-              <circle class="g-node g-merge" cx="270" cy="66" r="6.5"/>
-              <text x="140" y="12">fix/idempotency-lock</text>
-              <text x="12" y="88">main</text>
+        <!-- 04 IDE & Git Worktrees -->
+        <article class="cell">
+          <div class="cell-head">
+            <span class="cell-idx">04</span>
+            <span class="cell-tag">WORKTREE · CM6</span>
+          </div>
+          <div class="cell-copy">
+            <h3><span data-l="en">IDE pane &amp; Git worktrees</span><span data-l="zh">内置代码区与 Git Worktree</span></h3>
+            <p data-l="en">Catppuccin file tree, repo search, CodeMirror 6 and xterm.js terminal — plus isolated Git worktrees with one-click merge, squash or cleanup.</p>
+            <p data-l="zh">Catppuccin 文件树、全文搜索、CodeMirror 6 与内置终端；一键创建隔离 Worktree，审查后合并、压缩或清理。</p>
+          </div>
+          <svg class="viz viz-git" viewBox="0 0 300 88" aria-hidden="true">
+            <path class="g-main" d="M8 62 H292"/>
+            <path class="g-br" d="M68 62 C98 62 98 24 128 24 H208 C238 24 238 62 268 62"/>
+            <circle class="g-node" cx="38" cy="62" r="5"/>
+            <circle class="g-node" cx="68" cy="62" r="5"/>
+            <circle class="g-node g-alt" cx="148" cy="24" r="5"/>
+            <circle class="g-node g-alt" cx="188" cy="24" r="5"/>
+            <circle class="g-node g-merge" cx="268" cy="62" r="6"/>
+            <text x="128" y="12">fix/idempotency-lock</text>
+            <text x="8" y="82">main</text>
+            <text x="234" y="82">merge ✓</text>
+          </svg>
+        </article>
+
+        <!-- 05 E2EE Remote -->
+        <article class="cell">
+          <div class="cell-head">
+            <span class="cell-idx">05</span>
+            <span class="cell-tag">E2EE · ZERO-SERVER</span>
+          </div>
+          <div class="cell-copy">
+            <h3><span data-l="en">End-to-end encrypted remote</span><span data-l="zh">端到端加密的远程控制</span></h3>
+            <p data-l="en">Scan a QR code to pair your phone and approve tool calls from anywhere — over LAN, Tailscale or your own domain.</p>
+            <p data-l="zh">手机扫码配对，人在外面也能审批工具请求——支持局域网、Tailscale 或自有域名。</p>
+          </div>
+          <div class="viz viz-pair" aria-hidden="true">
+            <!-- Crisp vector QR mark (zero blurry gradients) -->
+            <svg class="qr-svg" viewBox="0 0 21 21" shape-rendering="crispEdges">
+              <rect width="21" height="21" fill="#f1f4f9"/>
+              <path fill="#090a0d" d="M1 1h7v7H1zM2 2v5h5V2zM3 3h3v3H3zM13 1h7v7h-7zM14 2v5h5V2zM15 3h3v3h-3zM1 13h7v7H1zM2 14v5h5v-5zM3 15h3v3H3zM9 1h1v2H9zM11 2h1v3h-1zM9 5h2v1H9zM10 7h2v2h-2zM1 9h2v1H1zM4 9h3v2H4zM8 10h2v2H8zM11 10h3v1h-3zM15 9h2v2h-2zM18 10h2v2h-2zM9 13h2v2H9zM12 12h2v3h-2zM15 13h2v1h-2zM18 13h2v2h-2zM10 16h3v2h-3zM14 16h2v4h-2zM17 16h3v2h-3zM9 19h2v1H9zM17 19h3v1h-3z"/>
             </svg>
-          </article>
+            <div class="pair-meta">
+              <span class="pair-badge"><svg class="i i-xs"><use href="#i-lock"/></svg> E2EE VERIFIED</span>
+              <span class="dim">X25519 · Ed25519</span>
+              <span class="dim">AES-256-GCM</span>
+            </div>
+          </div>
+        </article>
 
-          <!-- One binary -->
-          <article class="card card-wide reveal">
-            <div class="card-copy">
-              <span class="card-icon"><svg class="i i-sm" aria-hidden="true"><use href="#i-monitor"/></svg></span>
+        <!-- 06 One binary (full 3-col span band) -->
+        <article class="cell cell-span-3">
+          <div class="cell-head">
+            <span class="cell-idx">06</span>
+            <span class="cell-tag">SINGLE BINARY · DESKTOP + WEB</span>
+          </div>
+          <div class="cell-split cell-split-wide">
+            <div class="cell-copy">
               <h3><span data-l="en">Desktop and browser, from one binary</span><span data-l="zh">一个二进制，桌面浏览器通吃</span></h3>
-              <p data-l="en">The Vue UI and Node.js sidecar ship embedded in a single Go binary. It reads your login-shell environment even when launched from the Dock, and <code>x-chat serve</code> puts the same UI on your LAN.</p>
-              <p data-l="zh">Vue 前端与 Node.js sidecar 都打包进一个 Go 二进制。从 Dock 启动也能读到登录 Shell 环境；运行 <code>x-chat serve</code>，局域网浏览器里就是同一套界面。</p>
+              <p data-l="en">The Vue 3 UI and Node.js sidecar ship embedded inside a single Go binary. It inherits your login-shell environment even when launched from the Dock, and <code>x-chat serve</code> serves the identical workbench over LAN or remote pairing.</p>
+              <p data-l="zh">Vue 3 前端与 Node.js sidecar 全部内嵌进单个 Go 二进制。从 Dock 启动也能完整读取登录 Shell 环境；执行 <code>x-chat serve</code> 即可在局域网或远程浏览器中打开完全一致的工作台。</p>
             </div>
             <div class="viz viz-term" aria-hidden="true">
               <div class="term-line"><span class="prompt">$</span> x-chat serve -addr 0.0.0.0:4311</div>
@@ -529,208 +675,245 @@
               <div class="term-line"><span class="ok">➜</span>  <b>Network:</b> <span class="link">http://192.168.1.8:4311</span></div>
               <div class="term-line dim">➜  Data:    ~/Library/Application Support/x-chat</div>
             </div>
-          </article>
-
-          <!-- Remote -->
-          <article class="card reveal">
-            <div class="card-copy">
-              <span class="card-icon"><svg class="i i-sm" aria-hidden="true"><use href="#i-phone"/></svg></span>
-              <h3><span data-l="en">End-to-end encrypted remote</span><span data-l="zh">端到端加密的远程控制</span></h3>
-              <p data-l="en">Pair your phone with a QR code and approve tool requests from anywhere — on your own domain or over Tailscale.</p>
-              <p data-l="zh">扫码配对手机，人在外面也能批准工具请求——可用自有域名或 Tailscale。</p>
-            </div>
-            <div class="viz viz-pair" aria-hidden="true">
-              <div class="qr"></div>
-              <div class="pair-meta">
-                <span><svg class="i i-xs"><use href="#i-lock"/></svg> E2EE</span>
-                <span class="dim">X25519 · AES-256-GCM</span>
-              </div>
-            </div>
-          </article>
-        </div>
+          </div>
+        </article>
       </div>
     </section>
 
-    <!-- ───────────────────────── Gallery ───────────────────────── -->
-    <section class="section" id="gallery" aria-labelledby="gallery-title">
-      <div class="container">
-        <div class="section-head reveal">
-          <p class="section-tag"><span data-l="en">Real captures</span><span data-l="zh">界面预览</span></p>
+    <!-- ───────────────────────── 04 Interface Gallery ───────────────────────── -->
+    <section class="band" id="gallery" aria-labelledby="gallery-title">
+      <div class="band-head">
+        <div class="band-kicker">
+          <span class="band-num">04</span>
+          <span data-l="en">INTERFACE</span><span data-l="zh">实机界面</span>
+        </div>
+        <div class="band-copy">
           <h2 class="h2" id="gallery-title">
             <span data-l="en">Dense where it counts. Quiet everywhere else.</span>
             <span data-l="zh">该密的地方密，其余一律安静。</span>
           </h2>
         </div>
+      </div>
 
-        <div class="tabs" role="tablist" aria-labelledby="gallery-title">
-          <button role="tab" id="tab-trace" aria-controls="panel-trace" aria-selected="true">
+      <div class="gallery-frame">
+        <div class="gallery-tabs" role="tablist" aria-labelledby="gallery-title">
+          <button role="tab" id="tab-trace" aria-controls="panel-trace" aria-selected="true"
+                  data-cap-en="Line-by-line additions and deletions expanded inline inside the operation chain."
+                  data-cap-zh="操作链内直接展开行级红绿代码 Diff，每次改动一眼可审。">
+            <span class="tab-n">01</span>
             <span data-l="en">Operation chain &amp; diff</span><span data-l="zh">操作链与 Diff</span>
           </button>
-          <button role="tab" id="tab-picker" aria-controls="panel-picker" aria-selected="false" tabindex="-1">
+          <button role="tab" id="tab-picker" aria-controls="panel-picker" aria-selected="false" tabindex="-1"
+                  data-cap-en="Hot-switch agents and models mid-conversation from one unified picker."
+                  data-cap-zh="一个双栏选择器在所有本地 Agent 与模型档位间无缝热切换。">
+            <span class="tab-n">02</span>
             <span data-l="en">Agent &amp; model picker</span><span data-l="zh">Agent 与模型选择</span>
           </button>
-          <button role="tab" id="tab-perm" aria-controls="panel-perm" aria-selected="false" tabindex="-1">
+          <button role="tab" id="tab-perm" aria-controls="panel-perm" aria-selected="false" tabindex="-1"
+                  data-cap-en="Tool permission approval deck docks seamlessly around the composer."
+                  data-cap-zh="工具权限确认条与底部输入框一体化贴合，关键操作由你拍板。">
+            <span class="tab-n">03</span>
             <span data-l="en">Permission approval</span><span data-l="zh">权限审批</span>
           </button>
-          <button role="tab" id="tab-workspace" aria-controls="panel-workspace" aria-selected="false" tabindex="-1">
+          <button role="tab" id="tab-workspace" aria-controls="panel-workspace" aria-selected="false" tabindex="-1"
+                  data-cap-en="Project sidebar, conversation, and CodeMirror 6 editor side by side."
+                  data-cap-zh="项目侧栏、对话流与 CodeMirror 6 代码编辑器三栏并排协作。">
+            <span class="tab-n">04</span>
             <span data-l="en">Workspace</span><span data-l="zh">代码工作区</span>
           </button>
         </div>
-        <div class="shot-stage">
-          <div class="app-shell">
-            <div class="app-chrome" aria-hidden="true">
-              <span class="dots"><i></i><i></i><i></i></span>
-              <span class="app-chrome-title">Antdv Next X-Chat</span>
-              <span class="app-chrome-badge">x-chat</span>
-            </div>
-            <div class="shot" role="tabpanel" id="panel-trace" aria-labelledby="tab-trace">
-              <img src="assets/trace-diff-real.webp"
-                   width="1024" height="640" loading="lazy" decoding="async"
-                   data-alt-en="Real capture of X-Chat v0.0.19 inline line-by-line code diff inside the operation chain"
-                   data-alt-zh="X-Chat v0.0.19 实机界面：操作链中展开的行级红绿代码 Diff 快照"
-                   alt="Inline code diff inside the operation chain">
-            </div>
-            <div class="shot" role="tabpanel" id="panel-picker" aria-labelledby="tab-picker" hidden>
-              <img src="assets/agent-picker-real.webp"
-                   width="1024" height="640" loading="lazy" decoding="async"
-                   data-alt-en="Real capture of X-Chat v0.0.19 Agent and Model Picker with official provider icon rail"
-                   data-alt-zh="X-Chat v0.0.19 实机界面：左侧 Agent 图标导轨与右侧模型列表选择器"
-                   alt="Agent and model picker">
-            </div>
-            <div class="shot" role="tabpanel" id="panel-perm" aria-labelledby="tab-perm" hidden>
-              <img src="assets/permission-real.webp"
-                   width="1024" height="640" loading="lazy" decoding="async"
-                   data-alt-en="Real capture of X-Chat v0.0.19 unified amber permission approval deck wrapping the bottom composer"
-                   data-alt-zh="X-Chat v0.0.19 实机界面：与底部输入框一体化贴合的琥珀色工具权限审批条"
-                   alt="Permission approval deck above the composer">
-            </div>
-            <div class="shot" role="tabpanel" id="panel-workspace" aria-labelledby="tab-workspace" hidden>
-              <img src="assets/workspace-real.webp"
-                   width="1024" height="640" loading="lazy" decoding="async"
-                   data-alt-en="Real capture of X-Chat v0.0.19 three-column layout with sidebar, conversation, and CodeMirror 6 editor"
-                   data-alt-zh="X-Chat v0.0.19 实机界面：项目侧栏、对话区与 CodeMirror 6 代码工作区三栏并排"
-                   alt="Integrated workspace with CodeMirror 6 editor">
-            </div>
+
+        <div class="gallery-stage">
+          <div class="shot" role="tabpanel" id="panel-trace" aria-labelledby="tab-trace">
+            <img src="assets/trace-diff-real.webp" width="1024" height="640" loading="lazy" decoding="async"
+                 data-alt-en="Real capture of X-Chat v0.0.19 inline line-by-line code diff inside the operation chain"
+                 data-alt-zh="X-Chat v0.0.19 实机界面：操作链中展开的行级红绿代码 Diff 快照"
+                 alt="Inline code diff inside the operation chain">
           </div>
+          <div class="shot" role="tabpanel" id="panel-picker" aria-labelledby="tab-picker" hidden>
+            <img src="assets/agent-picker-real.webp" width="1024" height="640" loading="lazy" decoding="async"
+                 data-alt-en="Real capture of X-Chat v0.0.19 Agent and Model Picker with official provider icon rail"
+                 data-alt-zh="X-Chat v0.0.19 实机界面：左侧 Agent 图标导轨与右侧模型列表选择器"
+                 alt="Agent and model picker">
+          </div>
+          <div class="shot" role="tabpanel" id="panel-perm" aria-labelledby="tab-perm" hidden>
+            <img src="assets/permission-real.webp" width="1024" height="640" loading="lazy" decoding="async"
+                 data-alt-en="Real capture of X-Chat v0.0.19 unified amber permission approval deck wrapping the bottom composer"
+                 data-alt-zh="X-Chat v0.0.19 实机界面：与底部输入框一体化贴合的琥珀色工具权限审批条"
+                 alt="Permission approval deck above the composer">
+          </div>
+          <div class="shot" role="tabpanel" id="panel-workspace" aria-labelledby="tab-workspace" hidden>
+            <img src="assets/workspace-real.webp" width="1024" height="640" loading="lazy" decoding="async"
+                 data-alt-en="Real capture of X-Chat v0.0.19 three-column layout with sidebar, conversation, and CodeMirror 6 editor"
+                 data-alt-zh="X-Chat v0.0.19 实机界面：项目侧栏、对话区与 CodeMirror 6 代码工作区三栏并排"
+                 alt="Integrated workspace with CodeMirror 6 editor">
+          </div>
+        </div>
+
+        <div class="gallery-foot">
+          <p id="gallery-caption" class="gallery-cap">
+            <span data-l="en">Line-by-line additions and deletions expanded inline inside the operation chain.</span>
+            <span data-l="zh">操作链内直接展开行级红绿代码 Diff，每次改动一眼可审。</span>
+          </p>
+          <span class="gallery-badge">X-CHAT v0.0.19 · REAL CAPTURE</span>
         </div>
       </div>
     </section>
 
-    <!-- ───────────────────────── Architecture ───────────────────────── -->
-    <section class="section" id="architecture" aria-labelledby="arch-title">
-      <div class="container">
-        <div class="section-head reveal">
-          <p class="section-tag"><span data-l="en">Under the hood</span><span data-l="zh">架构</span></p>
+    <!-- ───────────────────────── 05 Architecture ───────────────────────── -->
+    <section class="band" id="architecture" aria-labelledby="arch-title">
+      <div class="band-head">
+        <div class="band-kicker">
+          <span class="band-num">05</span>
+          <span data-l="en">ARCHITECTURE</span><span data-l="zh">系统架构</span>
+        </div>
+        <div class="band-copy">
           <h2 class="h2" id="arch-title">
             <span data-l="en">Small, boring, local plumbing.</span>
             <span data-l="zh">小而朴素的本地管道。</span>
           </h2>
-          <p class="section-sub" data-l="en">No ACP in Go, no agent calls from the page. Each layer speaks exactly one protocol.</p>
-          <p class="section-sub" data-l="zh">Go 不碰 ACP，页面不直连 Agent。每一层只说一种协议。</p>
+          <p class="band-sub" data-l="en">No ACP in Go, no direct agent calls from the page. Each boundary speaks exactly one protocol.</p>
+          <p class="band-sub" data-l="zh">Go 不碰 ACP，页面不直连 Agent。每一层边界只说一种协议。</p>
         </div>
+      </div>
 
-        <ol class="arch reveal" role="list">
+      <div class="arch-bus">
+        <ol class="arch-grid" role="list">
           <li class="arch-node">
-            <span class="arch-tag">UI</span>
+            <div class="arch-top"><span class="arch-tag">01 · UI</span><span class="arch-proto">Host.* · SSE</span></div>
             <b>Vue 3</b>
             <span class="dim">Antdv Next + Antdv X</span>
           </li>
-          <li class="arch-link"><span>Host.* · HTTP + SSE</span></li>
           <li class="arch-node">
-            <span class="arch-tag">Host</span>
+            <div class="arch-top"><span class="arch-tag">02 · HOST</span><span class="arch-proto">NDJSON · stdio</span></div>
             <b>Go · mygo</b>
-            <span class="dim"><span data-l="en">window, sessions, storage</span><span data-l="zh">窗口、会话、存储</span></span>
+            <span class="dim"><span data-l="en">window, sessions, atomic store</span><span data-l="zh">窗口、会话、原子落盘</span></span>
           </li>
-          <li class="arch-link"><span>NDJSON · stdio</span></li>
           <li class="arch-node">
-            <span class="arch-tag">Sidecar</span>
+            <div class="arch-top"><span class="arch-tag">03 · SIDECAR</span><span class="arch-proto">ACP · stdio</span></div>
             <b>Node.js · acp-hub</b>
-            <span class="dim"><span data-l="en">one process per agent</span><span data-l="zh">每个 Agent 一个进程</span></span>
+            <span class="dim"><span data-l="en">one shared process per agent</span><span data-l="zh">每个 Agent 复用一个子进程</span></span>
           </li>
-          <li class="arch-link"><span>ACP · stdio</span></li>
-          <li class="arch-node arch-node-agents">
-            <span class="arch-tag">Agents</span>
+          <li class="arch-node arch-node-end">
+            <div class="arch-top"><span class="arch-tag">04 · AGENTS</span><span class="arch-proto">LOCAL CLI</span></div>
             <b><span data-l="en">Your local agents</span><span data-l="zh">你本机的 Agent</span></b>
             <span class="dim">Claude Code · Codex · Qoder …</span>
           </li>
         </ol>
-
-        <ul class="facts" role="list">
-          <li class="reveal">
-            <b><span data-l="en">One reducer, live or replayed</span><span data-l="zh">实时与回放共用一个 reducer</span></b>
-            <p data-l="en">Saved transcripts and live pushes run through the same reducer, so what you saw is what reloads.</p>
-            <p data-l="zh">存档回放和实时推送走同一个 reducer，所见即重载所得。</p>
-          </li>
-          <li class="reveal">
-            <b><span data-l="en">Plain files you own</span><span data-l="zh">数据就是你的本地文件</span></b>
-            <p data-l="en">Settings and conversations are JSON on disk — atomic writes, streaming noise compacted before save.</p>
-            <p data-l="zh">设置与会话都是磁盘上的 JSON，原子写入，落盘前折叠流式噪声。</p>
-          </li>
-          <li class="reveal">
-            <b><span data-l="en">Signed auto-updates</span><span data-l="zh">签名自动更新</span></b>
-            <p data-l="en">Every tagged release builds all platforms and ships signed update manifests.</p>
-            <p data-l="zh">每个版本标签都会构建全平台安装包，并附带签名的更新清单。</p>
-          </li>
-        </ul>
+        <div class="bus-track" aria-hidden="true"><i class="bus-pulse"></i></div>
       </div>
+
+      <ul class="facts-grid" role="list">
+        <li>
+          <span class="fact-k">INVARIANT 01</span>
+          <b><span data-l="en">One reducer, live or replayed</span><span data-l="zh">实时与回放共用一个 reducer</span></b>
+          <p data-l="en">Saved transcripts and live SSE pushes run through the exact same reducer, so what you watched stream is what reloads.</p>
+          <p data-l="zh">存档回放和实时推送走同一个 reducer，流式看到什么，重载后依然一模一样。</p>
+        </li>
+        <li>
+          <span class="fact-k">INVARIANT 02</span>
+          <b><span data-l="en">Plain JSON files you own</span><span data-l="zh">数据就是你的本地文件</span></b>
+          <p data-l="en">Settings and conversations live as plain JSON on disk — atomic writes, streaming noise compacted before save.</p>
+          <p data-l="zh">设置与会话都是磁盘上的纯 JSON，原子写入，落盘前自动折叠流式噪声。</p>
+        </li>
+        <li>
+          <span class="fact-k">INVARIANT 03</span>
+          <b><span data-l="en">Signed cross-platform releases</span><span data-l="zh">签名跨平台自动更新</span></b>
+          <p data-l="en">Every tagged release builds macOS, Windows and Linux installers with signed delta update manifests.</p>
+          <p data-l="zh">每个版本标签都会构建全平台安装包，并附带签名的增量更新清单。</p>
+        </li>
+      </ul>
     </section>
 
-    <!-- ───────────────────────── Quick start ───────────────────────── -->
-    <section class="section" id="start" aria-labelledby="start-title">
-      <div class="container start-grid">
-        <div class="reveal">
-          <p class="section-tag"><span data-l="en">Get started</span><span data-l="zh">快速开始</span></p>
+    <!-- ───────────────────────── 06 Quick Start ───────────────────────── -->
+    <section class="band" id="start" aria-labelledby="start-title">
+      <div class="band-head">
+        <div class="band-kicker">
+          <span class="band-num">06</span>
+          <span data-l="en">GET STARTED</span><span data-l="zh">快速开始</span>
+        </div>
+        <div class="band-copy">
           <h2 class="h2" id="start-title">
             <span data-l="en">Up and running in a minute.</span>
             <span data-l="zh">一分钟跑起来。</span>
           </h2>
-          <p class="section-sub" data-l="en">X-Chat talks to the agents you've already installed and logged into. Nothing to configure if they work in your terminal.</p>
-          <p class="section-sub" data-l="zh">X-Chat 直接使用你已安装并登录好的 Agent。只要它们在终端里能用，这里就能用。</p>
+          <p class="band-sub" data-l="en">Download a native binary or run straight from source. No accounts, no cloud relay required.</p>
+          <p class="band-sub" data-l="zh">下载原生安装包，或直接从源码运行。无需注册账号，无需云端中转。</p>
+        </div>
+      </div>
+
+      <div class="start-split">
+        <div class="platform-col">
+          <p class="col-label"><span data-l="en">PREBUILT INSTALLERS</span><span data-l="zh">预编译安装包</span></p>
           <ul class="platforms" role="list">
-            <li><b>macOS</b><span>.dmg</span></li>
-            <li><b>Windows</b><span>setup.exe</span></li>
-            <li><b>Linux</b><span>.deb · .rpm · .tar.gz</span></li>
+            <li>
+              <a href="https://github.com/antdv-next/x-chat/releases/latest" rel="noopener">
+                <b>macOS</b>
+                <span class="plat-ext">.dmg</span>
+                <svg class="i i-xs" aria-hidden="true"><use href="#i-arrow-ur"/></svg>
+              </a>
+            </li>
+            <li>
+              <a href="https://github.com/antdv-next/x-chat/releases/latest" rel="noopener">
+                <b>Windows</b>
+                <span class="plat-ext">setup.exe</span>
+                <svg class="i i-xs" aria-hidden="true"><use href="#i-arrow-ur"/></svg>
+              </a>
+            </li>
+            <li>
+              <a href="https://github.com/antdv-next/x-chat/releases/latest" rel="noopener">
+                <b>Linux</b>
+                <span class="plat-ext">.deb · .rpm · .tar.gz</span>
+                <svg class="i i-xs" aria-hidden="true"><use href="#i-arrow-ur"/></svg>
+              </a>
+            </li>
           </ul>
         </div>
 
-        <div class="code-cards reveal">
-          <div class="code-card">
+        <div class="code-col">
+          <div class="code-panel">
             <div class="code-head">
-              <span><span data-l="en">Serve the UI to a browser</span><span data-l="zh">在浏览器中使用</span></span>
-              <button class="icon-btn copy-btn" type="button" data-copy="serve-code">
+              <div class="code-tabs" role="tablist" aria-label="CLI commands">
+                <button type="button" role="tab" aria-selected="true" data-code-tab="serve">
+                  <span data-l="en">Serve in browser</span><span data-l="zh">浏览器模式</span>
+                </button>
+                <button type="button" role="tab" aria-selected="false" tabindex="-1" data-code-tab="source">
+                  <span data-l="en">Build from source</span><span data-l="zh">从源码运行</span>
+                </button>
+              </div>
+              <button class="icon-btn copy-btn" type="button" id="code-copy-btn">
                 <svg class="i i-xs" aria-hidden="true"><use href="#i-copy"/></svg>
                 <span class="copy-label"><span data-l="en">Copy</span><span data-l="zh">复制</span></span>
               </button>
             </div>
-<pre id="serve-code"><code><span class="c"># localhost:4311 with a random token</span>
+<pre id="code-serve" data-code-panel="serve"><code><span class="c"># localhost:4311 with a random token</span>
 x-chat serve
+
 <span class="c"># listen on your LAN</span>
 x-chat serve -addr 0.0.0.0:4311 -token '&lt;your-token&gt;'
+
 <span class="c"># E2EE remote pairing on your own domain</span>
 x-chat serve -pair -remote-url https://mac.example.com</code></pre>
-          </div>
-          <div class="code-card">
-            <div class="code-head">
-              <span><span data-l="en">Build from source</span><span data-l="zh">从源码运行</span></span>
-              <button class="icon-btn copy-btn" type="button" data-copy="src-code">
-                <svg class="i i-xs" aria-hidden="true"><use href="#i-copy"/></svg>
-                <span class="copy-label"><span data-l="en">Copy</span><span data-l="zh">复制</span></span>
-              </button>
-            </div>
-<pre id="src-code"><code>git clone https://github.com/antdv-next/x-chat
+<pre id="code-source" data-code-panel="source" hidden><code>git clone https://github.com/antdv-next/x-chat
 cd x-chat &amp;&amp; pnpm install
-pnpm dev     <span class="c"># desktop app</span>
-pnpm serve   <span class="c"># browser UI</span></code></pre>
-            <p class="code-foot"><span data-l="en">Requires Node.js 22.6+, pnpm and Go.</span><span data-l="zh">需要 Node.js 22.6+、pnpm 与 Go。</span></p>
+
+pnpm dev     <span class="c"># desktop app (mygo)</span>
+pnpm serve   <span class="c"># browser UI on :4311</span></code></pre>
+            <div class="code-foot">
+              <span data-l="en">Requires Node.js 22.6+, pnpm and Go when building from source.</span>
+              <span data-l="zh">从源码构建需要 Node.js 22.6+、pnpm 与 Go。</span>
+            </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- ───────────────────────── Final CTA ───────────────────────── -->
-    <section class="final reveal" aria-labelledby="final-title">
-      <div class="container final-inner">
-        <img class="final-logo" src="assets/logo.svg" width="64" height="64" alt="" loading="lazy">
+    <!-- ───────────────────────── Quiet Monumental Finale ───────────────────────── -->
+    <section class="final" aria-labelledby="final-title">
+      <span class="xhair xh-tl" aria-hidden="true"></span>
+      <span class="xhair xh-tr" aria-hidden="true"></span>
+      <div class="final-inner">
+        <img class="final-logo" src="assets/logo.svg" width="52" height="52" alt="" loading="lazy">
         <h2 class="display display-sm" id="final-title">
           <span data-l="en">Give your agents a <span class="display-muted">glass box</span>.</span>
           <span data-l="zh">给你的 Agent 一个<span class="display-muted">玻璃盒子</span>。</span>
@@ -750,9 +933,9 @@ pnpm serve   <span class="c"># browser UI</span></code></pre>
   </main>
 
   <footer class="footer">
-    <div class="container footer-inner">
+    <div class="rail-width footer-inner">
       <div class="brand brand-sm">
-        <img src="assets/logo.svg" width="20" height="20" alt="" loading="lazy">
+        <img src="assets/logo.svg" width="18" height="18" alt="" loading="lazy">
         <span>Antdv Next X-Chat</span>
       </div>
       <nav class="footer-links" aria-label="Footer">
