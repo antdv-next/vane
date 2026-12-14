@@ -1,3 +1,4 @@
+import { message } from "antdv-next";
 import { createApp, watch } from "vue";
 import App from "./App.vue";
 import { store } from "./store";
@@ -9,6 +10,9 @@ import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/overrides.css";
 import "virtual:uno.css";
+
+// Collapse bursts of toasts into a layered stack (latest on top) instead of a tall column.
+message.config({ stack: { threshold: 2 } });
 
 watch(
   () => store.settings?.theme,
