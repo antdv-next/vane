@@ -1,33 +1,98 @@
 <div align="center">
-  <img src="docs/logo.svg" width="120" height="120" alt="Antdv Next X-Chat 标志" />
+  <img src="docs/logo.svg" width="96" height="96" alt="Antdv Next X-Chat 标志" />
   <h1>Antdv Next X-Chat</h1>
-  <p>在同一个工作台使用本机的编程 Agent。</p>
-  <p><a href="./README.md">English</a> · 简体中文</p>
+  <p><strong>本地优先的多 Agent 编程工作台，每一步清晰可见。</strong></p>
+  <p><a href="./README.md">English</a> · <strong>简体中文</strong></p>
   <p>
     <a href="https://github.com/antdv-next/x-chat"><img src="https://img.shields.io/badge/GitHub-antdv--next%2Fx--chat-181717?logo=github" alt="antdv-next/x-chat" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/antdv-next/x-chat" alt="MIT 许可证" /></a>
   </p>
+  <p>
+    <a href="#-功能特性">功能特性</a> ·
+    <a href="#-界面预览">界面预览</a> ·
+    <a href="#-快速开始">快速开始</a> ·
+    <a href="#架构">架构</a> ·
+    <a href="#-开发">开发</a> ·
+    <a href="#参与贡献">参与贡献</a>
+  </p>
 </div>
 
-X-Chat 是一个本地优先的桌面与 Web 工作台。它通过 [Agent Client Protocol（ACP）](https://agentclientprotocol.com) 连接本机已安装的 Claude Code、Codex、Antigravity、OpenCode、Grok Build、Command Code、Pi、Oh My Pi，也支持自定义编程 Agent。
+**Antdv Next X-Chat** 是一个本地优先的桌面与 Web 编程工作台，通过 [Agent Client Protocol（ACP）](https://agentclientprotocol.com) 连接本机已安装的 **Claude Code**、**Codex**、**Qoder**、**Antigravity**、**OpenCode**、**Grok Build**、**Command Code**、**Pi**、**Oh My Pi** 以及自定义编程 Agent。
 
 <p align="center">
-  <img src="docs/screenshots/hero-light.png" alt="对话中的执行计划、工具调用和代码输出" width="88%" />
+  <img src="docs/screenshots/hero-dark-zh.png" alt="Antdv Next X-Chat 本地多 Agent 桌面工作台" width="96%" />
 </p>
 
 ## ✨ 功能特性
 
-- **在一个工作台使用多个 Agent。** 每个会话绑定一个工作目录。可按 Agent 的能力使用斜杠命令、选择模型和思考级别、添加图片附件。
-- **在输入框上方处理权限请求。** 可逐次确认、自动批准或授予完整访问权限。权限模式通过 ACP 实时同步给 Agent。
-- **实时查看并恢复会话。** 思考过程、计划、工具调用、差异和终端输出会流式显示。对话保存在本地，支持恢复的 Agent 可通过 `session/load` 继续会话。
-- **Bot 角色与协作空间（Space）。** 可创建带独立 `SOUL.md` / `MEMORY.md` 的 Bot 角色，并组建多 Bot 协作空间，支持 `@` 提及、任务派发、`space_wake` 交接，以及分片分页会话存储。
-- **对话旁边就是编辑器、搜索和终端。** 文件树使用 Catppuccin 图标，支持工作区全文搜索、CodeMirror 6 编辑（支持停靠或独立代码窗口）与内置终端，按 `⌘S` 或 `Ctrl+S` 保存文件。
-- **同一份程序支持桌面和浏览器。** 应用内置前端和 sidecar，从 Dock 启动时也会读取登录 Shell 环境以查找命令。运行 `x-chat serve` 即可在局域网的浏览器中打开同一套界面。
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🧭 按项目聚合 · 多 Agent 同屏并行</h3>
+      <p>会话按本地项目目录分组，支持多个 ACP Agent 同时协作。支持对话中途热切换 Agent、斜杠命令、模型与深度思考档位切换、图片附件，以及通过 <code>session/load</code> 恢复本地历史会话。</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🔍 结构化操作链 · 行级内联 Diff</h3>
+      <p>告别终端黑盒日志。思考过程、执行计划、工具调用、终端输出与行级代码 Diff 快照均以结构化卡片实时流式展开，关键改动一眼可审。</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🛡️ 细粒度实时权限控制</h3>
+      <p>工具权限确认条直接呈现在输入框上方，随时在<strong>每次确认</strong>、<strong>自动批准</strong>与<strong>完全访问</strong>之间切换，权限模式通过 ACP 实时同步给 Agent。</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🤖 Bot 角色与协作空间（Space）</h3>
+      <p>支持创建带独立 <code>SOUL.md</code> / <code>MEMORY.md</code> 的可复用 Bot 角色，并组建多 Bot 协作空间，支持 <code>@</code> 提及、任务派发、<code>space_wake</code> 交接与分片分页会话存储。</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🗂️ 侧边代码工作区 & Git Worktree</h3>
+      <p>集成 Catppuccin 图标文件树、工作区全文搜索、CodeMirror 6 编辑器（停靠或独立窗口，<code>⌘S</code>/<code>Ctrl+S</code> 保存）与内置终端；支持一键创建隔离 <strong>Git Worktree</strong> 并审查、合并或清理。</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🖥️ 单二进制兼顾桌面端与浏览器</h3>
+      <p>应用内置前端与 Node.js sidecar，从 Dock 启动也能读取登录 Shell 环境；运行 <code>x-chat serve</code> 即可在局域网浏览器中打开完全一致的界面。</p>
+    </td>
+  </tr>
+</table>
 
-<p align="center">
-  <img src="docs/screenshots/permission-dark.png" alt="深色主题下输入框上方的工具权限请求" width="49%" />
-  <img src="docs/screenshots/workspace-light.png" alt="并排显示的文件树、编辑器和对话" width="49%" />
-</p>
+## 📸 界面预览
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/trace-diff-dark-zh.png" alt="结构化操作链与内联代码 Diff 快照" width="100%" />
+      <br />
+      <sub><strong>结构化操作链与内联 Diff</strong> — 搜索、改码、单测执行与代码变更行级可查。</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/agent-picker-dark.png" alt="会话内热切换 Agent 的 Agent 与模型选择器，左侧为 Agent 导轨，右侧为模型列表" width="100%" />
+      <br />
+      <sub><strong>同会话热切换本地 Agent</strong> — 一个选择器在 Claude Code、Codex、Qoder 等本地 Agent 间交接上下文（真实截图，演示数据）。</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+  <summary>展开更多截图（工具权限确认条 & 并排代码工作区）</summary>
+  <br />
+  <table>
+    <tr>
+      <td width="50%" align="center">
+        <img src="docs/screenshots/permission-dark.png" alt="深色主题下输入框上方的工具权限请求" width="100%" />
+        <br />
+        <sub><strong>实时权限控制</strong> — 工具审批条直接浮现在输入台上方。</sub>
+      </td>
+      <td width="50%" align="center">
+        <img src="docs/screenshots/workspace-light.png" alt="并排显示的文件树、编辑器和对话" width="100%" />
+        <br />
+        <sub><strong>集成代码工作区</strong> — 文件树、CodeMirror 6 编辑器与对话并排协作。</sub>
+      </td>
+    </tr>
+  </table>
+</details>
 
 ## 📦 快速开始
 
@@ -52,18 +117,26 @@ x-chat serve -pair -remote-url https://mac.example.com  # 用自有域名做端�
 
 ## 架构
 
-Go 宿主负责桌面窗口、会话、数据存储和 Node.js sidecar 的生命周期。sidecar 将 [acp-hub](https://github.com/CarlOpenLab/acp-hub) 打包为一个嵌入二进制的 `.mjs` 文件。运行时，宿主将该文件释放到缓存目录，通过标准输入输出交换 NDJSON。ACP 握手、会话事件和权限请求由 sidecar 处理，同一 Agent 的多个会话共享一个子进程。
-
-```text
-Vue 界面  ⇄  Go 宿主（mygo）  ⇄  Node.js sidecar（acp-hub）  ⇄  编程 Agent
-           Host API + push      标准输入输出上的 NDJSON         标准输入输出上的 ACP
+```mermaid
+flowchart LR
+  UI["Vue 3 前端<br/>(Antdv Next + Antdv X)"] <-->|"桌面端: Host.*<br/>Web 端: HTTP + SSE"| Host["Go 宿主<br/>(mygo)"]
+  Host <-->|"stdio NDJSON"| Sidecar["Node.js Sidecar<br/>(acp-hub)"]
+  Sidecar <-->|"stdio ACP"| Agents["本地编程 Agent<br/>(Claude Code, Codex, Qoder, ...)"]
 ```
 
-桌面界面调用 `Host.*`。在 `serve` 模式下，界面调用 `POST /api/call/<Method>`，并通过 `GET /api/push` 的 SSE 流接收 `push` 事件。`web/src/api.ts` 选择传输方式，`web/src/transcript.ts` 使用同一个 reducer 处理存档回放与实时事件。
+- **Go 宿主（`mygo`）**负责桌面窗口、会话存储、HTTP/SSE 服务与 Node.js sidecar 生命周期。
+- **Node.js Sidecar** 将 [acp-hub](https://github.com/CarlOpenLab/acp-hub) 打包为单一内嵌 `.mjs` 文件，运行时释放至缓存目录，统一处理 ACP 握手、流式事件与权限请求，同一 Agent 的多个会话共享一个子进程。
+- **统一传输与归约**：`web/src/api.ts` 自动在桌面端 `Host.*` 与 Web 端 `POST /api/call/<Method>` + `GET /api/push`（SSE）之间切换，`web/src/transcript.ts` 用同一个 reducer 处理历史回放与实时事件。
 
 ## 配置与数据
 
-默认数据目录在 Linux 上是 `~/.config/x-chat`，在 macOS 上是 `~/Library/Application Support/x-chat`，在 Windows 上是 `%AppData%\x-chat`。可用 `X_CHAT_DATA` 指定其他目录。在 `serve` 模式下可用 `X_CHAT_TOKEN` 设置访问令牌，`-token` 和 `-no-auth` 优先。
+| 操作系统 | 默认数据目录 |
+| --- | --- |
+| **macOS** | `~/Library/Application Support/x-chat` |
+| **Linux** | `~/.config/x-chat` |
+| **Windows** | `%AppData%\x-chat` |
+
+可用 `X_CHAT_DATA` 指定其他数据目录；在 `serve` 模式下可用 `X_CHAT_TOKEN` 设置访问令牌，`-token` 和 `-no-auth` 优先。
 
 - `settings.json` 保存主题、发送快捷键、默认权限、最近使用的目录、默认 Agent、Node.js 路径，以及内置或自定义 Agent 的命令、参数和环境变量。可通过设置界面修改。
 - `index.json` 和 `conversations/<id>.json` 保存本地会话。写入采用原子操作，落盘前会合并流式增量、工具更新、计划和权限结果。

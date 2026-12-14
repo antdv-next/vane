@@ -1,33 +1,100 @@
 <div align="center">
-  <img src="docs/logo.svg" width="120" height="120" alt="Antdv Next X-Chat logo" />
+  <img src="docs/logo.svg" width="96" height="96" alt="Antdv Next X-Chat logo" />
   <h1>Antdv Next X-Chat</h1>
-  <p>One workspace for the coding agents on your machine.</p>
-  <p>English · <a href="./README.zh-CN.md">简体中文</a></p>
+  <p><strong>A local-first multi-agent coding workbench — every step visible.</strong></p>
+  <p><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a></p>
   <p>
     <a href="https://github.com/antdv-next/x-chat"><img src="https://img.shields.io/badge/GitHub-antdv--next%2Fx--chat-181717?logo=github" alt="antdv-next/x-chat" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/antdv-next/x-chat" alt="MIT License" /></a>
   </p>
+  <p>
+    <a href="#-features">Features</a> ·
+    <a href="#-showcase">Showcase</a> ·
+    <a href="#-quick-start">Quick Start</a> ·
+    <a href="#architecture">Architecture</a> ·
+    <a href="#-development">Development</a> ·
+    <a href="#contributing">Contributing</a>
+  </p>
 </div>
 
-X-Chat is a local-first desktop and web workbench for Claude Code, Codex, Antigravity, OpenCode, Grok Build, Command Code, Pi, Oh My Pi, and custom coding agents. It connects to the agents you already have installed through the [Agent Client Protocol (ACP)](https://agentclientprotocol.com).
+**Antdv Next X-Chat** is a local-first desktop and web workbench for **Claude Code**, **Codex**, **Qoder**, **Antigravity**, **OpenCode**, **Grok Build**, **Command Code**, **Pi**, **Oh My Pi**, and custom coding agents — connecting to the agents already installed on your machine via the [Agent Client Protocol (ACP)](https://agentclientprotocol.com).
 
 <p align="center">
-  <img src="docs/screenshots/hero-light.png" alt="Conversation showing an execution plan, tool calls, and code output" width="88%" />
+  <img src="docs/screenshots/hero-dark-en.png" alt="Antdv Next X-Chat — local-first multi-agent desktop workbench" width="96%" />
+  <br />
+  <sub><em>Note: English screenshots are localized previews; the app UI is currently in Chinese. The agent picker screenshot in the showcase is a real capture, with demo data.</em></sub>
 </p>
 
 ## ✨ Features
 
-- **Multiple agents in one workspace.** Each conversation has a working directory. Use slash commands, choose models and thinking levels, and attach images where the agent supports them.
-- **Permission controls next to the composer.** Respond to tool requests as they arrive, or switch between asking each time, auto-approval, and full access. Permission modes sync to the agent over ACP.
-- **Live, resumable conversations.** Plans, thinking, tool calls, diffs, and terminal output stream into the transcript. Conversations are saved locally and resume through `session/load` when the agent supports it.
-- **Bots & Collaboration Spaces.** Create reusable Bot personas (`SOUL.md` / `MEMORY.md`) and multi-bot Collaboration Spaces with `@` mentions, task dispatch, `space_wake` handoffs, and sharded/paged transcripts.
-- **Editor, search, and terminal side by side.** Browse the file tree with Catppuccin icons, search across workspace files, edit in CodeMirror 6 (docked or detached window), and run a terminal next to the conversation. Save with `⌘S` or `Ctrl+S`.
-- **Desktop and browser from one binary.** The frontend and sidecar ship with the app. X-Chat reads the login shell environment to find tools even when opened from the Dock. Use `x-chat serve` to open the same UI from a browser on your LAN.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🧭 Project-Grouped Multi-Agent Sessions</h3>
+      <p>Organize conversations by local repository and run multiple ACP agents side by side. Hot-switch agents mid-conversation, use slash commands, pick models and thinking levels, attach images, and resume saved threads via <code>session/load</code>.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🔍 Transparent Execution Trace & Inline Diffs</h3>
+      <p>Watch reasoning steps, execution plans, tool calls, terminal output, and line-level code diff snapshots stream directly into a structured, inspectable transcript.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🛡️ Real-Time Permission Controls</h3>
+      <p>Approve or deny tool requests right above the composer as they arrive, or switch between <strong>Ask every time</strong>, <strong>Auto-approve</strong>, and <strong>Full access</strong> — synced live to the agent over ACP.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🤖 Bots & Collaboration Spaces</h3>
+      <p>Build reusable Bot personas backed by <code>SOUL.md</code> and <code>MEMORY.md</code>, and coordinate multi-bot Collaboration Spaces with <code>@</code> mentions, task dispatch, <code>space_wake</code> handoffs, and sharded/paged transcripts.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🗂️ Built-In IDE Pane & Git Worktrees</h3>
+      <p>Browse files with Catppuccin icons, search across the repo, edit in CodeMirror 6 (docked or detached window, <code>⌘S</code>/<code>Ctrl+S</code>), run an integrated terminal, and spin up isolated <strong>Git Worktrees</strong> with one-click merge, squash, or cleanup.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🖥️ Desktop & Browser from One Binary</h3>
+      <p>Ships with the Vue frontend and Node.js sidecar embedded in one Go binary. Reads your login shell environment even when opened from the Dock, and serves the same UI on your LAN via <code>x-chat serve</code>.</p>
+    </td>
+  </tr>
+</table>
 
-<p align="center">
-  <img src="docs/screenshots/permission-dark.png" alt="Tool permission request above the composer in dark mode" width="49%" />
-  <img src="docs/screenshots/workspace-light.png" alt="File tree, editor, and conversation in the workspace" width="49%" />
-</p>
+## 📸 Showcase
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/trace-diff-dark-en.png" alt="Structured operation chain and inline code diff" width="100%" />
+      <br />
+      <sub><strong>Structured Operation Chain & Inline Diff</strong> — Every search, edit, test run, and diff line is auditable at a glance.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/agent-picker-dark.png" alt="Agent and model picker, used to switch agents inside a running conversation" width="100%" />
+      <br />
+      <sub><strong>Mid-Conversation Agent Hot-Switch</strong> — Hand off between Claude Code, Codex, Qoder, and custom ACP agents from one picker (real capture).</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+  <summary>More screenshots (Permission Prompt & Side-by-Side Workspace)</summary>
+  <br />
+  <table>
+    <tr>
+      <td width="50%" align="center">
+        <img src="docs/screenshots/permission-dark.png" alt="Tool permission request above the composer in dark mode" width="100%" />
+        <br />
+        <sub><strong>Permission Controls</strong> — Inline tool approval above the composer.</sub>
+      </td>
+      <td width="50%" align="center">
+        <img src="docs/screenshots/workspace-light.png" alt="File tree, editor, and conversation in the workspace" width="100%" />
+        <br />
+        <sub><strong>Integrated Workspace</strong> — File tree, CodeMirror 6 editor, and conversation side by side.</sub>
+      </td>
+    </tr>
+  </table>
+</details>
 
 ## 📦 Quick start
 
@@ -52,18 +119,26 @@ The workspace file tree supports right-click actions to create, rename, and dele
 
 ## Architecture
 
-The Go host runs the desktop window, manages sessions and storage, and starts the Node.js sidecar. The sidecar bundles [acp-hub](https://github.com/CarlOpenLab/acp-hub) into a single `.mjs` file embedded in the binary. At runtime the host extracts it to the cache directory and exchanges NDJSON with it over stdio. The sidecar handles ACP handshakes, session events, and permission requests, and shares one child process per agent across conversations.
-
-```text
-Vue UI  ⇄  Go host (mygo)  ⇄  Node.js sidecar (acp-hub)  ⇄  coding agents
-          Host API + push     NDJSON over stdio           ACP over stdio
+```mermaid
+flowchart LR
+  UI["Vue 3 UI<br/>(Antdv Next + Antdv X)"] <-->|"Desktop: Host.*<br/>Web: HTTP + SSE"| Host["Go Host<br/>(mygo)"]
+  Host <-->|"NDJSON over stdio"| Sidecar["Node.js Sidecar<br/>(acp-hub)"]
+  Sidecar <-->|"ACP over stdio"| Agents["Local Coding Agents<br/>(Claude Code, Codex, Qoder, ...)"]
 ```
 
-In the desktop app the UI calls `Host.*`. In `serve` mode it calls `POST /api/call/<Method>` and receives `push` events over `GET /api/push` via SSE. `web/src/api.ts` selects the transport, and `web/src/transcript.ts` uses the same reducer for saved and live events.
+- **Go Host (`mygo`)** runs the desktop window, manages sessions and storage, serves HTTP/SSE, and supervises the Node.js sidecar.
+- **Node.js Sidecar** bundles [acp-hub](https://github.com/CarlOpenLab/acp-hub) into a single embedded `.mjs` file extracted to cache at runtime, handling ACP handshakes, session events, and permission requests while sharing one child process per agent.
+- **Unified Transport & Reducer**: `web/src/api.ts` selects `Host.*` in desktop mode or `POST /api/call/<Method>` + `GET /api/push` (SSE) in `serve` mode, while `web/src/transcript.ts` replays saved and live events through the same reducer.
 
 ## Configuration and data
 
-The default data directory is `~/.config/x-chat` on Linux, `~/Library/Application Support/x-chat` on macOS, and `%AppData%\x-chat` on Windows. Set `X_CHAT_DATA` to use another directory. In `serve` mode, `X_CHAT_TOKEN` sets the access token unless `-token` or `-no-auth` overrides it.
+| Platform | Default Data Directory |
+| --- | --- |
+| **macOS** | `~/Library/Application Support/x-chat` |
+| **Linux** | `~/.config/x-chat` |
+| **Windows** | `%AppData%\x-chat` |
+
+Set `X_CHAT_DATA` to override the data directory. In `serve` mode, `X_CHAT_TOKEN` sets the access token unless `-token` or `-no-auth` overrides it.
 
 - `settings.json` stores theme, send key, permission defaults, recent folders, default agent, the Node.js path, and built-in or custom agent commands, arguments, and environment variables. Edit these in Settings.
 - `index.json` and `conversations/<id>.json` store local conversations. Writes are atomic and compact streaming deltas, tool updates, plans, and permission results before saving.
