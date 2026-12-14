@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.18
+
+### English
+
+- Fixes: a turn's action row (copy, retry and friends) now only appears while hovering the agent bubble, not the user bubble; the operation chain summary stays folded by default even during a live turn, and only opens when clicked.
+
+### 简体中文
+
+- 修复：回合操作行（复制、重试等）只在悬浮 agent 气泡时出现，悬浮用户气泡不再带出；操作链摘要即使在回合进行中也默认折叠，仅在点击后展开。
+
 ## 0.0.17
 
 ### English
