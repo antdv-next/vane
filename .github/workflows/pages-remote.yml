@@ -1,9 +1,10 @@
-name: Deploy Web Workbench (GitHub Pages)
+name: Deploy Site & Web Console (GitHub Pages)
 
 on:
   push:
     branches: ["main"]
     paths:
+      - "site/**"
       - "web/**"
       - "vite.config.ts"
       - "uno.config.ts"
@@ -23,7 +24,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build web
+    name: Build site & web console
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -37,13 +38,22 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec vite build
-      - run: touch internal/webdist/dist/.nojekyll
+
+      - name: Assemble Pages bundle
+        run: |
+          rm -rf .pages-dist
+          mkdir -p .pages-dist/app
+          cp -R site/. .pages-dist/
+          rm -f .pages-dist/README.md
+          cp -R internal/webdist/dist/. .pages-dist/app/
+          rm -f .pages-dist/app/.gitkeep
+          touch .pages-dist/.nojekyll
 
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: internal/webdist/dist
+          path: .pages-dist
 
   deploy:
     name: Deploy to GitHub Pages

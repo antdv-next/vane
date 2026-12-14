@@ -18,5 +18,6 @@ cd site && python3 -m http.server 4399   # or any static file server
 - **GitHub stats**: star count and latest release tag are fetched from the public
   GitHub API (cached for an hour); the static fallbacks stay if the request fails.
 
-> Note: the GitHub Pages root (`antdv-next.github.io/x-chat`) currently serves the
-> remote web workbench, so deploying this page there needs a routing decision first.
+## Deployment (GitHub Pages)
+
+`.github/workflows/pages-remote.yml` publishes this landing page at the GitHub Pages root (`https://antdv-next.github.io/x-chat/`) and places the Vue remote web console at `/app/` (`https://antdv-next.github.io/x-chat/app/`). Legacy `?pair=`, `?data=`, `?host=`, and `?conv=` links arriving at the root are redirected to `./app/` before first paint.

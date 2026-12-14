@@ -109,7 +109,7 @@ x-chat serve -no-auth                                 # local development
 x-chat serve -pair -remote-url https://mac.example.com  # E2EE remote pairing on your own domain
 ```
 
-Pairing links and approval notifications open the hosted client at `https://antdv-next.github.io/x-chat`. In **Custom / Tailscale** mode they follow your own address instead, and any domain you enter beside the pairing QR under **Settings → Remote Control** (or `-remote-webapp-url`, `X_CHAT_WEBAPP_URL`) wins outright — the app ships in the remote listener, so a reverse proxy to it needs no extra hosting.
+Pairing links and approval notifications open the hosted web console at `https://antdv-next.github.io/x-chat/app` (while `https://antdv-next.github.io/x-chat/` hosts the project landing page and redirects legacy `?pair=` / `?host=` links automatically). In **Custom / Tailscale** mode they follow your own address instead, and any domain you enter beside the pairing QR under **Settings → Remote Control** (or `-remote-webapp-url`, `X_CHAT_WEBAPP_URL`) wins outright — the app ships in the remote listener, so a reverse proxy to it needs no extra hosting.
 
 ## Git Worktrees
 

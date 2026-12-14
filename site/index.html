@@ -4,6 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <script>
+    // Preserve v0.0.19 QR pairing & webhook deep links (?pair= / ?data= / ?host= / ?conv=).
+    (function () {
+      if (!location.search) return;
+      var q = new URLSearchParams(location.search);
+      if (q.has('pair') || q.has('data') || q.has('host') || q.has('conv')) {
+        var base = location.pathname.replace(/\/index\.html$/, '').replace(/\/?$/, '/');
+        location.replace(base + 'app/' + location.search + location.hash);
+      }
+    })();
     // Resolve language before first paint so the wrong copy never flashes.
     (function () {
       var stored = null;
@@ -101,14 +110,19 @@
         <a href="#start" data-nav="start"><span data-l="en">Start</span><span data-l="zh">开始</span></a>
       </nav>
       <div class="nav-actions">
+        <a class="nav-console" href="./app/">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span data-l="en">Web Console</span><span data-l="zh">远程工作台</span>
+          <svg class="i i-xs" aria-hidden="true"><use href="#i-arrow-ur"/></svg>
+        </a>
         <button class="icon-btn lang-toggle" type="button" id="lang-toggle">
           <svg class="i i-sm" aria-hidden="true"><use href="#i-lang"/></svg>
           <span data-l="en" aria-hidden="true">中文</span><span data-l="zh" aria-hidden="true">EN</span>
           <span class="sr-only" data-l="en">切换到中文</span><span class="sr-only" data-l="zh">Switch to English</span>
         </button>
-        <a class="btn btn-ghost btn-sm" href="https://github.com/antdv-next/x-chat" rel="noopener">
+        <a class="btn btn-ghost btn-sm nav-gh" href="https://github.com/antdv-next/x-chat" rel="noopener" aria-label="GitHub">
           <svg class="i i-sm" aria-hidden="true"><use href="#i-github"/></svg>
-          <span>GitHub</span>
+          <span class="nav-gh-label">GitHub</span>
           <span class="star-count" data-stars hidden></span>
         </a>
       </div>
@@ -939,6 +953,7 @@ pnpm serve   <span class="c"># browser UI on :4311</span></code></pre>
         <span>Antdv Next X-Chat</span>
       </div>
       <nav class="footer-links" aria-label="Footer">
+        <a href="./app/"><span data-l="en">Web Console</span><span data-l="zh">远程工作台</span></a>
         <a href="https://github.com/antdv-next/x-chat" rel="noopener">GitHub</a>
         <a href="https://github.com/antdv-next/x-chat/blob/main/CHANGELOG.md" rel="noopener"><span data-l="en">Changelog</span><span data-l="zh">更新日志</span></a>
         <a href="https://github.com/antdv-next/x-chat/issues" rel="noopener"><span data-l="en">Issues</span><span data-l="zh">反馈问题</span></a>

@@ -32,7 +32,7 @@ import (
 
 const (
 	defaultRemoteListenAddr = "0.0.0.0:4319"
-	defaultRemoteWebAppURL  = "https://antdv-next.github.io/x-chat"
+	defaultRemoteWebAppURL  = "https://antdv-next.github.io/x-chat/app"
 	remotePairTTL           = 5 * time.Minute
 	remotePairMaxFailures   = 5
 	remotePairBlockDuration = time.Minute
