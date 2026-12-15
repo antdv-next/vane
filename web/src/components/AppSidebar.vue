@@ -22,8 +22,6 @@ import {
   botById,
   deleteSpace,
   deleteSpaceSession,
-  globalNotifCount,
-  globalPendingCount,
   hasTrafficLights,
   hideProjectDir,
   isArchived,
@@ -56,7 +54,6 @@ import {
   spaceOutcomeOf,
   store,
   switchToRemoteHost,
-  toggleNotifPanel,
   type NavMode,
   type ProjectSort,
 } from "../store";
@@ -65,6 +62,7 @@ import type { Meta, Space, SpaceSession } from "../types";
 import BotAvatar from "./BotAvatar.vue";
 import CommandMenu, { type CommandMenuItem } from "./CommandMenu.vue";
 import ForkIcon from "./ForkIcon.vue";
+import NotifBell from "./NotifBell.vue";
 import ProjectDialog from "./ProjectDialog.vue";
 import ProviderIcon from "./ProviderIcon.vue";
 import RemoteHostSwitcher from "./RemoteHostSwitcher.vue";
@@ -2590,6 +2588,8 @@ watch(
           </Button>
         </Tooltip>
 
+        <NotifBell />
+
         <Tooltip :title="showArchived ? '返回对话' : '归档'" :mouse-enter-delay="0.3">
           <Button
             type="text"
@@ -2853,6 +2853,8 @@ watch(
           </Button>
         </Tooltip>
 
+        <NotifBell />
+
         <Tooltip :title="showArchivedBots ? '返回 Bot' : '归档'" :mouse-enter-delay="0.3">
           <Button
             type="text"
@@ -2992,6 +2994,8 @@ watch(
             <Icon icon="lucide:search" :width="15" :height="15" />
           </Button>
         </Tooltip>
+
+        <NotifBell />
 
         <Tooltip :title="showArchivedSpaces ? '返回协作空间' : '归档'" :mouse-enter-delay="0.3">
           <Button
@@ -3376,46 +3380,6 @@ watch(
           </button>
         </Dropdown>
         <input id="avatar-file-input" type="file" accept="image/*" hidden @change="onAvatarPick" />
-
-        <Tooltip
-          v-if="store.settings?.notifyInApp !== false"
-          :title="
-            globalPendingCount > 0
-              ? `通知中心 · ${globalPendingCount} 项待审批`
-              : globalNotifCount > 0
-                ? `通知中心 · ${globalNotifCount} 条未读`
-                : '通知中心'
-          "
-          :mouse-enter-delay="0.35"
-        >
-          <button
-            type="button"
-            class="relative inline-grid place-items-center w-7 h-7 rounded-[8px] border border-solid bg-transparent cursor-pointer transition-all duration-140 ease-xc active:scale-[0.94] p-0"
-            :class="
-              store.notifPanelOpen
-                ? 'bg-active border-line-strong text-ink'
-                : globalPendingCount > 0
-                  ? 'border-transparent text-warn hover:bg-warn-soft hover:border-line'
-                  : 'border-transparent text-ink-3 hover:bg-hover hover:border-line hover:text-ink'
-            "
-            aria-label="通知中心"
-            :aria-pressed="store.notifPanelOpen"
-            @click="toggleNotifPanel()"
-          >
-            <Icon :icon="globalPendingCount > 0 ? 'lucide:bell-ring' : 'lucide:bell'" :width="15" :height="15" />
-            <span
-              v-if="globalNotifCount > 0"
-              class="absolute -top-[2px] -right-[2px] min-w-[14px] h-[14px] px-[3px] rounded-full text-[9.5px] font-mono leading-[14px] text-center fw-600"
-              :class="
-                globalPendingCount > 0
-                  ? 'bg-warn text-ink-inv'
-                  : 'bg-ink-solid text-ink-inv'
-              "
-            >
-              {{ globalNotifCount > 99 ? "99+" : globalNotifCount }}
-            </span>
-          </button>
-        </Tooltip>
 
         <span class="flex-1" />
 
