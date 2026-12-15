@@ -100,10 +100,9 @@
         <img src="assets/logo.svg" width="24" height="24" alt="">
         <span>X-Chat</span>
       </a>
-      <span class="nav-tag" aria-hidden="true">ACP · LOCAL-FIRST</span>
       <nav class="nav-links" aria-label="Primary">
         <a href="#agents" data-nav="agents"><span data-l="en">Agents</span><span data-l="zh">Agents</span></a>
-        <a href="#demo" data-nav="demo"><span data-l="en">Trace</span><span data-l="zh">操作链</span></a>
+        <a href="#demo" data-nav="demo"><span data-l="en">Trace</span><span data-l="zh">演示</span></a>
         <a href="#features" data-nav="features"><span data-l="en">Capabilities</span><span data-l="zh">能力</span></a>
         <a href="#gallery" data-nav="gallery"><span data-l="en">Interface</span><span data-l="zh">界面</span></a>
         <a href="#architecture" data-nav="architecture"><span data-l="en">Architecture</span><span data-l="zh">架构</span></a>
@@ -115,15 +114,11 @@
           <span data-l="en">Web Console</span><span data-l="zh">远程工作台</span>
           <svg class="i i-xs" aria-hidden="true"><use href="#i-arrow-ur"/></svg>
         </a>
-        <button class="icon-btn lang-toggle" type="button" id="lang-toggle">
+        <button class="icon-btn icon-only lang-toggle" type="button" id="lang-toggle" title="Switch language / 切换语言" aria-label="Switch language">
           <svg class="i i-sm" aria-hidden="true"><use href="#i-lang"/></svg>
-          <span data-l="en" aria-hidden="true">中文</span><span data-l="zh" aria-hidden="true">EN</span>
-          <span class="sr-only" data-l="en">切换到中文</span><span class="sr-only" data-l="zh">Switch to English</span>
         </button>
-        <a class="btn btn-ghost btn-sm nav-gh" href="https://github.com/antdv-next/x-chat" rel="noopener" aria-label="GitHub">
+        <a class="icon-btn icon-only nav-gh" href="https://github.com/antdv-next/x-chat" rel="noopener" title="GitHub" aria-label="GitHub">
           <svg class="i i-sm" aria-hidden="true"><use href="#i-github"/></svg>
-          <span class="nav-gh-label">GitHub</span>
-          <span class="star-count" data-stars hidden></span>
         </a>
       </div>
     </div>
@@ -143,10 +138,7 @@
       <div class="spec-strip">
         <div class="spec-cell">
           <span class="spec-idx">00</span>
-          <span data-l="en">MULTI-AGENT WORKBENCH</span><span data-l="zh">多 AGENT 编程工作台</span>
-        </div>
-        <div class="spec-cell spec-cell-mid">
-          <span>PROTOCOL: ACP / STDIO</span>
+          <span>ACP · LOCAL-FIRST</span>
         </div>
         <a class="spec-cell spec-cell-link" href="https://github.com/antdv-next/x-chat/releases/latest" rel="noopener">
           <span class="status-dot" aria-hidden="true"></span>
@@ -171,12 +163,10 @@
 
         <div class="hero-meta">
           <p class="lede" data-l="en">
-            Bring Claude Code, Codex and any local ACP agent into one workbench —
-            thoughts, tool calls and line-level diffs laid bare, with you on the trigger.
+            One workbench for every local ACP agent — live thoughts, tools and diffs, with you on the trigger.
           </p>
           <p class="lede" data-l="zh">
-            把你本机的 Claude Code、Codex 与任意 ACP Agent 收进同一个工作台——
-            思考、工具调用与行级 Diff 实时可见，关键时刻由你拍板。
+            一个工作台直连本机所有 ACP Agent——思考、工具与 Diff 实时可审，关键时刻由你拍板。
           </p>
 
           <div class="cta-row">
@@ -194,7 +184,7 @@
           <ul class="hero-specs" role="list">
             <li>macOS · Windows · Linux</li>
             <li><span data-l="en">MIT License</span><span data-l="zh">MIT 协议</span></li>
-            <li><span data-l="en">Zero cloud · Plain JSON</span><span data-l="zh">不上云 · 本地 JSON</span></li>
+            <li><span data-l="en">Local JSON</span><span data-l="zh">本地 JSON</span></li>
           </ul>
         </div>
       </div>
@@ -233,8 +223,8 @@
             <span data-l="en">Bring the agents already on your machine.</span>
             <span data-l="zh">直接接入你已经在用的 Agent。</span>
           </h2>
-          <p class="band-sub" data-l="en">No vendor lock-in, no API keys to re-enter. If an ACP agent works in your terminal, it works in X-Chat.</p>
-          <p class="band-sub" data-l="zh">不绑定单一厂商，无需重复配置密钥。只要能在终端里跑的 ACP Agent，这里开箱即用。</p>
+          <p class="band-sub" data-l="en">No API keys to re-enter. Any terminal ACP agent works out of the box.</p>
+          <p class="band-sub" data-l="zh">免配密钥，终端里能跑的 ACP Agent 开箱即用。</p>
         </div>
       </div>
 
@@ -293,8 +283,8 @@
 
       <div class="agent-custom-bar">
         <svg class="i i-sm" aria-hidden="true"><use href="#i-terminal"/></svg>
-        <span data-l="en"><b>+ Any custom ACP agent</b> — register any local command &amp; stdio adapter in Settings.</span>
-        <span data-l="zh"><b>+ 任意自定义 ACP Agent</b> — 在设置里填入本机命令与参数即可接入。</span>
+        <span data-l="en"><b>+ Custom ACP agent</b> — register any local stdio command in Settings.</span>
+        <span data-l="zh"><b>+ 自定义 ACP Agent</b> — 设置中填入本机命令即可接入。</span>
         <a class="inline-link" href="https://agentclientprotocol.com" rel="noopener">
           <span>agentclientprotocol.com</span>
           <svg class="i i-xs" aria-hidden="true"><use href="#i-arrow-ur"/></svg>
@@ -314,8 +304,8 @@
             <span data-l="en">Watch the agent work.<br>Step in when it matters.</span>
             <span data-l="zh">看着 Agent 干活，<br>关键时刻由你拍板。</span>
           </h2>
-          <p class="band-sub" data-l="en">Click any step on the left to jump directly to that state — or approve the live permission prompt yourself.</p>
-          <p class="band-sub" data-l="zh">点击左侧任意阶段可立即定格查看——也可以亲自点击输入框上方的「允许一次」体验审批流。</p>
+          <p class="band-sub" data-l="en">Click a phase to scrub, or approve the live prompt.</p>
+          <p class="band-sub" data-l="zh">点击左侧切换阶段，或直接审批下方权限。</p>
         </div>
       </div>
 
@@ -326,8 +316,8 @@
               <span class="phase-num">01</span>
               <div class="phase-body">
                 <h3><span data-l="en">Plan &amp; operation chain</span><span data-l="zh">执行计划与操作链</span></h3>
-                <p data-l="en">Execution plans tick through pending, active and done while thoughts, searches and edits stream in as clean rows.</p>
-                <p data-l="zh">执行计划实时在待执行、进行中与已完成之间推进，思考、搜索与改码逐条清晰展开。</p>
+                <p data-l="en">Live plan progress with thoughts, searches and edits as clean rows.</p>
+                <p data-l="zh">计划进度实时推进，思考、搜索与改码逐条展开。</p>
               </div>
             </button>
           </li>
@@ -335,9 +325,9 @@
             <button type="button" class="phase-btn" data-phase="perm" data-jump="7">
               <span class="phase-num">02</span>
               <div class="phase-body">
-                <h3><span data-l="en">Permission deck above the composer</span><span data-l="zh">权限确认，就在输入框上方</span></h3>
-                <p data-l="en">An amber confirmation header wraps the composer seamlessly — allow once, allow for the session, or deny on the spot.</p>
-                <p data-l="zh">琥珀色审批栏与输入框一体化贴合，允许一次、本会话允许或拒绝，一步拍板。</p>
+                <h3><span data-l="en">Permission deck</span><span data-l="zh">权限确认栏</span></h3>
+                <p data-l="en">Amber approval bar docks above the composer — allow or deny inline.</p>
+                <p data-l="zh">琥珀色审批栏贴合输入框，允许或拒绝一步拍板。</p>
               </div>
             </button>
           </li>
@@ -345,9 +335,9 @@
             <button type="button" class="phase-btn" data-phase="diff" data-jump="10">
               <span class="phase-num">03</span>
               <div class="phase-body">
-                <h3><span data-l="en">Inline line-level diffs</span><span data-l="zh">行级内联 Diff 快照</span></h3>
-                <p data-l="en">Every file edit expands inline with exact additions and deletions, plus a changed-files summary at turn end.</p>
-                <p data-l="zh">每次改码都能行内查看红绿增删，回合结束汇总变更文件与总耗时，一眼可审。</p>
+                <h3><span data-l="en">Inline line-level diffs</span><span data-l="zh">行级内联 Diff</span></h3>
+                <p data-l="en">Every edit expands inline with a changed-files summary at turn end.</p>
+                <p data-l="zh">每次改码行内查看增删，回合结束自动汇总变更。</p>
               </div>
             </button>
           </li>
@@ -569,8 +559,8 @@
           <div class="cell-split">
             <div class="cell-copy">
               <h3><span data-l="en">Project-grouped, multi-agent sessions</span><span data-l="zh">按项目聚合，多 Agent 并行</span></h3>
-              <p data-l="en">Chats stay organized under their local repository. Hot-switch agents mid-conversation, pick models and thinking levels, attach images, use slash commands and resume saved threads.</p>
-              <p data-l="zh">会话归在所属本地仓库下。对话中途热切换 Agent，切换模型与深度思考档位，支持图片附件、斜杠命令，随时恢复历史会话。</p>
+              <p data-l="en">Grouped by local repo. Hot-switch agents, models and thinking levels mid-chat.</p>
+              <p data-l="zh">会话按本地仓库归类，对话中途热切换 Agent 与模型档位。</p>
             </div>
             <div class="viz viz-switch" id="viz-switch">
               <div class="rail" role="tablist" aria-label="Agent switcher preview">
@@ -598,8 +588,8 @@
           </div>
           <div class="cell-copy">
             <h3><span data-l="en">Real-time permission control</span><span data-l="zh">实时权限控制</span></h3>
-            <p data-l="en">Pick how much rope the agent gets — synced live to the running session over ACP.</p>
-            <p data-l="zh">给 Agent 放多少权，由你决定——通过 ACP 实时同步到当前会话。</p>
+            <p data-l="en">Switch approval strictness live over ACP.</p>
+            <p data-l="zh">通过 ACP 实时切换审批严格度，随时收放权限。</p>
           </div>
           <div class="viz perm-instrument">
             <fieldset class="seg">
@@ -625,8 +615,8 @@
           </div>
           <div class="cell-copy">
             <h3><span data-l="en">Bots &amp; collaboration spaces</span><span data-l="zh">Bot 角色与协作空间</span></h3>
-            <p data-l="en">Reusable personas backed by <code>SOUL.md</code> &amp; <code>MEMORY.md</code>, persistent scheduled jobs, and multi-bot spaces with <code>@</code> mentions and handoffs.</p>
-            <p data-l="zh">自带 <code>SOUL.md</code> 与 <code>MEMORY.md</code> 的可复用角色，支持定时调度任务；多 Bot 空间支持 <code>@</code> 提及与接力交接。</p>
+            <p data-l="en">Reusable <code>SOUL.md</code> personas, cron jobs, and multi-bot <code>@</code> handoffs.</p>
+            <p data-l="zh">用 <code>SOUL.md</code> 定义可复用角色，支持定时任务与多 Bot <code>@</code> 协作。</p>
           </div>
           <div class="viz viz-space" aria-hidden="true">
             <div class="sp-msg"><span class="sp-av">P</span><span><em>@reviewer</em> <span data-l="en">audit the lock TTL</span><span data-l="zh">看下锁的 TTL</span></span></div>
@@ -643,8 +633,8 @@
           </div>
           <div class="cell-copy">
             <h3><span data-l="en">IDE pane &amp; Git worktrees</span><span data-l="zh">内置代码区与 Git Worktree</span></h3>
-            <p data-l="en">Catppuccin file tree, repo search, CodeMirror 6 and xterm.js terminal — plus isolated Git worktrees with one-click merge, squash or cleanup.</p>
-            <p data-l="zh">Catppuccin 文件树、全文搜索、CodeMirror 6 与内置终端；一键创建隔离 Worktree，审查后合并、压缩或清理。</p>
+            <p data-l="en">Built-in file tree, CodeMirror 6, terminal and one-click Git worktrees.</p>
+            <p data-l="zh">内置文件树、CodeMirror 6、终端与隔离 Git Worktree 一键合并。</p>
           </div>
           <svg class="viz viz-git" viewBox="0 0 300 88" aria-hidden="true">
             <path class="g-main" d="M8 62 H292"/>
@@ -667,9 +657,9 @@
             <span class="cell-tag">E2EE · ZERO-SERVER</span>
           </div>
           <div class="cell-copy">
-            <h3><span data-l="en">End-to-end encrypted remote</span><span data-l="zh">端到端加密的远程控制</span></h3>
-            <p data-l="en">Scan a QR code to pair your phone and approve tool calls from anywhere — over LAN, Tailscale or your own domain.</p>
-            <p data-l="zh">手机扫码配对，人在外面也能审批工具请求——支持局域网、Tailscale 或自有域名。</p>
+            <h3><span data-l="en">End-to-end encrypted remote</span><span data-l="zh">端到端加密远程控制</span></h3>
+            <p data-l="en">Scan a QR code to approve tool calls from your phone over LAN or Tailscale.</p>
+            <p data-l="zh">手机扫码配对，随时远程审批工具调用，支持局域网与 Tailscale。</p>
           </div>
           <div class="viz viz-pair" aria-hidden="true">
             <!-- Crisp vector QR mark (zero blurry gradients) -->
@@ -694,8 +684,8 @@
           <div class="cell-split cell-split-wide">
             <div class="cell-copy">
               <h3><span data-l="en">Desktop and browser, from one binary</span><span data-l="zh">一个二进制，桌面浏览器通吃</span></h3>
-              <p data-l="en">The Vue 3 UI and Node.js sidecar ship embedded inside a single Go binary. It inherits your login-shell environment even when launched from the Dock, and <code>x-chat serve</code> serves the identical workbench over LAN or remote pairing.</p>
-              <p data-l="zh">Vue 3 前端与 Node.js sidecar 全部内嵌进单个 Go 二进制。从 Dock 启动也能完整读取登录 Shell 环境；执行 <code>x-chat serve</code> 即可在局域网或远程浏览器中打开完全一致的工作台。</p>
+              <p data-l="en">UI and sidecar embedded in one Go binary — <code>x-chat serve</code> brings the same workbench to any browser.</p>
+              <p data-l="zh">前端与 sidecar 内嵌单个 Go 二进制，<code>x-chat serve</code> 同款界面直出浏览器。</p>
             </div>
             <div class="viz viz-term" aria-hidden="true">
               <div class="term-line"><span class="prompt">$</span> x-chat serve -addr 0.0.0.0:4311</div>
@@ -835,21 +825,21 @@
       <ul class="facts-grid" role="list">
         <li>
           <span class="fact-k">INVARIANT 01</span>
-          <b><span data-l="en">One reducer, live or replayed</span><span data-l="zh">实时与回放共用一个 reducer</span></b>
-          <p data-l="en">Saved transcripts and live SSE pushes run through the exact same reducer, so what you watched stream is what reloads.</p>
-          <p data-l="zh">存档回放和实时推送走同一个 reducer，流式看到什么，重载后依然一模一样。</p>
+          <b><span data-l="en">One reducer, live or replayed</span><span data-l="zh">实时与回放同源</span></b>
+          <p data-l="en">Saved transcripts and live streams share one reducer — reloads match verbatim.</p>
+          <p data-l="zh">存档回放与实时推送共用同一 reducer，重载后所见完全一致。</p>
         </li>
         <li>
           <span class="fact-k">INVARIANT 02</span>
-          <b><span data-l="en">Plain JSON files you own</span><span data-l="zh">数据就是你的本地文件</span></b>
-          <p data-l="en">Settings and conversations live as plain JSON on disk — atomic writes, streaming noise compacted before save.</p>
-          <p data-l="zh">设置与会话都是磁盘上的纯 JSON，原子写入，落盘前自动折叠流式噪声。</p>
+          <b><span data-l="en">Plain JSON files you own</span><span data-l="zh">本地纯 JSON 落盘</span></b>
+          <p data-l="en">Atomic local JSON writes with automatic stream compaction before save.</p>
+          <p data-l="zh">设置与会话纯本地 JSON 原子写入，保存前自动折叠流式噪声。</p>
         </li>
         <li>
           <span class="fact-k">INVARIANT 03</span>
-          <b><span data-l="en">Signed cross-platform releases</span><span data-l="zh">签名跨平台自动更新</span></b>
-          <p data-l="en">Every tagged release builds macOS, Windows and Linux installers with signed delta update manifests.</p>
-          <p data-l="zh">每个版本标签都会构建全平台安装包，并附带签名的增量更新清单。</p>
+          <b><span data-l="en">Signed cross-platform releases</span><span data-l="zh">签名跨平台更新</span></b>
+          <p data-l="en">Tagged releases ship macOS, Windows and Linux installers with signed updates.</p>
+          <p data-l="zh">每个版本自动构建三端安装包，附带签名增量更新清单。</p>
         </li>
       </ul>
     </section>
@@ -866,8 +856,8 @@
             <span data-l="en">Up and running in a minute.</span>
             <span data-l="zh">一分钟跑起来。</span>
           </h2>
-          <p class="band-sub" data-l="en">Download a native binary or run straight from source. No accounts, no cloud relay required.</p>
-          <p class="band-sub" data-l="zh">下载原生安装包，或直接从源码运行。无需注册账号，无需云端中转。</p>
+          <p class="band-sub" data-l="en">Native binary or source build. No accounts, no cloud relay.</p>
+          <p class="band-sub" data-l="zh">下载原生安装包或源码运行，无需账号与云端中转。</p>
         </div>
       </div>
 
@@ -929,8 +919,8 @@ cd x-chat &amp;&amp; pnpm install
 pnpm dev     <span class="c"># desktop app (mygo)</span>
 pnpm serve   <span class="c"># browser UI on :4311</span></code></pre>
             <div class="code-foot">
-              <span data-l="en">Requires Node.js 22.6+, pnpm and Go when building from source.</span>
-              <span data-l="zh">从源码构建需要 Node.js 22.6+、pnpm 与 Go。</span>
+              <span data-l="en">Source build requires Node.js 22.6+, pnpm and Go.</span>
+              <span data-l="zh">源码构建需 Node.js 22.6+、pnpm 与 Go。</span>
             </div>
           </div>
         </div>

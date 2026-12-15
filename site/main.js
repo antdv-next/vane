@@ -23,6 +23,12 @@
     for (const img of document.querySelectorAll('img[data-alt-en]')) {
       img.alt = img.getAttribute(`data-alt-${key}`);
     }
+    const langBtn = document.getElementById('lang-toggle');
+    if (langBtn) {
+      const tip = key === 'zh' ? 'Switch to English' : '切换到中文';
+      langBtn.title = tip;
+      langBtn.setAttribute('aria-label', tip);
+    }
   }
 
   const onLangChange = [];

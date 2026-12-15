@@ -39,8 +39,32 @@
   --diff-del: rgb(248 113 113 / 0.12);
   --diff-del-text: #fca5a5;
 
+  /* 4px / 8px spatial rhythm scale */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+  --sp-12: 48px;
+  --sp-14: 56px;
+  --sp-16: 64px;
+
   --rail: 1200px;
-  --pad-x: clamp(16px, 3.8vw, 44px);
+  --page-gutter: 32px;
+  --pad-x: 56px;
+  @media (max-width: 1024px) {
+    --page-gutter: 0px;
+    --pad-x: 40px;
+  }
+  @media (max-width: 640px) {
+    --pad-x: 24px;
+  }
+  @media (max-width: 390px) {
+    --pad-x: 20px;
+  }
 
   --font: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
     "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei", sans-serif;
@@ -154,10 +178,10 @@ p {
 
 .skip-link {
   position: fixed;
-  top: 10px;
-  left: 10px;
+  top: 12px;
+  left: 12px;
   z-index: 120;
-  padding: 8px 14px;
+  padding: 8px 16px;
   background: var(--ink);
   color: var(--ink-inv);
   font-weight: 600;
@@ -174,12 +198,12 @@ p {
 
 /* Architectural continuous vertical rail --------------------------------- */
 .rail-width {
-  width: min(100%, var(--rail));
+  width: min(calc(100% - var(--page-gutter) * 2), var(--rail));
   margin-inline: auto;
 }
 .page-rail {
   border-inline: 1px solid var(--line);
-  @media (max-width: 1200px) {
+  @media (max-width: 1024px) {
     border-inline: 0;
   }
 }
@@ -226,7 +250,7 @@ p {
   bottom: -6px;
   right: -6px;
 }
-@media (max-width: 1200px) {
+@media (max-width: 1024px) {
   .xhair {
     display: none;
   }
@@ -274,7 +298,7 @@ p {
 /* Buttons ---------------------------------------------------------------- */
 /* Apple Liquid Glass tactile pill buttons -------------------------------- */
 .btn {
-  --h: 42px;
+  --h: 44px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -301,7 +325,7 @@ p {
   --h: 32px;
   padding-inline: 12px;
   font-size: 12.5px;
-  gap: 6px;
+  gap: 8px;
 }
 /* Primary: luminous frosted pearl Apple Liquid Glass */
 .btn-primary {
@@ -373,10 +397,10 @@ p {
 .icon-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-shrink: 0;
   height: 32px;
-  padding-inline: 11px;
+  padding-inline: 12px;
   border-radius: 999px;
   border: 1px solid rgb(255 255 255 / 0.14);
   background: linear-gradient(180deg, rgb(255 255 255 / 0.085) 0%, rgb(255 255 255 / 0.03) 100%);
@@ -405,9 +429,15 @@ p {
       inset 0 -0.5px 0.5px rgb(255 255 255 / 0.1);
   }
 }
+.icon-only {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+}
 .star-count {
-  padding: 1px 6px;
-  margin-left: 2px;
+  padding: 2px 8px;
+  margin-left: 4px;
   border-radius: 4px;
   background: var(--surface-2);
   font-family: var(--mono);
@@ -428,54 +458,46 @@ p {
 .nav-inner {
   display: flex;
   align-items: center;
-  gap: 18px;
-  height: 58px;
+  gap: 16px;
+  height: 64px;
   padding-inline: max(var(--pad-x), env(safe-area-inset-left)) max(var(--pad-x), env(safe-area-inset-right));
   border-inline: 1px solid var(--line);
-  @media (max-width: 1200px) {
+  @media (max-width: 1024px) {
     border-inline: 0;
   }
 }
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   flex-shrink: 0;
   font-weight: 640;
   font-size: 15px;
   letter-spacing: -0.02em;
   white-space: nowrap;
   img {
-    border-radius: 5px;
+    border-radius: 4px;
   }
 }
 .brand-sm {
   font-size: 13px;
   font-weight: 600;
 }
-.nav-tag {
-  padding-left: 16px;
-  border-left: 1px solid var(--line);
-  font-family: var(--mono);
-  font-size: 10.5px;
-  letter-spacing: 0.08em;
-  color: var(--muted);
-  white-space: nowrap;
-  @media (max-width: 1040px) {
-    display: none;
-  }
-}
 .nav-links {
   display: flex;
-  gap: 2px;
+  align-items: center;
+  gap: 4px;
   margin-inline: auto;
+  min-width: 0;
   a {
     position: relative;
-    padding: 5px 10px;
-    border-radius: 5px;
+    flex-shrink: 0;
+    padding: 4px 12px;
+    border-radius: 4px;
     color: var(--muted);
     font-size: 13px;
     font-weight: 500;
+    white-space: nowrap;
     transition: color 0.16s;
     &:hover,
     &.is-current {
@@ -484,11 +506,18 @@ p {
     &.is-current::after {
       content: "";
       position: absolute;
-      left: 10px;
-      right: 10px;
-      bottom: -16px;
+      left: 12px;
+      right: 12px;
+      bottom: -20px;
       height: 1px;
       background: var(--ink);
+    }
+    @media (max-width: 1120px) {
+      padding: 4px 8px;
+      &.is-current::after {
+        left: 8px;
+        right: 8px;
+      }
     }
   }
 }
@@ -502,10 +531,10 @@ p {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 128px;
   height: 32px;
-  padding-inline: 13px;
+  padding-inline: 12px;
   border-radius: 999px;
   border: 1px solid rgb(255 255 255 / 0.16);
   background: linear-gradient(180deg, rgb(255 255 255 / 0.1) 0%, rgb(255 255 255 / 0.035) 100%);
@@ -537,43 +566,27 @@ p {
     }
   }
 }
-.lang-toggle {
-  min-width: 64px;
-  justify-content: center;
-}
 @media (max-width: 860px) {
   .nav-inner {
-    gap: 10px;
+    gap: 12px;
   }
   .nav-links {
     display: none;
   }
   .nav-actions {
     margin-left: auto;
-    gap: 6px;
+    gap: 8px;
   }
 }
 @media (max-width: 560px) {
   .nav-inner {
-    height: 54px;
+    height: 56px;
     gap: 8px;
-  }
-  .nav-gh {
-    width: 32px;
-    padding-inline: 0;
-  }
-  .nav-gh-label,
-  .nav-gh .star-count {
-    display: none;
-  }
-  .lang-toggle {
-    min-width: 52px;
-    padding-inline: 9px;
   }
   .nav-console {
     min-width: 0;
-    padding-inline: 10px;
-    gap: 5px;
+    padding-inline: 12px;
+    gap: 4px;
     font-size: 12px;
   }
 }
@@ -609,7 +622,7 @@ p {
 /* Hero ------------------------------------------------------------------- */
 .spec-strip {
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: 1fr auto;
   border-bottom: 1px solid var(--line);
   font-family: var(--mono);
   font-size: 11px;
@@ -619,18 +632,12 @@ p {
 .spec-cell {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  padding: 11px var(--pad-x);
+  padding: 12px var(--pad-x);
   white-space: nowrap;
-}
-.spec-cell-mid {
-  border-left: 1px solid var(--line);
-  @media (max-width: 720px) {
-    display: none;
-  }
 }
 .spec-cell-link {
   border-left: 1px solid var(--line);
@@ -658,7 +665,10 @@ p {
   position: relative;
   isolation: isolate;
   overflow: clip;
-  padding: clamp(52px, 8vh, 92px) var(--pad-x) clamp(44px, 6.5vh, 72px);
+  padding: 72px var(--pad-x) 64px;
+  @media (max-width: 1024px) {
+    padding: 56px var(--pad-x) 48px;
+  }
 }
 .hero-shader {
   position: absolute;
@@ -677,13 +687,13 @@ p {
 .hero-brand-eyebrow {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   margin-bottom: 20px;
   font-size: 15px;
   letter-spacing: -0.015em;
   color: var(--text-2);
   img {
-    border-radius: 6px;
+    border-radius: 4px;
     box-shadow: 0 2px 10px rgb(0 0 0 / 0.45);
   }
   b {
@@ -747,12 +757,12 @@ p {
   grid-template-columns: minmax(0, 1.15fr) auto;
   gap: 24px 48px;
   align-items: end;
-  margin-top: clamp(28px, 4vh, 44px);
-  padding-top: 26px;
+  margin-top: 40px;
+  padding-top: 24px;
   border-top: 1px solid rgb(255 255 255 / 0.12);
   @media (max-width: 860px) {
     grid-template-columns: 1fr;
-    gap: 22px;
+    gap: 24px;
   }
 }
 .lede {
@@ -787,6 +797,7 @@ p {
     display: inline-flex;
     align-items: center;
     gap: 8px;
+    white-space: nowrap;
     &::before {
       content: "";
       width: 4px;
@@ -798,14 +809,14 @@ p {
 
 .hero-stage {
   position: relative;
-  padding: clamp(20px, 3vw, 36px) var(--pad-x);
+  padding: 32px var(--pad-x);
   border-top: 1px solid var(--line);
   background: var(--surface);
   perspective: 1400px;
 }
 .app-shell {
   position: relative;
-  border-radius: 11px;
+  border-radius: 12px;
   overflow: hidden;
   background: #0d1017;
   border: 1px solid var(--line-2);
@@ -819,20 +830,20 @@ p {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  height: 34px;
-  padding-inline: 14px;
+  height: 36px;
+  padding-inline: 16px;
   background: #12151d;
   border-bottom: 1px solid var(--line);
 }
 .dots {
   display: flex;
-  gap: 7px;
+  gap: 8px;
   justify-self: start;
   i {
-    width: 10px;
-    height: 10px;
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
-    background: rgb(255 255 255 / 0.14);
+    background: rgb(255 255 255 / 0.16);
   }
 }
 .app-chrome-title {
@@ -887,25 +898,29 @@ p {
   display: grid;
   grid-template-columns: 200px minmax(0, 1fr);
   gap: 20px 32px;
-  padding: clamp(56px, 8vw, 96px) var(--pad-x) clamp(32px, 4.5vw, 52px);
+  padding: 72px var(--pad-x) 40px;
+  @media (max-width: 1024px) {
+    padding: 56px var(--pad-x) 32px;
+  }
   @media (max-width: 780px) {
     grid-template-columns: 1fr;
-    gap: 14px;
+    gap: 16px;
   }
 }
 .band-kicker {
   display: inline-flex;
   align-items: center;
   align-self: start;
-  gap: 10px;
+  gap: 12px;
   padding-top: 8px;
   font-family: var(--mono);
   font-size: 11px;
   letter-spacing: 0.09em;
   color: var(--muted);
+  white-space: nowrap;
 }
 .band-num {
-  padding: 2px 6px;
+  padding: 2px 8px;
   border: 1px solid var(--line-2);
   color: var(--text);
   font-weight: 500;
@@ -938,15 +953,15 @@ p {
   background: var(--line);
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
-  @media (max-width: 900px) {
+  @media (max-width: 980px) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 .ag-cell {
   display: flex;
   flex-direction: column;
-  gap: 22px;
-  padding: 18px 20px;
+  gap: 20px;
+  padding: 24px 28px;
   background: var(--bg);
   transition: background-color 0.18s;
   .ag-num {
@@ -976,24 +991,30 @@ p {
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
   b {
     font-size: 13.5px;
     font-weight: 560;
     color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     transition: color 0.16s;
   }
   span {
+    flex: none;
     font-family: var(--mono);
     font-size: 10px;
     letter-spacing: 0.06em;
     color: var(--muted);
+    white-space: nowrap;
   }
 }
 .agent-custom-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 14px;
+  gap: 8px 16px;
   padding: 16px var(--pad-x);
   background: var(--surface);
   color: var(--text-2);
@@ -1006,7 +1027,7 @@ p {
     margin-left: auto;
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     font-family: var(--mono);
     font-size: 12px;
     color: var(--muted);
@@ -1050,7 +1071,7 @@ p {
   align-items: flex-start;
   gap: 16px;
   width: 100%;
-  padding: 26px var(--pad-x);
+  padding: 24px var(--pad-x);
   border: 0;
   background: transparent;
   color: inherit;
@@ -1086,7 +1107,7 @@ p {
 }
 .phase-num {
   flex: none;
-  padding: 2px 6px;
+  padding: 2px 8px;
   margin-top: 2px;
   border: 1px solid var(--line);
   font-family: var(--mono);
@@ -1104,7 +1125,7 @@ p {
     color: var(--text);
   }
   p {
-    margin-top: 6px;
+    margin-top: 8px;
     color: var(--muted);
     font-size: 13.5px;
     line-height: 1.65;
@@ -1112,7 +1133,7 @@ p {
 }
 .demo-canvas {
   min-width: 0;
-  padding: clamp(16px, 3vw, 34px);
+  padding: 32px;
   background: var(--surface);
 }
 
@@ -1133,8 +1154,8 @@ p {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  height: 46px;
+  gap: 12px;
+  height: 48px;
   padding-inline: 16px;
   border-bottom: 1px solid var(--line);
   background: #10131b;
@@ -1151,9 +1172,9 @@ p {
 .xc-agent-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex: none;
-  padding: 2px 9px;
+  padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid var(--line);
   background: var(--surface-2);
@@ -1169,8 +1190,8 @@ p {
 }
 .demo-replay {
   margin-left: auto;
-  height: 26px;
-  padding-inline: 9px;
+  height: 28px;
+  padding-inline: 12px;
   font-size: 12px;
 }
 @media (max-width: 560px) {
@@ -1182,8 +1203,8 @@ p {
 .xc-body {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 18px 20px 14px;
+  gap: 12px;
+  padding: 20px 20px 16px;
   font-size: 13.5px;
   min-height: 440px;
 }
@@ -1191,12 +1212,12 @@ p {
   display: flex;
   align-items: flex-start;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 12px;
 }
 .xc-user-bubble {
   max-width: 82%;
-  padding: 9px 14px;
-  border-radius: 13px;
+  padding: 8px 16px;
+  border-radius: 12px;
   border: 1px solid var(--line);
   background: #1c202a;
   color: var(--text);
@@ -1217,15 +1238,15 @@ p {
 .xc-agent-head {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   margin-top: 2px;
 }
 .xc-agent-av {
   display: grid;
   place-items: center;
   flex: none;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   border: 1px solid var(--line);
   background: var(--surface-2);
@@ -1238,8 +1259,8 @@ p {
 
 /* PlanCard replica (completed / in_progress / pending) */
 .xc-plan {
-  margin-left: 35px;
-  border-radius: 10px;
+  margin-left: 36px;
+  border-radius: 12px;
   border: 1px solid var(--line);
   background: #12151d;
   overflow: hidden;
@@ -1283,7 +1304,7 @@ p {
 }
 .xc-plan-list {
   margin: 0;
-  padding: 6px 10px 9px;
+  padding: 8px 12px 8px;
   list-style: none;
   display: grid;
   gap: 4px;
@@ -1293,8 +1314,8 @@ p {
     align-items: center;
     gap: 8px;
     min-height: 24px;
-    padding: 2px 6px;
-    border-radius: 6px;
+    padding: 4px 8px;
+    border-radius: 8px;
     font-size: 12.5px;
     color: var(--text-2);
     transition:
@@ -1358,7 +1379,7 @@ p {
 }
 .xc-plan-prio {
   flex: none;
-  padding: 0 5px;
+  padding: 0 4px;
   border-radius: 4px;
   background: var(--warn-soft);
   color: var(--warn);
@@ -1374,7 +1395,7 @@ p {
 
 /* Operation chain replica */
 .xc-trace-wrap {
-  margin-left: 35px;
+  margin-left: 36px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1382,7 +1403,7 @@ p {
 .xc-trace-summary {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: 12px;
   color: var(--muted);
   .xc-trace-done {
@@ -1418,10 +1439,10 @@ p {
   li {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     min-width: 0;
-    padding: 3px 6px;
-    border-radius: 6px;
+    padding: 4px 8px;
+    border-radius: 8px;
     color: var(--muted);
     font-size: 12.5px;
     white-space: nowrap;
@@ -1477,8 +1498,8 @@ p {
 }
 
 .xc-diff {
-  margin: 4px 0 4px 18px;
-  border-radius: 9px;
+  margin: 4px 0 4px 16px;
+  border-radius: 8px;
   border: 1px solid var(--line);
   background: #0a0c12;
   overflow: hidden;
@@ -1487,7 +1508,7 @@ p {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 11px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--line);
   font-family: var(--mono);
   font-size: 11.5px;
@@ -1508,7 +1529,7 @@ p {
 }
 .xc-diff-code {
   margin: 0;
-  padding: 6px 0;
+  padding: 8px 0;
   overflow-x: auto;
   font-size: 11.5px;
   line-height: 1.65;
@@ -1522,7 +1543,7 @@ p {
 .ln {
   display: block;
   white-space: pre;
-  padding-inline: 11px;
+  padding-inline: 12px;
 }
 .ln-del {
   background: var(--diff-del);
@@ -1534,7 +1555,7 @@ p {
 }
 
 .xc-denied {
-  margin-left: 35px;
+  margin-left: 36px;
   padding: 8px 12px;
   border-radius: 8px;
   border: 1px solid rgb(248 113 113 / 0.3);
@@ -1543,7 +1564,7 @@ p {
   font-size: 12.5px;
 }
 .xc-reply {
-  margin-left: 35px;
+  margin-left: 36px;
   font-size: 13px;
   line-height: 1.6;
   color: var(--text-2);
@@ -1553,12 +1574,12 @@ p {
   }
 }
 .xc-changed {
-  margin-left: 35px;
+  margin-left: 36px;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 10px 7px 12px;
-  border-radius: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
   border: 1px solid var(--line);
   background: #12151d;
   font-size: 12.5px;
@@ -1572,20 +1593,21 @@ p {
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border-radius: 7px;
+  gap: 4px;
+  padding: 4px 12px;
+  border-radius: 8px;
   border: 1px solid var(--line);
   background: var(--surface-2);
   color: var(--text-2);
   font-size: 11.5px;
+  white-space: nowrap;
 }
 .xc-turn-foot {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding-top: 2px;
+  gap: 8px;
+  padding-top: 4px;
   font-size: 11.5px;
   color: var(--muted);
   svg {
@@ -1599,7 +1621,7 @@ p {
 
 /* Unified 2-layer deck: permission header wraps Composer seamlessly */
 .xc-dock {
-  padding: 0 18px 14px;
+  padding: 0 20px 16px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1623,7 +1645,7 @@ p {
   }
 }
 .xc-perm {
-  padding: 11px 14px;
+  padding: 12px 16px;
   &.is-resolved {
     display: none !important;
   }
@@ -1631,7 +1653,7 @@ p {
 .xc-perm-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
 }
 .xc-perm-ic {
@@ -1669,14 +1691,14 @@ p {
 .xc-perm-btns {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex: none;
 }
 .xc-pbtn {
   display: inline-flex;
   align-items: center;
-  height: 27px;
-  padding-inline: 11px;
+  height: 28px;
+  padding-inline: 12px;
   border-radius: 8px;
   border: 1px solid var(--line-2);
   background: var(--surface-3);
@@ -1738,9 +1760,9 @@ p {
   z-index: 2;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 11px 14px 10px;
-  border-radius: 18px;
+  gap: 12px;
+  padding: 12px 16px 12px;
+  border-radius: 16px;
   border: 1px solid var(--line-2);
   background: #141720;
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
@@ -1758,7 +1780,7 @@ p {
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: 12px;
   color: var(--text-2);
 }
@@ -1775,18 +1797,18 @@ p {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 14px;
+  gap: 8px 16px;
   padding-inline: 4px;
   font-size: 11.5px;
   color: var(--muted);
   span {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
   }
   .xc-wt {
-    padding: 1px 8px;
-    border-radius: 6px;
+    padding: 2px 8px;
+    border-radius: 8px;
     border: 1px solid rgb(52 211 153 / 0.24);
     background: rgb(52 211 153 / 0.08);
     color: var(--diff-add-text);
@@ -1827,8 +1849,8 @@ p {
 .cell {
   display: flex;
   flex-direction: column;
-  gap: 22px;
-  padding: clamp(22px, 3vw, 32px);
+  gap: 24px;
+  padding: 32px 40px;
   background: var(--bg);
   transition: background-color 0.2s;
   &:hover {
@@ -1876,7 +1898,7 @@ p {
 .cell-split {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 28px;
+  gap: 32px;
   align-items: center;
   @media (max-width: 760px) {
     grid-template-columns: 1fr;
@@ -1895,7 +1917,7 @@ p {
 /* Viz: interactive agent switcher */
 .viz-switch {
   display: flex;
-  border-radius: 9px;
+  border-radius: 8px;
   border: 1px solid var(--line-2);
   background: #0c0e14;
   overflow: hidden;
@@ -1904,7 +1926,7 @@ p {
   display: grid;
   align-content: start;
   gap: 4px;
-  padding: 8px 7px;
+  padding: 8px;
   border-right: 1px solid var(--line);
 }
 .rail-dot {
@@ -1914,7 +1936,7 @@ p {
   height: 32px;
   padding: 0;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
   color: var(--c);
   cursor: pointer;
@@ -1934,14 +1956,14 @@ p {
 .models {
   flex: 1;
   margin: 0;
-  padding: 7px;
+  padding: 8px;
   list-style: none;
   li {
     display: flex;
     align-items: center;
-    gap: 9px;
-    padding: 8px 10px;
-    border-radius: 6px;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: 8px;
     color: var(--text-2);
     font-size: 13px;
     cursor: pointer;
@@ -1967,24 +1989,24 @@ p {
 .perm-instrument {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 .seg {
   position: relative;
   display: flex;
-  gap: 3px;
+  gap: 4px;
   margin: 0;
-  padding: 3px;
+  padding: 4px;
   border: 1px solid var(--line-2);
   border-radius: 8px;
   background: #0c0e14;
   .seg-thumb {
     position: absolute;
-    top: 3px;
-    bottom: 3px;
-    left: 3px;
-    width: calc((100% - 12px) / 3);
-    border-radius: 6px;
+    top: 4px;
+    bottom: 4px;
+    left: 4px;
+    width: calc((100% - 16px) / 3);
+    border-radius: 4px;
     background: var(--surface-3);
     box-shadow: inset 0 1px 0 var(--rim);
     pointer-events: none;
@@ -1993,10 +2015,10 @@ p {
       background-color 0.22s var(--ease);
   }
   &:has([value="auto"]:checked) .seg-thumb {
-    transform: translateX(calc(100% + 3px));
+    transform: translateX(calc(100% + 4px));
   }
   &:has([value="full"]:checked) .seg-thumb {
-    transform: translateX(calc(200% + 6px));
+    transform: translateX(calc(200% + 8px));
     background: var(--warn-soft);
     box-shadow: inset 0 1px 0 rgb(251 191 36 / 0.22);
   }
@@ -2006,11 +2028,12 @@ p {
     z-index: 1;
     display: grid;
     place-items: center;
-    padding: 7px 6px;
-    border-radius: 6px;
+    padding: 8px 8px;
+    border-radius: 4px;
     color: var(--muted);
     font-size: 12.5px;
     font-weight: 550;
+    white-space: nowrap;
     cursor: pointer;
     transition: color 0.18s;
     &:hover {
@@ -2036,16 +2059,16 @@ p {
   }
 }
 .rpc-readout {
-  padding: 9px 11px;
-  border-radius: 7px;
+  padding: 12px;
+  border-radius: 8px;
   border: 1px solid var(--line);
   background: #0b0d12;
-  min-height: 54px;
+  min-height: 56px;
 }
 .rpc-line {
   display: none;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   code {
     font-size: 11.5px;
     color: var(--text);
@@ -2065,14 +2088,14 @@ p {
 /* Viz: space chat */
 .viz-space {
   display: grid;
-  gap: 7px;
+  gap: 8px;
 }
 .sp-msg {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 7px 11px;
-  border-radius: 7px;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
   border: 1px solid var(--line);
   background: #0c0e14;
   font-size: 12.5px;
@@ -2089,7 +2112,7 @@ p {
   flex: none;
   width: 20px;
   height: 20px;
-  border-radius: 5px;
+  border-radius: 4px;
   background: var(--surface-3);
   color: var(--text);
   font-size: 10.5px;
@@ -2146,22 +2169,22 @@ p {
   gap: 16px;
 }
 .qr-svg {
-  width: 78px;
-  height: 78px;
+  width: 80px;
+  height: 80px;
   flex: none;
-  border-radius: 6px;
+  border-radius: 8px;
   border: 3px solid #f1f4f9;
 }
 .pair-meta {
   display: grid;
-  gap: 3px;
+  gap: 4px;
   font-family: var(--mono);
   font-size: 11.5px;
 }
 .pair-badge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   color: var(--ok);
   font-weight: 600;
   font-size: 11px;
@@ -2170,8 +2193,8 @@ p {
 
 /* Viz: terminal */
 .viz-term {
-  padding: 15px 17px;
-  border-radius: 9px;
+  padding: 16px 20px;
+  border-radius: 8px;
   border: 1px solid var(--line-2);
   background: #0b0d12;
   font-family: var(--mono);
@@ -2211,7 +2234,7 @@ p {
   gap: 1px;
   background: var(--line);
   border-bottom: 1px solid var(--line);
-  @media (max-width: 760px) {
+  @media (max-width: 900px) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .gallery-ink {
@@ -2244,8 +2267,8 @@ p {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 14px 18px;
+    gap: 12px;
+    padding: 16px 24px;
     border: 0;
     background: var(--bg);
     color: var(--muted);
@@ -2280,15 +2303,16 @@ p {
   }
 }
 .tab-n {
+  flex: none;
   font-family: var(--mono);
   font-size: 10.5px;
   color: var(--muted);
 }
 .gallery-stage {
-  padding: clamp(18px, 2.8vw, 32px) var(--pad-x);
+  padding: 32px var(--pad-x);
   background: var(--surface);
   .shot {
-    border-radius: 10px;
+    border-radius: 12px;
     overflow: hidden;
     border: 1px solid var(--line-2);
     box-shadow:
@@ -2301,8 +2325,8 @@ p {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 20px;
-  padding: 14px var(--pad-x);
+  gap: 8px 20px;
+  padding: 16px var(--pad-x);
   border-top: 1px solid var(--line);
   background: var(--bg);
 }
@@ -2341,8 +2365,8 @@ p {
 .arch-node {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 22px 24px;
+  gap: 8px;
+  padding: 24px 32px;
   background: var(--bg);
   b {
     margin-top: 12px;
@@ -2422,7 +2446,7 @@ p {
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 26px var(--pad-x);
+    padding: 32px var(--pad-x);
     background: var(--bg);
   }
   .fact-k {
@@ -2453,7 +2477,7 @@ p {
 }
 .platform-col {
   min-width: 0;
-  padding: 28px var(--pad-x);
+  padding: 32px var(--pad-x);
   border-right: 1px solid var(--line);
   @media (max-width: 860px) {
     border-right: 0;
@@ -2472,7 +2496,7 @@ p {
   padding: 0;
   list-style: none;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 8px;
   overflow: hidden;
   li + li {
     border-top: 1px solid var(--line);
@@ -2481,7 +2505,7 @@ p {
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 13px 16px;
+    padding: 12px 16px;
     background: var(--surface);
     transition: background-color 0.16s;
     &:hover {
@@ -2495,12 +2519,14 @@ p {
   b {
     font-size: 14px;
     font-weight: 560;
+    white-space: nowrap;
   }
   .plat-ext {
     margin-left: auto;
     font-family: var(--mono);
     font-size: 12px;
     color: var(--muted);
+    white-space: nowrap;
   }
   svg {
     color: var(--muted);
@@ -2512,17 +2538,17 @@ p {
 
 .code-col {
   min-width: 0;
-  padding: 28px var(--pad-x);
+  padding: 32px var(--pad-x);
   background: var(--surface);
 }
 .code-panel {
-  border-radius: 10px;
+  border-radius: 12px;
   border: 1px solid var(--line-2);
   background: #0b0d12;
   overflow: hidden;
   pre {
     margin: 0;
-    padding: 18px 20px;
+    padding: 20px 24px;
     overflow-x: auto;
     font-size: 13px;
     line-height: 1.85;
@@ -2537,22 +2563,23 @@ p {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 7px 10px 7px 10px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--line);
   background: var(--surface-2);
 }
 .code-tabs {
   display: inline-flex;
-  gap: 3px;
+  gap: 4px;
   [role="tab"] {
-    padding: 5px 11px;
+    padding: 4px 12px;
     border: 0;
-    border-radius: 5px;
+    border-radius: 4px;
     background: transparent;
     color: var(--muted);
     font: inherit;
     font-size: 12.5px;
     font-weight: 500;
+    white-space: nowrap;
     cursor: pointer;
     transition:
       color 0.15s,
@@ -2567,7 +2594,7 @@ p {
   }
 }
 .copy-btn {
-  height: 26px;
+  height: 28px;
   font-size: 12px;
   &.is-copied {
     color: var(--ok);
@@ -2575,7 +2602,7 @@ p {
   }
 }
 .code-foot {
-  padding: 10px 20px;
+  padding: 12px 24px;
   border-top: 1px solid var(--line);
   color: var(--muted);
   font-size: 12px;
@@ -2590,21 +2617,22 @@ p {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 14px 28px;
-  padding: 22px max(var(--pad-x), env(safe-area-inset-right)) calc(22px + env(safe-area-inset-bottom)) max(var(--pad-x), env(safe-area-inset-left));
+  gap: 16px 32px;
+  padding: 24px max(var(--pad-x), env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(var(--pad-x), env(safe-area-inset-left));
   border-inline: 1px solid var(--line);
   font-size: 12.5px;
-  @media (max-width: 1200px) {
+  @media (max-width: 1024px) {
     border-inline: 0;
   }
 }
 .footer-links {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 18px;
+  gap: 4px 20px;
   margin-right: auto;
   a {
     color: var(--text-2);
+    white-space: nowrap;
     transition: color 0.16s;
     &:hover {
       color: var(--text);
@@ -2646,7 +2674,7 @@ p {
 .hero-ambient {
   position: absolute;
   z-index: -1;
-  top: -58px;
+  top: -64px;
   left: 50%;
   width: 100vw;
   height: min(760px, 95vh);
@@ -3235,9 +3263,9 @@ p {
   .viz-term .term-line:first-child::after {
     content: "";
     display: inline-block;
-    width: 7px;
-    height: 13px;
-    margin-left: 5px;
+    width: 8px;
+    height: 12px;
+    margin-left: 4px;
     vertical-align: -2px;
     background: var(--text-2);
     animation: caret 1.1s steps(1) infinite;
@@ -3264,7 +3292,7 @@ p {
 
 @media (max-width: 760px) {
   .band-head {
-    padding: 44px var(--pad-x) 24px;
+    padding: 48px var(--pad-x) 24px;
   }
   .phase-btn {
     padding: 16px var(--pad-x);
@@ -3281,14 +3309,14 @@ p {
     letter-spacing: 0.04em;
   }
   .spec-cell {
-    padding: 9px var(--pad-x);
-    gap: 7px;
+    padding: 8px var(--pad-x);
+    gap: 8px;
   }
   .hero-grid {
-    padding: 36px var(--pad-x) 32px;
+    padding: 40px var(--pad-x) 32px;
   }
   .hero-brand-eyebrow {
-    margin-bottom: 14px;
+    margin-bottom: 16px;
     font-size: 14px;
     gap: 8px;
     img {
@@ -3299,7 +3327,7 @@ p {
   .hero-meta {
     margin-top: 24px;
     padding-top: 20px;
-    gap: 18px;
+    gap: 20px;
   }
   .lede {
     font-size: 14.5px;
@@ -3307,30 +3335,30 @@ p {
   }
   .cta-row {
     width: 100%;
-    gap: 10px;
+    gap: 12px;
     .btn {
-      flex: 1 1 calc(50% - 5px);
+      flex: 1 1 calc(50% - 6px);
       min-height: 44px;
-      padding-inline: 14px;
+      padding-inline: 16px;
       font-size: 13.5px;
     }
   }
   .hero-specs {
-    gap: 6px 16px;
+    gap: 8px 16px;
     font-size: 11px;
   }
   .hero-stage {
-    padding: 14px var(--pad-x);
+    padding: 16px var(--pad-x);
   }
   .app-shell {
-    border-radius: 9px;
+    border-radius: 8px;
   }
   .app-chrome {
     height: 28px;
-    padding-inline: 10px;
+    padding-inline: 12px;
   }
   .dots {
-    gap: 5px;
+    gap: 4px;
     i {
       width: 8px;
       height: 8px;
@@ -3342,34 +3370,34 @@ p {
 
   /* 01 Agents */
   .ag-cell {
-    padding: 14px 14px;
-    gap: 14px;
+    padding: 16px 20px;
+    gap: 16px;
   }
   .ag-foot b {
     font-size: 13px;
   }
   .agent-custom-bar {
-    padding: 14px var(--pad-x);
+    padding: 16px var(--pad-x);
     font-size: 13px;
   }
 
   /* 02 Demo */
   .demo-canvas {
-    padding: 14px var(--pad-x);
+    padding: 16px var(--pad-x);
   }
   .xc-bar {
-    height: 42px;
+    height: 44px;
     padding-inline: 12px;
     gap: 8px;
   }
   .xc-body {
-    padding: 14px 12px 12px;
+    padding: 16px 12px 12px;
     min-height: 360px;
     font-size: 13px;
   }
   .xc-user-bubble {
     max-width: 90%;
-    padding: 8px 11px;
+    padding: 8px 12px;
     font-size: 12.5px;
   }
   .xc-diff {
@@ -3380,36 +3408,36 @@ p {
   }
   .xc-changed {
     flex-wrap: wrap;
-    gap: 6px 8px;
-    padding: 8px 10px;
+    gap: 8px;
+    padding: 8px 12px;
   }
   .xc-dock {
     padding: 0 12px 12px;
   }
   .xc-perm {
-    padding: 10px 12px;
+    padding: 12px;
   }
   .xc-perm-btns {
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 8px;
   }
   .xc-pbtn {
-    height: 30px;
-    padding-inline: 10px;
+    height: 32px;
+    padding-inline: 12px;
     font-size: 11.5px;
   }
   .xc-statusline {
-    gap: 4px 10px;
+    gap: 4px 12px;
     font-size: 11px;
   }
 
   /* 03 Bento */
   .cell {
-    padding: 20px var(--pad-x);
+    padding: 24px var(--pad-x);
     gap: 16px;
   }
   .viz-term {
-    padding: 12px 13px;
+    padding: 12px 16px;
     font-size: 11px;
     line-height: 1.75;
   }
@@ -3417,25 +3445,25 @@ p {
     gap: 12px;
   }
   .qr-svg {
-    width: 66px;
-    height: 66px;
+    width: 64px;
+    height: 64px;
   }
 
   /* 04 Gallery */
   .gallery-tabs [role="tab"] {
-    padding: 11px 12px;
-    gap: 7px;
+    padding: 12px 16px;
+    gap: 8px;
     font-size: 12px;
   }
   .gallery-stage {
-    padding: 14px var(--pad-x);
+    padding: 16px var(--pad-x);
     .shot {
       border-radius: 8px;
     }
   }
   .gallery-foot {
     padding: 12px var(--pad-x);
-    gap: 6px 14px;
+    gap: 8px 16px;
   }
   .gallery-cap {
     font-size: 12.5px;
@@ -3443,27 +3471,27 @@ p {
 
   /* 05 Architecture & 06 Quick Start */
   .arch-node {
-    padding: 18px var(--pad-x);
+    padding: 20px var(--pad-x);
   }
   .facts-grid li {
-    padding: 20px var(--pad-x);
+    padding: 24px var(--pad-x);
   }
   .platform-col,
   .code-col {
-    padding: 20px var(--pad-x);
+    padding: 24px var(--pad-x);
   }
   .code-head {
     flex-wrap: wrap;
     gap: 8px;
-    padding: 8px 10px;
+    padding: 8px 12px;
   }
   .code-panel pre {
-    padding: 14px;
+    padding: 16px;
     font-size: 12px;
     line-height: 1.72;
   }
   .code-foot {
-    padding: 9px 14px;
+    padding: 12px 16px;
   }
   .footer-inner {
     gap: 12px 20px;
