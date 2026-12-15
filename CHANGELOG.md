@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.0.21
+
+### English
+
+- Landing page art direction & motion: refined the obsidian palette, added a flowing-light layer, a liquid-silk Hero shader and a finale WebGL shader, switched the nav to Apple-style glass pills, and re-laid the page on a strict 4/8px spacing grid with wider margins, wrap fixes, and tightened bilingual copy.
+- Screenshots: recaptured every landing-page and README image at 2× Retina as pixel-exact lossless WebP (`site/assets/*-real.webp`) with matching PNGs under `docs/screenshots/`.
+- Workspace panel: the right-hand panel now guarantees at least one visible tab — and a visible active tab — in every navigation mode, so a restored or foreign-mode tab list can no longer leave it blank (`workspaceTabs.ensureVisibleTabForMode`).
+- Sidebar: the notification bell moved out of the avatar footer into the list toolbar next to 搜索, keeping 通知中心 reachable from the chat, Bot, and Space panels alike.
+- Docs: dropped the remaining acp-hub references from the landing page and both READMEs.
+
+### 简体中文
+
+- 落地页视觉与动效：统一 obsidian 配色，新增流光层、Hero 液丝着色器与收尾 WebGL 着色器，顶部导航改为 Apple 风格玻璃胶囊，整页重排到严格的 4/8px 间距栅格，放宽边距、修复换行并精简中英文案。
+- 截图重制：落地页与 README 的全部截图按 2× Retina 重新采集，导出为像素级无损 WebP（`site/assets/*-real.webp`）与配套的 `docs/screenshots/` PNG。
+- 工作区面板：右侧面板在任意导航模式下都保证至少存在一个可见标签、且当前激活标签可见，避免历史恢复或跨模式残留的标签让面板一片空白（`workspaceTabs.ensureVisibleTabForMode`）。
+- 侧边栏：通知铃铛从底部头像区移到列表工具栏的「搜索」旁，普通对话 / AI Bot / 协作空间三种模式下都能打开通知中心。
+- 文档：清理落地页与中英文 README 中残留的 acp-hub 描述。
+
 ## 0.0.20
 
 ### English
