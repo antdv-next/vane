@@ -46,6 +46,118 @@
 
   applyLang();
 
+  /* ── Luminous motion: scroll reveal, pointer spotlight, parallax ─ */
+  // Everything here is decorative; the page is complete without it.
+  (() => {
+    const finePointer = matchMedia('(hover: hover) and (pointer: fine)');
+
+    // Scroll reveal. Hidden state only exists under html.motion, which is set
+    // here, so the page stays fully visible without JS or with reduced motion.
+    // [selector, class]: rv-c reveals a grid cell's contents, not the cell.
+    const REVEAL = [
+      ['.band-head', 'rv'],
+      ['.agent-matrix > li', 'rv-c'],
+      ['.agent-custom-bar', 'rv'],
+      ['.demo-split', 'rv'],
+      ['.bento-matrix > .cell', 'rv-c'],
+      ['.gallery-frame', 'rv'],
+      ['.arch-grid > li', 'rv-c'],
+      ['.facts-grid > li', 'rv-c'],
+      ['.start-split > *', 'rv'],
+      ['.final-inner', 'rv'],
+    ];
+    if (!reduceMotion.matches && 'IntersectionObserver' in window) {
+      root.classList.add('motion');
+      const io = new IntersectionObserver(
+        (entries) => {
+          for (const e of entries) {
+            if (!e.isIntersecting) continue;
+            const el = e.target;
+            io.unobserve(el);
+            el.classList.add('is-in');
+            if (el.classList.contains('rv') || el.classList.contains('rv-c')) {
+              // Drop the reveal classes afterwards so hover transitions are not delayed.
+              setTimeout(() => {
+                el.classList.remove('rv', 'rv-c', 'is-in');
+                el.style.removeProperty('--i');
+              }, 900 + Number(el.style.getPropertyValue('--i') || 0) * 70);
+            }
+          }
+        },
+        { rootMargin: '0px 0px -8% 0px', threshold: 0.08 },
+      );
+      for (const [sel, cls] of REVEAL) {
+        document.querySelectorAll(sel).forEach((el) => {
+          const siblings = el.parentElement ? [...el.parentElement.children] : [];
+          const i = sel.includes('>') ? siblings.indexOf(el) : 0;
+          el.classList.add(cls);
+          if (i > 0) el.style.setProperty('--i', String(Math.min(i, 9)));
+          io.observe(el);
+        });
+      }
+      document.querySelectorAll('.band').forEach((b) => io.observe(b));
+    }
+
+    // Pointer spotlight: hairline gaps of a grid light up around the cursor,
+    // and every cell in that grid gets a matching wash of light.
+    const GRIDS = '.agent-matrix, .bento-matrix, .arch-grid, .facts-grid';
+    let lit = null;
+    let frame = 0;
+    let last = null;
+
+    function paintSpot() {
+      frame = 0;
+      const e = last;
+      const grid = e && e.target instanceof Element ? e.target.closest(GRIDS) : null;
+      if (grid !== lit) {
+        lit?.classList.remove('is-lit');
+        grid?.classList.add('is-lit');
+        lit = grid;
+      }
+      if (!grid) return;
+      const r = grid.getBoundingClientRect();
+      grid.style.setProperty('--gx', `${e.clientX - r.left}px`);
+      grid.style.setProperty('--gy', `${e.clientY - r.top}px`);
+      for (const cell of grid.children) {
+        const c = cell.getBoundingClientRect();
+        cell.style.setProperty('--mx', `${e.clientX - c.left}px`);
+        cell.style.setProperty('--my', `${e.clientY - c.top}px`);
+      }
+    }
+
+    // Hero aurora parallax (-1 … 1 on each axis).
+    const hero = document.querySelector('.hero');
+    const aurora = hero?.querySelector('.aurora');
+
+    function onMove(e) {
+      last = e;
+      if (!frame) frame = requestAnimationFrame(paintSpot);
+      if (aurora && !reduceMotion.matches) {
+        const r = hero.getBoundingClientRect();
+        if (e.clientY >= r.top && e.clientY <= r.bottom) {
+          aurora.style.setProperty('--px', ((e.clientX / innerWidth) * 2 - 1).toFixed(3));
+          aurora.style.setProperty('--py', (((e.clientY - r.top) / r.height) * 2 - 1).toFixed(3));
+        }
+      }
+    }
+
+    function bindPointer() {
+      if (finePointer.matches) {
+        addEventListener('pointermove', onMove, { passive: true });
+      } else {
+        removeEventListener('pointermove', onMove);
+        lit?.classList.remove('is-lit');
+        lit = null;
+      }
+    }
+    document.documentElement.addEventListener('pointerleave', () => {
+      lit?.classList.remove('is-lit');
+      lit = null;
+    });
+    finePointer.addEventListener('change', bindPointer);
+    bindPointer();
+  })();
+
   /* ── Active-section nav tracking ──────────────────────────── */
   const navLinks = [...document.querySelectorAll('.nav-links a[data-nav]')];
   const sections = navLinks.map((a) => document.getElementById(a.dataset.nav)).filter(Boolean);
