@@ -122,12 +122,12 @@ The workspace file tree supports right-click actions to create, rename, and dele
 ```mermaid
 flowchart LR
   UI["Vue 3 UI<br/>(Antdv Next + Antdv X)"] <-->|"Desktop: Host.*<br/>Web: HTTP + SSE"| Host["Go Host<br/>(mygo)"]
-  Host <-->|"NDJSON over stdio"| Sidecar["Node.js Sidecar<br/>(acp-hub)"]
+  Host <-->|"NDJSON over stdio"| Sidecar["Node.js Sidecar<br/>(ACP Bridge)"]
   Sidecar <-->|"ACP over stdio"| Agents["Local Coding Agents<br/>(Claude Code, Codex, Qoder, ...)"]
 ```
 
 - **Go Host (`mygo`)** runs the desktop window, manages sessions and storage, serves HTTP/SSE, and supervises the Node.js sidecar.
-- **Node.js Sidecar** bundles [acp-hub](https://github.com/CarlOpenLab/acp-hub) into a single embedded `.mjs` file extracted to cache at runtime, handling ACP handshakes, session events, and permission requests while sharing one child process per agent.
+- **Node.js Sidecar** is bundled into a single embedded `.mjs` file extracted to cache at runtime, handling ACP handshakes, session events, and permission requests while sharing one child process per agent.
 - **Unified Transport & Reducer**: `web/src/api.ts` selects `Host.*` in desktop mode or `POST /api/call/<Method>` + `GET /api/push` (SSE) in `serve` mode, while `web/src/transcript.ts` replays saved and live events through the same reducer.
 
 ## Configuration and data
@@ -170,7 +170,7 @@ pnpm build                        # package installers under build/<os>-<arch>/
 | --- | --- |
 | `main.go` | Entry point for `x-chat` and `x-chat serve` |
 | `internal/host/` | Sessions, persistence, sidecar lifecycle, Host API, and HTTP service |
-| `sidecar/src/main.ts` | ACP integration through acp-hub |
+| `sidecar/src/main.ts` | ACP protocol bridge and agent adapters |
 | `web/src/` | Vue frontend built with Antdv Next and Antdv X |
 | `internal/webdist/` | Embedded frontend build |
 
@@ -184,7 +184,7 @@ For a pull request, fork the repository, create a branch from `main`, and run `p
 
 - The Vue components behind the interface. [Antdv Next](https://github.com/antdv-next/antdv-next) · [Antdv X](https://github.com/antdv-next/x)
 - The desktop runtime and packaging tools. [mygo](https://github.com/egoist/mygo)
-- The protocol and adapters behind agent sessions. [ACP](https://agentclientprotocol.com) · [acp-hub](https://github.com/CarlOpenLab/acp-hub)
+- The open protocol behind agent sessions. [ACP](https://agentclientprotocol.com)
 
 ## License
 

@@ -120,12 +120,12 @@ x-chat serve -pair -remote-url https://mac.example.com  # 用自有域名做端�
 ```mermaid
 flowchart LR
   UI["Vue 3 前端<br/>(Antdv Next + Antdv X)"] <-->|"桌面端: Host.*<br/>Web 端: HTTP + SSE"| Host["Go 宿主<br/>(mygo)"]
-  Host <-->|"stdio NDJSON"| Sidecar["Node.js Sidecar<br/>(acp-hub)"]
+  Host <-->|"stdio NDJSON"| Sidecar["Node.js Sidecar<br/>(ACP 桥接)"]
   Sidecar <-->|"stdio ACP"| Agents["本地编程 Agent<br/>(Claude Code, Codex, Qoder, ...)"]
 ```
 
 - **Go 宿主（`mygo`）**负责桌面窗口、会话存储、HTTP/SSE 服务与 Node.js sidecar 生命周期。
-- **Node.js Sidecar** 将 [acp-hub](https://github.com/CarlOpenLab/acp-hub) 打包为单一内嵌 `.mjs` 文件，运行时释放至缓存目录，统一处理 ACP 握手、流式事件与权限请求，同一 Agent 的多个会话共享一个子进程。
+- **Node.js Sidecar** 打包为单一内嵌 `.mjs` 文件，运行时释放至缓存目录，统一处理 ACP 握手、流式事件与权限请求，同一 Agent 的多个会话共享一个子进程。
 - **统一传输与归约**：`web/src/api.ts` 自动在桌面端 `Host.*` 与 Web 端 `POST /api/call/<Method>` + `GET /api/push`（SSE）之间切换，`web/src/transcript.ts` 用同一个 reducer 处理历史回放与实时事件。
 
 ## 配置与数据
@@ -168,7 +168,7 @@ pnpm build                        # 安装包输出到 build/<os>-<arch>/
 | --- | --- |
 | `main.go` | `x-chat` 和 `x-chat serve` 的入口 |
 | `internal/host/` | 会话、存储、sidecar 生命周期、Host API 和 HTTP 服务 |
-| `sidecar/src/main.ts` | 通过 acp-hub 接入 ACP |
+| `sidecar/src/main.ts` | ACP 协议桥接与 Agent 适配 |
 | `web/src/` | 使用 Antdv Next 和 Antdv X 的 Vue 前端 |
 | `internal/webdist/` | 嵌入二进制的前端构建产物 |
 
@@ -182,7 +182,7 @@ pnpm build                        # 安装包输出到 build/<os>-<arch>/
 
 - 提供 Vue 界面组件的 [Antdv Next](https://github.com/antdv-next/antdv-next) 和 [Antdv X](https://github.com/antdv-next/x)。
 - 提供桌面运行时和打包工具的 [mygo](https://github.com/egoist/mygo)。
-- 为 Agent 会话提供协议和适配器的 [ACP](https://agentclientprotocol.com) 和 [acp-hub](https://github.com/CarlOpenLab/acp-hub)。
+- 为 Agent 会话提供开放协议的 [ACP](https://agentclientprotocol.com)。
 
 ## 许可证
 
