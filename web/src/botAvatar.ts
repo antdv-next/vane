@@ -14,6 +14,7 @@ import {
   fnv1a32,
   getInkVars,
   getLeafColor,
+  getShape,
   haloBackground,
   renderStaticSvg,
   type CharacterPreset,
@@ -376,12 +377,79 @@ export function getAvatarInkStyle(color: ColorId): Record<string, string> {
 
 import type { Turn } from "./transcript";
 
+const LIVE_STATUS_STATES: Record<string, CharacterState> = {
+  idle: "idle",
+  ready: "idle",
+  connecting: "loading",
+  running: "working",
+  error: "sad",
+  thinking: "thinking",
+  searching: "searching",
+  reading: "reading",
+  writing: "writing",
+  composing: "composing",
+  notifying: "notifying",
+  waiting: "waiting",
+  listening: "listening",
+  uploading: "uploading",
+  sending: "sending",
+  messaging: "messaging",
+  working: "working",
+  loading: "loading",
+  happy: "happy",
+  sad: "sad",
+  bored: "bored",
+  celebrate: "celebrate",
+  excited: "excited",
+};
+
+export interface AvatarFeedback {
+  bounce?: number;
+  spin?: number;
+  burst?: number;
+}
+
+/**
+ * One-shot flourish played when the character enters a noticeable state.
+ * Kept in one table so live controllers and static fallbacks agree, and so
+ * replaying an archived turn reaches the same feedback as live streaming.
+ */
+export const AVATAR_STATE_FEEDBACK: Partial<Record<CharacterState, AvatarFeedback>> = {
+  happy: { bounce: 0.5, burst: 6 },
+  celebrate: { bounce: 0.85, spin: 1, burst: 14 },
+  excited: { bounce: 0.65, burst: 8 },
+  proud: { bounce: 0.5, burst: 5 },
+  notifying: { bounce: 0.65, burst: 5 },
+};
+
+export function avatarFeedbackForState(state?: CharacterState): AvatarFeedback | null {
+  if (!state) return null;
+  return AVATAR_STATE_FEEDBACK[state] ?? null;
+}
+
 export function stateForLiveStatus(status?: string, hasPendingPerm = false): CharacterState {
   if (hasPendingPerm) return "notifying";
-  if (status === "running") return "working";
-  if (status === "connecting") return "loading";
-  if (status === "error") return "sad";
-  return "idle";
+  if (!status) return "idle";
+  return LIVE_STATUS_STATES[status.trim().toLowerCase()] ?? "idle";
+}
+
+function stateForToolHint(kind?: string, title?: string): CharacterState {
+  const hint = `${kind ?? ""} ${title ?? ""}`
+    .toLowerCase()
+    .replace(/[_\-./:]+/g, " ")
+    .trim();
+  if (!hint) return "working";
+  if (/\b(think|thinking|plan|reason|analyze|analyse|reflect)\b/.test(hint)) return "thinking";
+  if (/\b(search|grep|glob|find|fetch|web|browse|explore|lookup)\b/.test(hint)) return "searching";
+  if (/\b(read|view|list|cat|open|inspect|ls|show)\b/.test(hint)) return "reading";
+  if (/\b(edit|write|create|patch|save|apply|modify|replace|insert|update|delete|remove|rename|move)\b/.test(hint)) {
+    return "writing";
+  }
+  if (/\b(upload|attach)\b/.test(hint)) return "uploading";
+  if (/\b(send|email|mail|message|notify)\b/.test(hint)) return "sending";
+  if (/\b(ask|question|prompt|confirm|clarify|listen)\b/.test(hint)) return "listening";
+  if (/\b(wait|sleep|pause)\b/.test(hint)) return "waiting";
+  return "working";
 }
 
 export function stateForTurn(options: {
@@ -401,14 +469,10 @@ export function stateForTurn(options: {
     if (lastSeg.kind === "tools") {
       const active = [...lastSeg.calls].reverse().find((c) => c.status === "in_progress" || c.status === "pending");
       const target = active ?? lastSeg.calls[lastSeg.calls.length - 1];
-      if (target) {
-        const hint = `${target.kind ?? ""} ${target.title ?? ""}`.toLowerCase();
-        if (/\b(search|grep|glob|find|fetch|web)\b/.test(hint)) return "searching";
-        if (/\b(read|view|list|cat|open)\b/.test(hint)) return "reading";
-        if (/\b(edit|write|create|patch|save)\b/.test(hint)) return "writing";
-      }
+      if (target) return stateForToolHint(target.kind, target.title);
       return "working";
     }
+    if (lastSeg.kind === "dispatch") return "working";
     if (lastSeg.kind === "text") return "composing";
     return "working";
   }
@@ -416,6 +480,67 @@ export function stateForTurn(options: {
   if (turn.end?.stopReason === "cancelled") return "bored";
   if (isLast && turn.end?.stopReason === "end_turn") return "happy";
   return "idle";
+}
+
+interface ShapeBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+const shapeBoundsCache = new Map<string, ShapeBounds>();
+
+function shapeBounds(shape: ShapeId): ShapeBounds {
+  const cached = shapeBoundsCache.get(shape);
+  if (cached) return cached;
+  const def = getShape(shape);
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  const include = (outline: readonly (readonly [number, number])[]) => {
+    for (const [x, y] of outline) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  };
+  include(def.outline);
+  for (const part of def.parts) include(part.outline);
+  if (!Number.isFinite(minX) || !Number.isFinite(maxX) || !Number.isFinite(minY) || !Number.isFinite(maxY)) {
+    const bounds = { minX: 0, maxX: 240, minY: 0, maxY: 240 };
+    shapeBoundsCache.set(shape, bounds);
+    return bounds;
+  }
+  const bounds = { minX, maxX, minY, maxY };
+  shapeBoundsCache.set(shape, bounds);
+  return bounds;
+}
+
+/**
+ * Tight square viewBox centred on the character's real ink bounds.
+ *
+ * The engine's default viewBox keeps a 24-unit margin around a 240 box. That
+ * makes a 44px avatar look small and, for shapes whose drawn body does not
+ * fill the 240 box symmetrically, visually off-centre inside a padded card.
+ * Fitting to the actual outline (body + parts/props) keeps the drawing
+ * optically centred and fills roughly 86% of the avatar box, leaving the
+ * desired 6–8px breathing room in a 52px card without clipping state FX.
+ */
+export function fittedAvatarViewBox(shape: ShapeId, fillRatio = 0.86): string {
+  const { minX, maxX, minY, maxY } = shapeBounds(shape);
+  const width = Math.max(1, maxX - minX);
+  const height = Math.max(1, maxY - minY);
+  const maxSide = Math.max(width, height);
+  const pad = (maxSide * (1 / fillRatio - 1)) / 2;
+  const side = maxSide + pad * 2;
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  const round = (n: number) => Math.round(n * 1000) / 1000;
+  return `${round(cx - side / 2)} ${round(cy - side / 2)} ${round(side)} ${round(side)}`;
 }
 
 export function renderAoraAvatarDataUri(
@@ -443,8 +568,9 @@ export function renderAoraAvatarDataUri(
     sizePx,
     colorScheme: "page",
   });
+  const fittedSvg = rawSvg.replace(/viewBox="[^"]*"/, `viewBox="${fittedAvatarViewBox(spec.shape)}"`);
   // Bind explicit color-scheme inside the standalone SVG image so manual app light/dark toggles apply immediately.
-  const themedSvg = rawSvg.replace("<svg ", `<svg style="color-scheme:${scheme}" `);
+  const themedSvg = fittedSvg.replace("<svg ", `<svg style="color-scheme:${scheme}" `);
   const uri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(themedSvg)}`;
 
   if (svgCache.size >= MAX_CACHE) {

@@ -384,6 +384,7 @@ async function saveIdentityIfDirty() {
 
 function onAvatarSelect(avatar: string) {
   previewAvatarRef.value?.bounce(0.75);
+  previewAvatarRef.value?.burst(10);
   void patchActiveBot({ avatar }, "已更新头像");
 }
 
@@ -393,6 +394,7 @@ function rollActiveAvatar() {
   const resolved = resolveBotAvatar(b.avatar, b.name || "Bot");
   const currentChar = resolved.kind === "aora" ? resolved.spec.character : undefined;
   previewAvatarRef.value?.bounce(0.85);
+  previewAvatarRef.value?.burst(8);
   void patchActiveBot({ avatar: randomBotAvatar(currentChar) });
 }
 
@@ -1456,8 +1458,8 @@ const PERMISSION_SEGMENTS: { key: AutoAllowChoice; label: string; icon: string }
         </section>
 
         <!-- 1. Direct Identity Section (Avatar + Name + Description, auto-saves on blur/Enter) -->
-        <section class="px-4 py-3.5 flex items-start gap-3">
-          <div class="flex flex-col items-center gap-1.5 flex-none">
+        <section class="px-4 pt-3.5 pb-[30px] flex items-start gap-3">
+          <div class="relative flex-none w-[52px] h-[52px]">
             <Popover
               v-model:open="avatarPopoverOpen"
               trigger="click"
@@ -1475,13 +1477,13 @@ const PERMISSION_SEGMENTS: { key: AutoAllowChoice; label: string; icon: string }
               <Tooltip title="点击定制头像或上传图片" :mouse-enter-delay="0.35">
                 <button
                   type="button"
-                  class="relative group/ava w-[52px] h-[52px] rounded-[13px] border border-solid border-line bg-surface shadow-card grid place-items-center cursor-pointer transition-all hover:border-line-strong hover:scale-[1.02]"
+                  class="relative group/ava w-[52px] h-[52px] rounded-[14px] border border-solid border-line bg-surface shadow-card grid place-items-center cursor-pointer transition-all hover:border-line-strong hover:scale-[1.02]"
                 >
                   <BotAvatar
                     ref="previewAvatarRef"
                     :avatar="activeBot.avatar"
                     :name="activeBot.name"
-                    :size="44"
+                    :size="36"
                     :state="
                       activeBotPendingRuns.length > 0
                         ? 'notifying'
@@ -1494,7 +1496,7 @@ const PERMISSION_SEGMENTS: { key: AutoAllowChoice; label: string; icon: string }
                     :halo="false"
                   />
                   <span
-                    class="absolute inset-0 rounded-[12px] bg-black/32 text-white opacity-0 group-hover/ava:opacity-100 transition-opacity grid place-items-center"
+                    class="absolute inset-0 rounded-[13px] bg-black/32 text-white opacity-0 group-hover/ava:opacity-100 transition-opacity grid place-items-center"
                   >
                     <Icon icon="lucide:pencil" :width="13" :height="13" />
                   </span>
@@ -1506,7 +1508,7 @@ const PERMISSION_SEGMENTS: { key: AutoAllowChoice; label: string; icon: string }
               <button
                 type="button"
                 :disabled="savingBotPatch"
-                class="h-[20px] px-1.5 rounded-[5px] border-0 bg-transparent text-ink-3 text-[10.5px] inline-flex items-center gap-0.5 cursor-pointer transition-colors hover:bg-hover hover:text-ink disabled:opacity-45"
+                class="absolute left-1/2 top-full -translate-x-1/2 mt-1.5 h-[20px] px-1.5 rounded-[5px] border-0 bg-transparent text-ink-3 text-[10.5px] whitespace-nowrap inline-flex items-center gap-0.5 cursor-pointer transition-colors hover:bg-hover hover:text-ink disabled:opacity-45"
                 @click="rollActiveAvatar"
               >
                 <Icon icon="lucide:shuffle" :width="10" :height="10" />
@@ -1515,7 +1517,7 @@ const PERMISSION_SEGMENTS: { key: AutoAllowChoice; label: string; icon: string }
             </Tooltip>
           </div>
 
-          <div class="min-w-0 flex-1 flex flex-col gap-1.5">
+          <div class="min-w-0 flex-1 flex flex-col gap-2.5">
             <Input
               v-model:value="draftName"
               size="small"

@@ -2,10 +2,13 @@
 import { createCharacter, type CharacterController, type CharacterState } from "@aora-bot/engine";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import {
+  avatarFeedbackForState,
+  fittedAvatarViewBox,
   getAvatarHalo,
   getAvatarInkStyle,
   renderAoraAvatarDataUri,
   resolveBotAvatar,
+  type AvatarFeedback,
   type BotAvatarSpec,
 } from "../botAvatar";
 import { isDark } from "../store";
@@ -44,9 +47,14 @@ const liveHostRef = ref<HTMLElement | null>(null);
 const hoverLive = ref(false);
 const hoverEmphasis = ref(false);
 const followTarget = ref<{ x: number; y: number } | null>(null);
+const feedbackClass = ref<"celebrate" | "notify" | null>(null);
 let controller: CharacterController | null = null;
 let leaveTimer: ReturnType<typeof setTimeout> | null = null;
-let pendingBounce: number | null = null;
+let tempLiveTimer: ReturnType<typeof setTimeout> | null = null;
+let feedbackTimer: ReturnType<typeof setTimeout> | null = null;
+let feedbackSeq = 0;
+let pointerInside = false;
+let pendingEffect: AvatarFeedback | null = null;
 
 const useLive = computed(() => Boolean((props.animated || hoverLive.value) && aoraSpec.value));
 
@@ -88,6 +96,20 @@ function clearLeaveTimer() {
   }
 }
 
+function clearTempLiveTimer() {
+  if (tempLiveTimer !== null) {
+    clearTimeout(tempLiveTimer);
+    tempLiveTimer = null;
+  }
+}
+
+function clearFeedbackTimer() {
+  if (feedbackTimer !== null) {
+    clearTimeout(feedbackTimer);
+    feedbackTimer = null;
+  }
+}
+
 function destroyController() {
   if (controller) {
     controller.destroy();
@@ -96,6 +118,55 @@ function destroyController() {
   if (liveHostRef.value) {
     liveHostRef.value.innerHTML = "";
   }
+}
+
+function applyEffect(effect: AvatarFeedback) {
+  if (!controller) return;
+  if (typeof effect.bounce === "number") controller.bounce(effect.bounce);
+  if (typeof effect.spin === "number") controller.spin(effect.spin);
+  if (typeof effect.burst === "number") controller.burst(effect.burst);
+}
+
+function queueEffect(effect: AvatarFeedback) {
+  pendingEffect = { ...pendingEffect, ...effect };
+}
+
+function triggerTempLiveEffect(effect: AvatarFeedback) {
+  if (controller) {
+    applyEffect(effect);
+    return;
+  }
+  if (!aoraSpec.value) return;
+  queueEffect(effect);
+  clearTempLiveTimer();
+  hoverLive.value = true;
+  if (!props.animated) {
+    tempLiveTimer = setTimeout(() => {
+      tempLiveTimer = null;
+      if (!props.animated && !pointerInside) hoverLive.value = false;
+    }, 900);
+  }
+}
+
+function staticFeedbackKind(state: CharacterState): "celebrate" | "notify" | null {
+  if (state === "notifying") return "notify";
+  if (state === "happy" || state === "celebrate" || state === "excited" || state === "proud") return "celebrate";
+  return null;
+}
+
+function triggerStaticFeedback(kind: "celebrate" | "notify") {
+  const seq = ++feedbackSeq;
+  clearFeedbackTimer();
+  feedbackClass.value = null;
+  void nextTick(() => {
+    if (seq !== feedbackSeq) return;
+    feedbackClass.value = kind;
+    feedbackTimer = setTimeout(() => {
+      if (seq !== feedbackSeq) return;
+      feedbackClass.value = null;
+      feedbackTimer = null;
+    }, 720);
+  });
 }
 
 function buildCharacterOptions(spec: BotAvatarSpec) {
@@ -120,10 +191,11 @@ function mountController() {
   const spec = aoraSpec.value;
   if (!host || !spec || !useLive.value) return;
   controller = createCharacter(host, buildCharacterOptions(spec));
-  if (pendingBounce !== null) {
-    const strength = pendingBounce;
-    pendingBounce = null;
-    controller.bounce(strength);
+  controller.element.setAttribute("viewBox", fittedAvatarViewBox(spec.shape));
+  if (pendingEffect) {
+    const effect = pendingEffect;
+    pendingEffect = null;
+    applyEffect(effect);
   }
 }
 
@@ -131,7 +203,7 @@ watch(
   [useLive, liveHostRef],
   async ([live]) => {
     if (!live) {
-      pendingBounce = null;
+      pendingEffect = null;
       destroyController();
       return;
     }
@@ -159,23 +231,48 @@ watch(
     const spec = aoraSpec.value;
     if (!controller || !spec) return;
     controller.update(buildCharacterOptions(spec));
+    controller.element.setAttribute("viewBox", fittedAvatarViewBox(spec.shape));
+  },
+);
+
+watch(
+  () => props.state,
+  (next, prev) => {
+    if (!prev || prev === next) return;
+    const effect = avatarFeedbackForState(next);
+    if (!effect) return;
+    if (controller) {
+      applyEffect(effect);
+      return;
+    }
+    if (useLive.value) {
+      queueEffect(effect);
+      return;
+    }
+    if (!aoraSpec.value) return;
+    const kind = staticFeedbackKind(next);
+    if (kind) triggerStaticFeedback(kind);
   },
 );
 
 onBeforeUnmount(() => {
   clearLeaveTimer();
+  clearTempLiveTimer();
+  clearFeedbackTimer();
   destroyController();
 });
 
 function onMouseEnter(e: MouseEvent) {
   if (!props.interactive || !aoraSpec.value) return;
+  pointerInside = true;
   clearLeaveTimer();
+  clearTempLiveTimer();
   hoverEmphasis.value = true;
   followTarget.value = { x: e.clientX, y: e.clientY };
   if (controller) {
     controller.bounce(0.45);
   } else {
-    pendingBounce = 0.45;
+    queueEffect({ bounce: 0.45 });
     hoverLive.value = true;
   }
 }
@@ -187,8 +284,10 @@ function onMouseMove(e: MouseEvent) {
 
 function onMouseLeave() {
   if (!props.interactive) return;
+  pointerInside = false;
   hoverEmphasis.value = false;
   followTarget.value = null;
+  clearTempLiveTimer();
   if (!props.animated && hoverLive.value) {
     clearLeaveTimer();
     leaveTimer = setTimeout(() => {
@@ -201,23 +300,18 @@ function onMouseLeave() {
 function onClick() {
   if (!props.interactive || !aoraSpec.value) return;
   clearLeaveTimer();
-  if (controller) {
-    controller.bounce(0.85);
-  } else {
-    pendingBounce = 0.85;
-    hoverLive.value = true;
-  }
+  triggerTempLiveEffect({ bounce: 0.85, burst: 6 });
 }
 
 defineExpose({
   bounce(strength = 0.8) {
-    controller?.bounce(strength);
+    triggerTempLiveEffect({ bounce: strength });
   },
   spin(turns = 1) {
-    controller?.spin(turns);
+    triggerTempLiveEffect({ spin: turns });
   },
   burst(count?: number) {
-    controller?.burst(count);
+    triggerTempLiveEffect({ burst: count ?? 10 });
   },
 });
 </script>
@@ -228,6 +322,7 @@ defineExpose({
     :class="[
       resolved.kind === 'image' ? 'rounded-full overflow-hidden' : 'overflow-visible',
       interactive && aoraSpec ? 'cursor-pointer' : '',
+      feedbackClass ? `xc-avatar-feedback-${feedbackClass}` : '',
     ]"
     :style="containerStyle"
     :title="name"
@@ -274,5 +369,54 @@ defineExpose({
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
+}
+
+.xc-avatar-feedback-celebrate {
+  animation: xc-avatar-celebrate 560ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.xc-avatar-feedback-notify {
+  animation: xc-avatar-notify 620ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+
+@keyframes xc-avatar-celebrate {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  28% {
+    transform: translateY(-5px) scale(1.06);
+  }
+  52% {
+    transform: translateY(0) scale(0.98);
+  }
+  72% {
+    transform: translateY(-2px) scale(1.02);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes xc-avatar-notify {
+  0%,
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+  20% {
+    transform: rotate(-6deg) scale(1.05);
+  }
+  45% {
+    transform: rotate(6deg) scale(1.05);
+  }
+  70% {
+    transform: rotate(-3deg) scale(1.02);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xc-avatar-feedback-celebrate,
+  .xc-avatar-feedback-notify {
+    animation: none;
+  }
 }
 </style>
