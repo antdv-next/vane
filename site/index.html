@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <script>
     // Preserve v0.0.19 QR pairing & webhook deep links (?pair= / ?data= / ?host= / ?conv=).
     (function () {
@@ -22,12 +22,12 @@
       document.documentElement.lang = lang;
     })();
   </script>
-  <title>Antdv Next X-Chat — every coding agent, one transparent workbench</title>
-  <meta name="description" content="A local-first desktop and web workbench for Claude Code, Codex, Qoder, Antigravity, OpenCode and any ACP agent — every thought, tool call and diff laid out for review.">
+  <title>Antdv Next X-Chat — Every coding agent. Shipping in plain sight.</title>
+  <meta name="description" content="Bring Claude Code, Codex and any local ACP agent into one workbench — thoughts, tool calls and line-level diffs laid bare, with you on the trigger.">
   <meta name="theme-color" content="#090a0d">
   <meta name="color-scheme" content="dark">
   <meta property="og:title" content="Antdv Next X-Chat">
-  <meta property="og:description" content="Every coding agent on your machine. One transparent workbench.">
+  <meta property="og:description" content="Every coding agent. Shipping in plain sight.">
   <meta property="og:type" content="website">
   <meta property="og:image" content="assets/hero-real.webp">
   <meta name="twitter:card" content="summary_large_image">
@@ -155,21 +155,28 @@
         </a>
       </div>
 
-      <!-- Editorial asymmetric hero header -->
+      <!-- Minimalist brand hero -->
       <div class="hero-grid">
+        <canvas class="hero-shader" id="hero-shader" aria-hidden="true"></canvas>
+
+        <div class="hero-brand-eyebrow">
+          <img src="assets/logo.svg" width="22" height="22" alt="">
+          <span>Antdv Next <b>X-Chat</b></span>
+        </div>
+
         <h1 class="display">
-          <span class="line-mask"><span class="line-inner" data-l="en">Every coding agent.</span><span class="line-inner" data-l="zh">本机所有编程 Agent，</span></span>
-          <span class="line-mask"><span class="line-inner display-muted" data-l="en">One transparent workbench.</span><span class="line-inner display-muted" data-l="zh">一个透明的工作台。</span></span>
+          <span class="line-mask"><span class="line-inner"><span data-l="en">Every coding agent.</span><span data-l="zh">让所有编程 Agent，</span></span></span>
+          <span class="line-mask"><span class="line-inner display-muted"><span data-l="en">Shipping in plain sight.</span><span data-l="zh">在透明中交付。</span></span></span>
         </h1>
 
         <div class="hero-meta">
           <p class="lede" data-l="en">
-            Connect Claude Code, Codex, Qoder, Antigravity, OpenCode and any ACP agent already on your machine —
-            with every thought, execution plan, tool call and line-level diff laid out for review. Local-first. One binary. Desktop and browser.
+            Bring Claude Code, Codex and any local ACP agent into one workbench —
+            thoughts, tool calls and line-level diffs laid bare, with you on the trigger.
           </p>
           <p class="lede" data-l="zh">
-            通过 ACP 接入你本机已装好的 Claude Code、Codex、Qoder、Antigravity、OpenCode 等编程 Agent——
-            思考、执行计划、工具调用与行级 Diff，每一步清晰可审。本地优先，单个二进制，桌面与浏览器通用。
+            把你本机的 Claude Code、Codex 与任意 ACP Agent 收进同一个工作台——
+            思考、工具调用与行级 Diff 实时可见，关键时刻由你拍板。
           </p>
 
           <div class="cta-row">
@@ -926,30 +933,6 @@ pnpm serve   <span class="c"># browser UI on :4311</span></code></pre>
               <span data-l="zh">从源码构建需要 Node.js 22.6+、pnpm 与 Go。</span>
             </div>
           </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ───────────────────────── Quiet Monumental Finale ───────────────────────── -->
-    <section class="final" aria-labelledby="final-title">
-      <canvas class="final-shader" id="final-shader" aria-hidden="true"></canvas>
-      <span class="xhair xh-tl" aria-hidden="true"></span>
-      <span class="xhair xh-tr" aria-hidden="true"></span>
-      <div class="final-inner">
-        <img class="final-logo" src="assets/logo.svg" width="52" height="52" alt="" loading="lazy">
-        <h2 class="display display-sm" id="final-title">
-          <span data-l="en">Give your agents a <span class="display-muted">glass box</span>.</span>
-          <span data-l="zh">给你的 Agent 一个<span class="display-muted">玻璃盒子</span>。</span>
-        </h2>
-        <div class="cta-row">
-          <a class="btn btn-primary" href="https://github.com/antdv-next/x-chat/releases/latest" rel="noopener">
-            <svg class="i i-sm" aria-hidden="true"><use href="#i-download"/></svg>
-            <span data-l="en">Download X-Chat</span><span data-l="zh">下载 X-Chat</span>
-          </a>
-          <a class="btn btn-ghost" href="https://github.com/antdv-next/x-chat" rel="noopener">
-            <svg class="i i-sm" aria-hidden="true"><use href="#i-github"/></svg>
-            <span data-l="en">View source</span><span data-l="zh">查看源码</span>
-          </a>
         </div>
       </div>
     </section>

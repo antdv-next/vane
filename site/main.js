@@ -7,12 +7,12 @@
   /* ── Language ─────────────────────────────────────────────── */
   const META = {
     en: {
-      title: 'Antdv Next X-Chat — every coding agent, one transparent workbench',
-      desc: 'A local-first desktop and web workbench for Claude Code, Codex, Qoder, Antigravity, OpenCode and any ACP agent — every thought, tool call and diff laid out for review.',
+      title: 'Antdv Next X-Chat — Every coding agent. Shipping in plain sight.',
+      desc: 'Bring Claude Code, Codex and any local ACP agent into one workbench — thoughts, tool calls and line-level diffs laid bare, with you on the trigger.',
     },
     zh: {
-      title: 'Antdv Next X-Chat — 本机所有编程 Agent，一个透明的工作台',
-      desc: '本地优先的桌面与 Web 编程工作台，通过 ACP 连接 Claude Code、Codex、Qoder、Antigravity、OpenCode 等 Agent，思考、工具调用与代码 Diff 每一步清晰可见。',
+      title: 'Antdv Next X-Chat — 让所有编程 Agent，在透明中交付',
+      desc: '把你本机的 Claude Code、Codex 与任意 ACP Agent 收进同一个工作台——思考、工具调用与行级 Diff 实时可见，关键时刻由你拍板。',
     },
   };
 
@@ -25,12 +25,29 @@
     }
   }
 
+  const onLangChange = [];
+
+  function findScrollAnchor() {
+    if (window.scrollY < 40) return null;
+    const blocks = [...document.querySelectorAll('.hero, .band, .footer')];
+    return blocks.find((el) => el.getBoundingClientRect().bottom > 80) || blocks[blocks.length - 1] || null;
+  }
+
   function setLang(lang) {
+    const anchor = findScrollAnchor();
+    const beforeTop = anchor ? anchor.getBoundingClientRect().top : 0;
     root.lang = lang;
     try {
       localStorage.setItem('xchat-lang', lang);
     } catch {}
     applyLang();
+    for (const fn of onLangChange) fn();
+    if (anchor) {
+      const delta = anchor.getBoundingClientRect().top - beforeTop;
+      if (Math.abs(delta) > 0.5) {
+        window.scrollBy({ top: delta, behavior: 'instant' });
+      }
+    }
   }
 
   document.getElementById('lang-toggle')?.addEventListener('click', () => {
@@ -64,7 +81,6 @@
       ['.arch-grid > li', 'rv-c'],
       ['.facts-grid > li', 'rv-c'],
       ['.start-split > *', 'rv'],
-      ['.final-inner', 'rv'],
     ];
     if (!reduceMotion.matches && 'IntersectionObserver' in window) {
       root.classList.add('motion');
@@ -162,10 +178,126 @@
       });
     });
 
-    /* ── Finale WebGL Shader: Obsidian Fluted-Glass Caustics ──── */
-    const canvas = document.getElementById('final-shader');
-    const finalSection = canvas?.closest('.final');
-    if (canvas && finalSection) {
+    const heroGrid = document.querySelector('.hero-grid');
+
+    /* ── WebGL Shader: Apple-Restrained Dark Obsidian & Cobalt Silk ── */
+    const VERT_SRC = `
+      attribute vec2 a_pos;
+      void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }
+    `;
+
+    const NOISE_LIB = `
+      float hash(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hash(i);
+        float b = hash(i + vec2(1.0, 0.0));
+        float c = hash(i + vec2(0.0, 1.0));
+        float d = hash(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+
+      float fbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+        for (int i = 0; i < 4; i++) {
+          v += a * noise(p);
+          p = rot * p * 2.02 + vec2(13.7, 29.3);
+          a *= 0.5;
+        }
+        return v;
+      }
+    `;
+
+    // Hero Shader: Whisper-smooth dark liquid silk in obsidian + Antdv Next cobalt
+    // Low-contrast and biased right so left-side typography stays razor-sharp.
+    const HERO_FRAG = `
+      precision highp float;
+      uniform vec2 u_res;
+      uniform float u_time;
+      uniform vec2 u_mouse;
+      uniform float u_hover;
+      ${NOISE_LIB}
+
+      float silkH(vec2 p, float t) {
+        vec2 q = vec2(
+          fbm(p * 0.95 + vec2(t * 0.14, -t * 0.10)),
+          fbm(p * 0.95 + vec2(4.2 - t * 0.12, 1.9 + t * 0.09))
+        );
+        vec2 r = vec2(
+          fbm(p * 1.15 + 1.65 * q + vec2(1.4, 7.6) + t * 0.08),
+          fbm(p * 1.15 + 1.65 * q + vec2(6.8, 2.4) - t * 0.07)
+        );
+        float swell = sin(p.x * 1.6 + r.x * 2.6 + t * 0.34) * 0.20
+                    + cos(p.y * 1.9 - r.y * 2.3 - t * 0.26) * 0.16;
+        return fbm(p * 1.05 + 1.5 * r) * 0.72 + swell;
+      }
+
+      void main() {
+        vec2 uv = gl_FragCoord.xy / u_res;
+        float minDim = min(u_res.x, u_res.y);
+        vec2 p = (gl_FragCoord.xy - 0.5 * u_res) / minDim;
+
+        // Gentle damped cursor liquid refraction
+        vec2 m = (u_mouse - 0.5) * (u_res / minDim);
+        vec2 dM = p - m;
+        float distM = length(dM);
+        float lens = exp(-distM * distM * 3.6) * u_hover;
+        vec2 wp = p - dM * lens * 0.14;
+
+        float t = u_time * 0.32;
+        float eps = 0.025;
+        float h0 = silkH(wp, t);
+        float hx = silkH(wp + vec2(eps, 0.0), t);
+        float hy = silkH(wp + vec2(0.0, eps), t);
+        vec3 N = normalize(vec3((h0 - hx) / eps * 0.38, (h0 - hy) / eps * 0.38, 1.0));
+
+        // Soft studio lighting: understated silky specular + faint Fresnel + subtle cursor sheen
+        vec3 V = vec3(0.0, 0.0, 1.0);
+        vec3 L1 = normalize(vec3(0.55, 0.65, 0.75));
+        vec3 LM = normalize(vec3(m.x - p.x, m.y - p.y, 0.55));
+        float diff = max(dot(N, L1), 0.0);
+        float spec = pow(max(dot(N, normalize(L1 + V)), 0.0), 14.0);
+        float specM = pow(max(dot(N, normalize(LM + V)), 0.0), 18.0) * exp(-distM * distM * 3.2) * u_hover;
+        float fresnel = pow(1.0 - max(N.z, 0.0), 2.4);
+
+        // Restrained Apple dark silk palette: Obsidian -> Midnight Navy -> Subtle Ant Blue -> Cool Silver
+        vec3 baseCol = vec3(0.0353, 0.0392, 0.0510);   // #090a0d
+        vec3 midnight = vec3(0.055, 0.082, 0.145);
+        vec3 antBlue = vec3(0.086, 0.467, 1.000);      // #1677FF
+        vec3 iceSilk = vec3(0.62, 0.78, 0.98);
+
+        // Soft right-weighted presence so typography on the left stays effortlessly readable
+        float rightMask = smoothstep(0.04, 0.84, uv.x);
+        float topArc = exp(-pow(length((uv - vec2(0.78, 0.62)) * vec2(1.05, 1.35)), 2.0) * 1.45);
+        float weight = clamp(topArc * 0.92 + rightMask * 0.38, 0.0, 1.0);
+
+        vec3 col = mix(baseCol, midnight, clamp(diff * 0.85, 0.0, 1.0) * weight);
+        col += antBlue * (fresnel * 0.24 + spec * 0.16) * weight;
+        col += iceSilk * (spec * 0.22 + fresnel * 0.10) * weight;
+        col += iceSilk * specM * 0.28;
+
+        // Seamless edge melt into #090a0d
+        float edgeY = smoothstep(0.0, 0.26, uv.y) * smoothstep(1.0, 0.86, uv.y);
+        float edgeX = smoothstep(0.0, 0.16, uv.x) * smoothstep(1.0, 0.92, uv.x);
+        col = mix(baseCol, col, edgeY * edgeX);
+
+        // Filmic dither to eliminate 8-bit banding
+        col += (hash(gl_FragCoord.xy + fract(u_time)) - 0.5) / 255.0;
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `;
+
+    function mountShader(canvas, container, fragSrc, seedTime) {
+      if (!canvas || !container) return;
       const gl = canvas.getContext('webgl', {
         alpha: false,
         antialias: false,
@@ -173,264 +305,156 @@
         stencil: false,
         powerPreference: 'low-power',
       });
-      if (gl) {
-        const VERT = `
-          attribute vec2 a_pos;
-          void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }
-        `;
-        const FRAG = `
-          precision highp float;
-          uniform vec2 u_res;
-          uniform float u_time;
-          uniform vec2 u_mouse;
-          uniform float u_hover;
+      if (!gl) return;
 
-          float hash(vec2 p) {
-            p = fract(p * vec2(123.34, 456.21));
-            p += dot(p, p + 45.32);
-            return fract(p.x * p.y);
-          }
-
-          float noise(vec2 p) {
-            vec2 i = floor(p);
-            vec2 f = fract(p);
-            f = f * f * (3.0 - 2.0 * f);
-            float a = hash(i);
-            float b = hash(i + vec2(1.0, 0.0));
-            float c = hash(i + vec2(0.0, 1.0));
-            float d = hash(i + vec2(1.0, 1.0));
-            return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-          }
-
-          float fbm(vec2 p) {
-            float v = 0.0;
-            float a = 0.5;
-            mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
-            for (int i = 0; i < 5; i++) {
-              v += a * noise(p);
-              p = rot * p * 2.03 + vec2(17.1, 31.7);
-              a *= 0.5;
-            }
-            return v;
-          }
-
-          float field(vec2 p, float t, float rib, out vec2 qOut, out vec2 rOut) {
-            qOut = vec2(
-              fbm(p * 1.42 + vec2(0.0, t * 0.62) + rib),
-              fbm(p * 1.42 + vec2(5.2, -t * 0.48) - rib)
-            );
-            rOut = vec2(
-              fbm(p * 1.85 + 2.55 * qOut + vec2(1.7, 9.2) + t * 0.34),
-              fbm(p * 1.85 + 2.55 * qOut + vec2(8.3, 2.8) - t * 0.26)
-            );
-            return fbm(p * 1.62 + 2.35 * rOut);
-          }
-
-          void main() {
-            vec2 uv = gl_FragCoord.xy / u_res;
-            float minDim = min(u_res.x, u_res.y);
-            vec2 p = (gl_FragCoord.xy - 0.5 * u_res) / minDim;
-
-            // Subtle architectural fluted-glass vertical ribs
-            float ribFreq = 28.0;
-            float rib = sin(uv.x * ribFreq * 3.14159265) * 0.013;
-
-            // Damped optical lens pull toward cursor
-            vec2 m = (u_mouse - 0.5) * (u_res / minDim);
-            vec2 dM = p - m;
-            float distM = length(dM);
-            float lens = exp(-distM * distM * 5.2) * u_hover;
-            p -= dM * lens * 0.17;
-
-            float t = u_time * 0.17;
-            vec2 q, r;
-            float f = field(p, t, rib, q, r);
-
-            // Micro optical dispersion along sharp caustic ridge (borosilicate glass feel, zero neon)
-            vec2 q2, r2;
-            float fShift = field(p + vec2(0.012, 0.0), t, rib, q2, r2);
-
-            float ridge = pow(clamp(1.0 - abs(f * 2.0 - 1.0), 0.0, 1.0), 4.0);
-            float ridgeShift = pow(clamp(1.0 - abs(fShift * 2.0 - 1.0), 0.0, 1.0), 4.2);
-            float ridgeSub = pow(clamp(1.0 - abs(length(q - 0.5) * 2.15 - 0.54), 0.0, 1.0), 4.8);
-            float caustic = ridge * 0.78 + ridgeSub * 0.44;
-
-            // Fluted-glass specular catch modulated by fluid warp
-            float fluteSpec = pow(0.5 + 0.5 * cos(uv.x * ribFreq * 6.2831853 + r.x * 2.6), 6.0);
-            float glassCatch = fluteSpec * (0.14 + ridge * 0.52);
-
-            // Radial architectural falloff centered behind the glass-box headline
-            float rad = length((uv - vec2(0.5, 0.48)) * vec2(1.28, 1.42));
-            float mask = smoothstep(0.98, 0.06, rad);
-
-            float cursorBloom = exp(-distM * distM * 6.8) * u_hover * 0.26;
-
-            // Pure obsidian -> cool slate -> brushed platinum -> crisp optical white
-            vec3 baseCol = vec3(0.0353, 0.0392, 0.0510); // #090a0d
-            vec3 slateCol = vec3(0.115, 0.140, 0.192);
-            vec3 silverCol = vec3(0.70, 0.76, 0.86);
-            vec3 whiteCol = vec3(0.96, 0.98, 1.0);
-
-            vec3 col = baseCol;
-            col = mix(col, slateCol, smoothstep(0.16, 0.80, f) * mask * 0.92);
-            col += silverCol * (caustic * 0.38 + glassCatch * 0.18) * mask;
-
-            // Delicate borosilicate specular dispersion (cool silver-white + whisper ice edge)
-            vec3 disp = vec3(ridge * 0.96, mix(ridge, ridgeShift, 0.5), ridgeShift * 1.06);
-            col += whiteCol * (pow(disp, vec3(2.1)) * 0.30 + cursorBloom * (0.45 + caustic * 0.95)) * mask;
-
-            // Seamless fade into #090a0d at all four borders
-            float edgeY = smoothstep(0.0, 0.24, uv.y) * smoothstep(1.0, 0.76, uv.y);
-            float edgeX = smoothstep(0.0, 0.14, uv.x) * smoothstep(1.0, 0.86, uv.x);
-            col = mix(baseCol, col, edgeY * edgeX);
-
-            // Filmic dither to eliminate dark-tone 8-bit banding
-            col += (hash(gl_FragCoord.xy + fract(u_time)) - 0.5) / 255.0;
-
-            gl_FragColor = vec4(col, 1.0);
-          }
-        `;
-
-        const compile = (type, src) => {
-          const sh = gl.createShader(type);
-          gl.shaderSource(sh, src);
-          gl.compileShader(sh);
-          if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-            gl.deleteShader(sh);
-            return null;
-          }
-          return sh;
-        };
-
-        const vs = compile(gl.VERTEX_SHADER, VERT);
-        const fs = compile(gl.FRAGMENT_SHADER, FRAG);
-        if (vs && fs) {
-          const prog = gl.createProgram();
-          gl.attachShader(prog, vs);
-          gl.attachShader(prog, fs);
-          gl.linkProgram(prog);
-          if (gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-            gl.useProgram(prog);
-            const buf = gl.createBuffer();
-            gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-            const loc = gl.getAttribLocation(prog, 'a_pos');
-            gl.enableVertexAttribArray(loc);
-            gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-
-            const uRes = gl.getUniformLocation(prog, 'u_res');
-            const uTime = gl.getUniformLocation(prog, 'u_time');
-            const uMouse = gl.getUniformLocation(prog, 'u_mouse');
-            const uHover = gl.getUniformLocation(prog, 'u_hover');
-
-            let w = 1;
-            let h = 1;
-            let inView = false;
-            let rafId = 0;
-            let simTime = 3.8;
-            let prevTs = 0;
-            let tx = 0.5;
-            let ty = 0.5;
-            let mx = 0.5;
-            let my = 0.5;
-            let hoverTarget = 0;
-            let hoverVal = 0;
-
-            const resize = () => {
-              const r = finalSection.getBoundingClientRect();
-              const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-              w = Math.max(1, Math.round(r.width * dpr));
-              h = Math.max(1, Math.round(r.height * dpr));
-              if (canvas.width !== w || canvas.height !== h) {
-                canvas.width = w;
-                canvas.height = h;
-                gl.viewport(0, 0, w, h);
-              }
-            };
-
-            const draw = (ts) => {
-              rafId = 0;
-              const dt = prevTs ? Math.min((ts - prevTs) / 1000, 0.05) : 0;
-              prevTs = ts;
-              if (!reduceMotion.matches) simTime += dt;
-
-              const ease = Math.min(1, dt * 6.5 || 0.12);
-              mx += (tx - mx) * ease;
-              my += (ty - my) * ease;
-              hoverVal += (hoverTarget - hoverVal) * ease;
-
-              gl.uniform2f(uRes, w, h);
-              gl.uniform1f(uTime, simTime);
-              gl.uniform2f(uMouse, mx, my);
-              gl.uniform1f(uHover, hoverVal);
-              gl.drawArrays(gl.TRIANGLES, 0, 3);
-              canvas.classList.add('is-ready');
-
-              if (inView && !document.hidden && !reduceMotion.matches) {
-                rafId = requestAnimationFrame(draw);
-              }
-            };
-
-            const kick = () => {
-              resize();
-              if (!rafId) {
-                prevTs = 0;
-                rafId = requestAnimationFrame(draw);
-              }
-            };
-
-            const stop = () => {
-              if (rafId) {
-                cancelAnimationFrame(rafId);
-                rafId = 0;
-              }
-            };
-
-            finalSection.addEventListener('pointermove', (e) => {
-              if (!finePointer.matches || reduceMotion.matches) return;
-              const r = finalSection.getBoundingClientRect();
-              tx = (e.clientX - r.left) / Math.max(1, r.width);
-              ty = 1 - (e.clientY - r.top) / Math.max(1, r.height);
-              hoverTarget = 1;
-            }, { passive: true });
-            finalSection.addEventListener('pointerleave', () => {
-              hoverTarget = 0;
-            });
-
-            if ('ResizeObserver' in window) {
-              new ResizeObserver(() => {
-                resize();
-                if (inView) kick();
-              }).observe(finalSection);
-            } else {
-              addEventListener('resize', () => {
-                resize();
-                if (inView) kick();
-              });
-            }
-
-            const shIO = new IntersectionObserver(
-              ([entry]) => {
-                inView = entry.isIntersecting;
-                if (inView) kick();
-                else stop();
-              },
-              { rootMargin: '120px 0px' },
-            );
-            shIO.observe(finalSection);
-
-            document.addEventListener('visibilitychange', () => {
-              if (document.hidden) stop();
-              else if (inView) kick();
-            });
-            reduceMotion.addEventListener('change', () => {
-              stop();
-              if (inView) kick();
-            });
-          }
+      const compile = (type, src) => {
+        const sh = gl.createShader(type);
+        gl.shaderSource(sh, src);
+        gl.compileShader(sh);
+        if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+          gl.deleteShader(sh);
+          return null;
         }
+        return sh;
+      };
+
+      const vs = compile(gl.VERTEX_SHADER, VERT_SRC);
+      const fs = compile(gl.FRAGMENT_SHADER, fragSrc);
+      if (!vs || !fs) return;
+
+      const prog = gl.createProgram();
+      gl.attachShader(prog, vs);
+      gl.attachShader(prog, fs);
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
+
+      gl.useProgram(prog);
+      const buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+      const loc = gl.getAttribLocation(prog, 'a_pos');
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+      const uRes = gl.getUniformLocation(prog, 'u_res');
+      const uTime = gl.getUniformLocation(prog, 'u_time');
+      const uMouse = gl.getUniformLocation(prog, 'u_mouse');
+      const uHover = gl.getUniformLocation(prog, 'u_hover');
+
+      let w = 1;
+      let h = 1;
+      let inView = false;
+      let rafId = 0;
+      let simTime = seedTime;
+      let prevTs = 0;
+      let tx = 0.72;
+      let ty = 0.58;
+      let mx = tx;
+      let my = ty;
+      let hoverTarget = 0;
+      let hoverVal = 0;
+
+      const renderFrame = () => {
+        gl.uniform2f(uRes, w, h);
+        gl.uniform1f(uTime, simTime);
+        gl.uniform2f(uMouse, mx, my);
+        gl.uniform1f(uHover, hoverVal);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        canvas.classList.add('is-ready');
+      };
+
+      const resize = () => {
+        const r = container.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        w = Math.max(1, Math.round(r.width * dpr));
+        h = Math.max(1, Math.round(r.height * dpr));
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+          gl.viewport(0, 0, w, h);
+          if (inView) renderFrame();
+        }
+      };
+
+      const draw = (ts) => {
+        rafId = 0;
+        const dt = prevTs ? Math.min((ts - prevTs) / 1000, 0.05) : 0;
+        prevTs = ts;
+        if (!reduceMotion.matches) simTime += dt;
+
+        const ease = Math.min(1, dt * 6.5 || 0.12);
+        mx += (tx - mx) * ease;
+        my += (ty - my) * ease;
+        hoverVal += (hoverTarget - hoverVal) * ease;
+
+        renderFrame();
+
+        if (inView && !document.hidden && !reduceMotion.matches) {
+          rafId = requestAnimationFrame(draw);
+        }
+      };
+
+      const kick = () => {
+        resize();
+        if (!rafId) {
+          prevTs = 0;
+          rafId = requestAnimationFrame(draw);
+        }
+      };
+
+      const stop = () => {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      };
+
+      container.addEventListener('pointermove', (e) => {
+        if (!finePointer.matches || reduceMotion.matches) return;
+        const r = container.getBoundingClientRect();
+        tx = (e.clientX - r.left) / Math.max(1, r.width);
+        ty = 1 - (e.clientY - r.top) / Math.max(1, r.height);
+        hoverTarget = 1;
+      }, { passive: true });
+      container.addEventListener('pointerleave', () => {
+        hoverTarget = 0;
+      });
+
+      onLangChange.push(resize);
+
+      if ('ResizeObserver' in window) {
+        new ResizeObserver(() => {
+          resize();
+          if (inView) kick();
+        }).observe(container);
+      } else {
+        addEventListener('resize', () => {
+          resize();
+          if (inView) kick();
+        });
       }
+
+      const shIO = new IntersectionObserver(
+        ([entry]) => {
+          inView = entry.isIntersecting;
+          if (inView) kick();
+          else stop();
+        },
+        { rootMargin: '120px 0px' },
+      );
+      shIO.observe(container);
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) stop();
+        else if (inView) kick();
+      });
+      reduceMotion.addEventListener('change', () => {
+        stop();
+        if (inView) kick();
+      });
     }
+
+    mountShader(document.getElementById('hero-shader'), heroGrid, HERO_FRAG, 3.8);
   })();
 
   /* ── Active-section nav tracking ──────────────────────────── */
@@ -498,11 +522,16 @@
   const gTabs = [...document.querySelectorAll('.gallery-tabs [role="tab"]')];
   const gCap = document.getElementById('gallery-caption');
 
-  function syncGalleryInk(tab) {
+  function syncGalleryInk(tab, instant) {
     if (!gTabList || !gInk || !tab) return;
+    if (instant) gInk.classList.add('no-anim');
     gInk.style.width = `${tab.offsetWidth}px`;
     gInk.style.transform = `translate3d(${tab.offsetLeft}px, ${tab.offsetTop + tab.offsetHeight - 1.5}px, 0)`;
     gTabList.classList.add('has-ink');
+    if (instant) {
+      void gInk.offsetWidth;
+      gInk.classList.remove('no-anim');
+    }
   }
 
   function selectGalleryTab(tab, focus) {
@@ -532,15 +561,15 @@
   });
 
   if (gTabList && gInk && gTabs.length) {
-    const syncActiveInk = () => {
+    const syncActiveInk = (instant = true) => {
       const active = gTabs.find((t) => t.getAttribute('aria-selected') === 'true') || gTabs[0];
-      syncGalleryInk(active);
+      syncGalleryInk(active, instant);
     };
-    requestAnimationFrame(syncActiveInk);
+    requestAnimationFrame(() => syncActiveInk(true));
     if ('ResizeObserver' in window) {
-      new ResizeObserver(syncActiveInk).observe(gTabList);
+      new ResizeObserver(() => syncActiveInk(true)).observe(gTabList);
     }
-    document.getElementById('lang-toggle')?.addEventListener('click', () => requestAnimationFrame(syncActiveInk));
+    onLangChange.push(() => syncActiveInk(true));
   }
 
   /* ── Quick-start CLI tabs + smart Copy button ─────────────── */
