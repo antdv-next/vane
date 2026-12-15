@@ -100,6 +100,7 @@ export interface ScheduleRun {
 }
 
 export interface SpaceMemberOverride {
+  agentId?: string;
   modelConfigId?: string;
   modelValue?: string;
   thoughtConfigId?: string;

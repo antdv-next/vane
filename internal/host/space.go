@@ -67,9 +67,27 @@ func (h *Host) spaceLeaderDisplayName(sp Space) string {
 	return h.botDisplayName(sp.LeadBotID)
 }
 
+// effectiveSpaceMemberAgentID resolves the Agent a member bot runs under inside
+// a space. A non-empty space override wins over the Bot's global binding.
+func effectiveSpaceMemberAgentID(sp Space, bot Bot) string {
+	if ov, ok := sp.MemberOverrides[bot.ID]; ok {
+		if agentID := strings.TrimSpace(ov.AgentID); agentID != "" {
+			return agentID
+		}
+	}
+	return bot.AgentID
+}
+
 func effectiveSpaceMemberConfig(sp Space, bot Bot) (modelCfgID, modelVal, thoughtCfgID, thoughtVal string) {
 	modelCfgID, modelVal = bot.ModelConfigID, bot.ModelValue
 	thoughtCfgID, thoughtVal = bot.ThoughtConfigID, bot.ThoughtValue
+	// When the space overrides the member's Agent, the Bot's model/thought
+	// settings belong to the old Agent. Follow the new Agent's defaults unless
+	// the space explicitly overrides model/thought as well.
+	if effectiveSpaceMemberAgentID(sp, bot) != bot.AgentID {
+		modelCfgID, modelVal = "", ""
+		thoughtCfgID, thoughtVal = "", ""
+	}
 	if ov, ok := sp.MemberOverrides[bot.ID]; ok {
 		if ov.ModelValue != "" {
 			modelCfgID = ov.ModelConfigID
@@ -107,6 +125,7 @@ func (h *Host) resolveSpaceActor(sp Space, actorID string) (bot Bot, isLead bool
 		return Bot{}, false, false, false
 	}
 	b.ModelConfigID, b.ModelValue, b.ThoughtConfigID, b.ThoughtValue = effectiveSpaceMemberConfig(sp, b)
+	b.AgentID = effectiveSpaceMemberAgentID(sp, b)
 	return b, effectiveLeaderMode(sp) == "bot" && actorID == sp.LeadBotID, false, true
 }
 
@@ -1439,10 +1458,10 @@ func (h *Host) renderSpaceRoster(sp Space) string {
 		desc := ""
 		if ok {
 			desc = strings.TrimSpace(leadBot.Description)
-			if a, aok := h.agent(leadBot.AgentID); aok {
+			agentID := effectiveSpaceMemberAgentID(sp, leadBot)
+			agentName = agentID
+			if a, aok := h.agent(agentID); aok {
 				agentName = a.Name
-			} else {
-				agentName = leadBot.AgentID
 			}
 		}
 		line := fmt.Sprintf("- **%s** (`id: %s`) · 成员 Bot 担任 Leader", name, sp.LeadBotID)
@@ -1467,10 +1486,10 @@ func (h *Host) renderSpaceRoster(sp Space) string {
 		if ok {
 			name = bot.Name
 			desc = strings.TrimSpace(bot.Description)
-			if a, aok := h.agent(bot.AgentID); aok {
+			agentID := effectiveSpaceMemberAgentID(sp, bot)
+			agentName = agentID
+			if a, aok := h.agent(agentID); aok {
 				agentName = a.Name
-			} else {
-				agentName = bot.AgentID
 			}
 		}
 		roleTag := "协作专家"
@@ -1680,6 +1699,16 @@ func (h *Host) normalizeSpaceInput(in SpaceInput) (SpaceInput, error) {
 			if !seen[id] {
 				continue
 			}
+			ov.AgentID = strings.TrimSpace(ov.AgentID)
+			if ov.AgentID != "" {
+				a, ok := h.agent(ov.AgentID)
+				if !ok {
+					return SpaceInput{}, fmt.Errorf("成员 Bot 绑定的 Agent 不存在：%s", ov.AgentID)
+				}
+				if a.Disabled {
+					return SpaceInput{}, fmt.Errorf("成员 Bot 绑定的 Agent 已禁用：%s", ov.AgentID)
+				}
+			}
 			ov.ModelValue = strings.TrimSpace(ov.ModelValue)
 			if ov.ModelValue == "" {
 				ov.ModelConfigID = ""
@@ -1692,7 +1721,7 @@ func (h *Host) normalizeSpaceInput(in SpaceInput) (SpaceInput, error) {
 			} else {
 				ov.ThoughtConfigID = strings.TrimSpace(ov.ThoughtConfigID)
 			}
-			if ov.ModelValue != "" || ov.ThoughtValue != "" {
+			if ov.AgentID != "" || ov.ModelValue != "" || ov.ThoughtValue != "" {
 				cleaned[id] = ov
 			}
 		}
@@ -1905,18 +1934,31 @@ func (h *Host) updateSpace(id string, in SpaceInput) (Space, error) {
 	} else {
 		for _, botID := range removedIDs {
 			h.closeSpaceBotAllSessions(id, botID)
+			h.resetSpaceBotStateAllSessions(id, botID)
 		}
 		for _, botID := range updated.MemberBotIDs {
-			if !prevSet[botID] {
-				continue
-			}
 			bot, found := h.botByID(botID)
 			if !found {
 				continue
 			}
+			if !prevSet[botID] {
+				// A (re)joined member must not resume a stale ACP session from an
+				// earlier membership, especially when its Agent changed meanwhile.
+				h.closeSpaceBotAllSessions(id, botID)
+				h.resetSpaceBotStateAllSessions(id, botID)
+				continue
+			}
 			pmCfg, pmVal, ptCfg, ptVal := effectiveSpaceMemberConfig(prev, bot)
 			nmCfg, nmVal, ntCfg, ntVal := effectiveSpaceMemberConfig(updated, bot)
-			if pmCfg != nmCfg || pmVal != nmVal || ptCfg != ntCfg || ptVal != ntVal {
+			agentChanged := effectiveSpaceMemberAgentID(prev, bot) != effectiveSpaceMemberAgentID(updated, bot)
+			if agentChanged {
+				// A different Agent cannot resume the previous ACP session, so
+				// close the live session and clear persisted resume state; the
+				// next message starts a fresh session under the new Agent.
+				h.closeSpaceBotAllSessions(id, botID)
+				h.resetSpaceBotStateAllSessions(id, botID)
+			} else if pmCfg != nmCfg || pmVal != nmVal || ptCfg != ntCfg || ptVal != ntVal {
+				// Model/thought changes take effect on the next turn via reconnect.
 				h.closeSpaceBotAllSessions(id, botID)
 			}
 		}
@@ -2357,14 +2399,13 @@ func (h *Host) spaceMembersLive(sp Space, sessionID string) []SpaceMemberLive {
 		thoughtValue := ""
 		botName := botID
 		if hasBot {
-			botName = bot.Name
-			agentID = bot.AgentID
+			agentID = effectiveSpaceMemberAgentID(sp, bot)
 			_, modelValue, _, thoughtValue = effectiveSpaceMemberConfig(sp, bot)
-			if a, ok := h.agent(bot.AgentID); ok {
+			agentName = agentID
+			if a, ok := h.agent(agentID); ok {
 				agentName = a.Name
-			} else {
-				agentName = bot.AgentID
 			}
+			botName = bot.Name
 		}
 		item := SpaceMemberLive{
 			BotID:        botID,
@@ -2495,7 +2536,7 @@ func (h *Host) emitSpace(runKey string, events ...Event) ([]Event, error) {
 
 func (h *Host) effectiveSpaceAutoAllow(sp Space, bot Bot) bool {
 	// Pi / Oh My Pi only supports full access; see effectiveAutoAllow.
-	if isPiAgentID(bot.AgentID) {
+	if isPiAgentID(effectiveSpaceMemberAgentID(sp, bot)) {
 		return true
 	}
 	if sp.AutoAllow != nil {

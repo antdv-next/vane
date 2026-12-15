@@ -745,13 +745,17 @@ func (h *Host) recycleAgentSessions(changed map[string]bool) {
 		}
 	}
 	if h.spaces != nil {
-		botAgents := map[string]string{}
+		bots := map[string]Bot{}
 		for _, b := range h.getSettings().Bots {
-			botAgents[b.ID] = b.AgentID
+			bots[b.ID] = b
 		}
 		for _, sp := range h.spaces.list() {
 			for _, bid := range sp.MemberBotIDs {
-				if changed[botAgents[bid]] {
+				b, ok := bots[bid]
+				if !ok {
+					continue
+				}
+				if changed[effectiveSpaceMemberAgentID(sp, b)] {
 					h.closeSpaceBotAllSessions(sp.ID, bid)
 				}
 			}

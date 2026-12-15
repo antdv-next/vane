@@ -17,6 +17,8 @@ import {
   flattenModels,
   flattenThoughtOptions,
   isFreeCredit,
+  resolveMemberInheritedModelLabel,
+  resolveMemberInheritedThoughtLabel,
   resolveModelLabel,
   resolveThoughtLabel,
 } from "../modelOptions";
@@ -103,8 +105,9 @@ function cloneMemberOverrides(src?: Record<string, SpaceMemberOverride>): Record
   const out: Record<string, SpaceMemberOverride> = {};
   if (!src) return out;
   for (const [id, ov] of Object.entries(src)) {
-    if (ov && (ov.modelValue || ov.thoughtValue)) {
+    if (ov && (ov.agentId || ov.modelValue || ov.thoughtValue)) {
       out[id] = {
+        agentId: ov.agentId || "",
         modelConfigId: ov.modelValue ? ov.modelConfigId || "" : "",
         modelValue: ov.modelValue || "",
         thoughtConfigId: ov.thoughtValue ? ov.thoughtConfigId || "" : "",
@@ -117,7 +120,7 @@ function cloneMemberOverrides(src?: Record<string, SpaceMemberOverride>): Record
 
 function hasMemberOverride(botId: string): boolean {
   const ov = memberOverrides.value[botId];
-  return Boolean(ov?.modelValue || ov?.thoughtValue);
+  return Boolean(ov?.agentId || ov?.modelValue || ov?.thoughtValue);
 }
 
 const detailBot = computed<Bot | null>(
@@ -126,49 +129,82 @@ const detailBot = computed<Bot | null>(
 const detailOverride = computed<SpaceMemberOverride>(() =>
   detailBot.value ? memberOverrides.value[detailBot.value.id] ?? {} : {},
 );
-const detailAgent = computed(() =>
-  detailBot.value ? store.agents.find((a) => a.id === detailBot.value!.agentId) ?? null : null,
+const detailEffectiveAgentId = computed(
+  () => detailOverride.value.agentId || detailBot.value?.agentId || "",
 );
+const detailAgent = computed(() =>
+  detailEffectiveAgentId.value ? store.agents.find((a) => a.id === detailEffectiveAgentId.value) ?? null : null,
+);
+const detailAgentOverridden = computed(() => {
+  const b = detailBot.value;
+  return Boolean(b && detailEffectiveAgentId.value && detailEffectiveAgentId.value !== b.agentId);
+});
+const detailBotDefaultAgentLabel = computed(() => {
+  const b = detailBot.value;
+  if (!b) return "Agent 默认";
+  return botAgentName(b.agentId);
+});
+const memberAgentOptions = computed(() => {
+  const opts = [
+    { value: "", label: `跟随 Bot 设置（${detailBotDefaultAgentLabel.value}）` },
+    ...enabledAgents.value.map((a) => ({ value: a.id, label: a.name })),
+  ];
+  const cur = detailOverride.value.agentId || "";
+  if (cur && !opts.some((o) => o.value === cur)) {
+    opts.push({ value: cur, label: botAgentName(cur) });
+  }
+  return opts;
+});
 const memberModelMeta = computed(() =>
-  detailBot.value ? flattenModelOptions(detailBot.value.agentId) : { configId: "", options: [] },
+  detailEffectiveAgentId.value ? flattenModelOptions(detailEffectiveAgentId.value) : { configId: "", options: [] },
 );
 const detailBotDefaultModelLabel = computed(() => {
   const b = detailBot.value;
   if (!b) return "Agent 默认";
-  if (b.modelValue) {
-    return resolveModelLabel(store.cachedModels[b.agentId], b.modelValue);
-  }
-  return "Agent 默认";
+  return resolveMemberInheritedModelLabel(
+    b.agentId,
+    b.modelValue,
+    detailEffectiveAgentId.value,
+    store.cachedModels[detailEffectiveAgentId.value],
+  );
 });
+const detailModelInheritedLabel = computed(() =>
+  detailAgentOverridden.value ? "跟随 Agent 默认" : `跟随 Bot 设置（${detailBotDefaultModelLabel.value}）`,
+);
 const memberModelOptions = computed(() => {
   const opts = [
-    { value: "", label: `跟随 Bot 设置（${detailBotDefaultModelLabel.value}）`, credit: null as string | null },
+    { value: "", label: detailModelInheritedLabel.value, credit: null as string | null },
     ...memberModelMeta.value.options,
   ];
   const cur = detailOverride.value.modelValue ?? "";
   if (cur && !opts.some((o) => o.value === cur)) {
     opts.push({
       value: cur,
-      label: detailBot.value?.agentId ? resolveModelLabel(store.cachedModels[detailBot.value.agentId], cur) : cur,
+      label: detailEffectiveAgentId.value ? resolveModelLabel(store.cachedModels[detailEffectiveAgentId.value], cur) : cur,
       credit: null,
     });
   }
   return opts;
 });
 const memberThoughtOpt = computed(() =>
-  detailBot.value ? store.cachedThoughts[detailBot.value.agentId] ?? null : null,
+  detailEffectiveAgentId.value ? store.cachedThoughts[detailEffectiveAgentId.value] ?? null : null,
 );
 const detailBotDefaultThoughtLabel = computed(() => {
   const b = detailBot.value;
   if (!b) return "Agent 默认";
-  if (b.thoughtValue) {
-    return resolveThoughtLabel(memberThoughtOpt.value, b.thoughtValue);
-  }
-  return "Agent 默认";
+  return resolveMemberInheritedThoughtLabel(
+    b.agentId,
+    b.thoughtValue,
+    detailEffectiveAgentId.value,
+    memberThoughtOpt.value,
+  );
 });
+const detailThoughtInheritedLabel = computed(() =>
+  detailAgentOverridden.value ? "跟随 Agent 默认" : `跟随 Bot 设置（${detailBotDefaultThoughtLabel.value}）`,
+);
 const memberThoughtOptions = computed(() => {
   const opts = [
-    { value: "", label: `跟随 Bot 设置（${detailBotDefaultThoughtLabel.value}）` },
+    { value: "", label: detailThoughtInheritedLabel.value },
     ...flattenThoughtOptions(memberThoughtOpt.value),
   ];
   const cur = detailOverride.value.thoughtValue ?? "";
@@ -178,8 +214,43 @@ const memberThoughtOptions = computed(() => {
   return opts;
 });
 const probingMemberModel = computed(() =>
-  Boolean(detailBot.value && store.probingModels[detailBot.value.agentId]),
+  Boolean(detailEffectiveAgentId.value && store.probingModels[detailEffectiveAgentId.value]),
 );
+
+function savedSpaceEffectiveAgent(botId: string, bot: Bot): string {
+  const sp = savedSpace.value;
+  const savedOv = sp?.memberOverrides?.[botId];
+  return savedOv?.agentId || bot.agentId;
+}
+
+const savedSpace = computed(() => {
+  if (!isEdit.value || !editId.value) return null;
+  return store.spaces[editId.value] ?? null;
+});
+
+/** Members whose effective Agent differs from the saved space (sessions cannot resume). */
+const pendingAgentSwitchMembers = computed(() => {
+  const sp = savedSpace.value;
+  if (!sp) return [] as { botId: string; botName: string; from: string; to: string }[];
+  const out: { botId: string; botName: string; from: string; to: string }[] = [];
+  for (const id of memberBotIds.value) {
+    const b = allBots.value.find((x) => x.id === id);
+    if (!b) continue;
+    const prev = savedSpaceEffectiveAgent(id, b);
+    const next = memberOverrides.value[id]?.agentId || b.agentId;
+    if (prev !== next) {
+      out.push({ botId: id, botName: b.name, from: botAgentName(prev), to: botAgentName(next) });
+    }
+  }
+  return out;
+});
+
+const detailAgentChanged = computed(() => {
+  const b = detailBot.value;
+  const sp = savedSpace.value;
+  if (!b || !sp) return false;
+  return savedSpaceEffectiveAgent(b.id, b) !== detailEffectiveAgentId.value;
+});
 
 async function onRefreshAgentModels(agentId: string) {
   if (!agentId) return;
@@ -194,8 +265,9 @@ function updateMemberOverride(botId: string, patch: Partial<SpaceMemberOverride>
   const prev = memberOverrides.value[botId] ?? {};
   const merged: SpaceMemberOverride = { ...prev, ...patch };
   const next = { ...memberOverrides.value };
-  if (merged.modelValue || merged.thoughtValue) {
+  if (merged.agentId || merged.modelValue || merged.thoughtValue) {
     next[botId] = {
+      agentId: merged.agentId || "",
       modelConfigId: merged.modelValue ? merged.modelConfigId || "" : "",
       modelValue: merged.modelValue || "",
       thoughtConfigId: merged.thoughtValue ? merged.thoughtConfigId || "" : "",
@@ -205,6 +277,22 @@ function updateMemberOverride(botId: string, patch: Partial<SpaceMemberOverride>
     delete next[botId];
   }
   memberOverrides.value = next;
+}
+
+function onPickMemberAgent(value: string) {
+  const b = detailBot.value;
+  if (!b) return;
+  const agentId = value || "";
+  updateMemberOverride(b.id, {
+    agentId,
+    // Model / thought overrides belong to the previous Agent; reset them so
+    // the new provider starts from its own defaults.
+    modelConfigId: "",
+    modelValue: "",
+    thoughtConfigId: "",
+    thoughtValue: "",
+  });
+  if (agentId) void probeModels(agentId, cwd.value || "");
 }
 
 function onPickMemberModel(value: string) {
@@ -231,6 +319,7 @@ function resetDetailMemberOverride() {
   const b = detailBot.value;
   if (!b) return;
   updateMemberOverride(b.id, {
+    agentId: "",
     modelConfigId: "",
     modelValue: "",
     thoughtConfigId: "",
@@ -241,7 +330,8 @@ function resetDetailMemberOverride() {
 function selectMemberDetail(b: Bot) {
   memberDetailId.value = b.id;
   activeTab.value = "bot";
-  void probeModels(b.agentId, cwd.value || "");
+  const agentId = memberOverrides.value[b.id]?.agentId || b.agentId;
+  void probeModels(agentId, cwd.value || "");
 }
 
 const railNav = computed<{ key: DialogTab; label: string; icon: string }[]>(() => {
@@ -527,38 +617,8 @@ async function revealSpaceDir() {
   }
 }
 
-async function submit() {
-  if (saving.value) return;
+async function persistSpaceSave(cleanedOverrides: Record<string, SpaceMemberOverride>) {
   const trimmedName = name.value.trim();
-  if (!trimmedName) {
-    message.warning("请填写协作空间名称");
-    activeTab.value = "basic";
-    return;
-  }
-  if (leaderMode.value === "agent" && !leaderAgentId.value) {
-    message.warning("请为空间超管 Bot 选择底层 Agent");
-    activeTab.value = "leader";
-    return;
-  }
-  if (leaderMode.value === "bot" && memberBotIds.value.length === 0) {
-    message.warning("请至少选择 1 个成员 Bot 担任超管，或切回空间专属超管 Bot");
-    activeTab.value = "leader";
-    return;
-  }
-
-  const cleanedOverrides: Record<string, SpaceMemberOverride> = {};
-  for (const id of memberBotIds.value) {
-    const ov = memberOverrides.value[id];
-    if (ov && (ov.modelValue || ov.thoughtValue)) {
-      cleanedOverrides[id] = {
-        modelConfigId: ov.modelValue ? ov.modelConfigId || "" : "",
-        modelValue: ov.modelValue || "",
-        thoughtConfigId: ov.thoughtValue ? ov.thoughtConfigId || "" : "",
-        thoughtValue: ov.thoughtValue || "",
-      };
-    }
-  }
-
   const input: SpaceInput = {
     name: trimmedName,
     description: description.value.trim(),
@@ -596,6 +656,55 @@ async function submit() {
   } finally {
     saving.value = false;
   }
+}
+
+function submit() {
+  if (saving.value) return;
+  const trimmedName = name.value.trim();
+  if (!trimmedName) {
+    message.warning("请填写协作空间名称");
+    activeTab.value = "basic";
+    return;
+  }
+  if (leaderMode.value === "agent" && !leaderAgentId.value) {
+    message.warning("请为空间超管 Bot 选择底层 Agent");
+    activeTab.value = "leader";
+    return;
+  }
+  if (leaderMode.value === "bot" && memberBotIds.value.length === 0) {
+    message.warning("请至少选择 1 个成员 Bot 担任超管，或切回空间专属超管 Bot");
+    activeTab.value = "leader";
+    return;
+  }
+
+  const cleanedOverrides: Record<string, SpaceMemberOverride> = {};
+  for (const id of memberBotIds.value) {
+    const ov = memberOverrides.value[id];
+    if (ov && (ov.agentId || ov.modelValue || ov.thoughtValue)) {
+      cleanedOverrides[id] = {
+        agentId: ov.agentId || "",
+        modelConfigId: ov.modelValue ? ov.modelConfigId || "" : "",
+        modelValue: ov.modelValue || "",
+        thoughtConfigId: ov.thoughtValue ? ov.thoughtConfigId || "" : "",
+        thoughtValue: ov.thoughtValue || "",
+      };
+    }
+  }
+
+  if (pendingAgentSwitchMembers.value.length > 0) {
+    const names = pendingAgentSwitchMembers.value
+      .map((m) => `${m.botName}（${m.from} → ${m.to}）`)
+      .join("、");
+    Modal.confirm({
+      title: "切换成员供应商",
+      content: `${names}：该成员在当前空间的旧会话无法续接，下一条消息将新建会话。`,
+      okText: "继续保存",
+      cancelText: "取消",
+      onOk: () => persistSpaceSave(cleanedOverrides),
+    });
+    return;
+  }
+  void persistSpaceSave(cleanedOverrides);
 }
 </script>
 
@@ -718,7 +827,7 @@ async function submit() {
                     />
                   </span>
                   <span class="text-[10.5px] text-ink-3 truncate">
-                    {{ botAgentName(b.agentId) }}<template v-if="hasMemberOverride(b.id)"> · 自定义</template>
+                    {{ botAgentName(memberOverrides[b.id]?.agentId || b.agentId) }}<template v-if="hasMemberOverride(b.id)"> · 自定义</template>
                   </span>
                 </span>
                 <span
@@ -1256,8 +1365,26 @@ async function submit() {
                 <div class="flex flex-col gap-3">
                   <div class="flex items-center gap-2.5">
                     <span class="text-[12px] text-ink-3 w-[56px] flex-none">供应商</span>
-                    <ProviderIcon v-if="detailAgent" :id="detailAgent.id" :name="detailAgent.name" :size="14" />
-                    <span class="text-[12.5px] text-ink truncate">{{ detailAgent?.name || botAgentName(detailBot.agentId) }}</span>
+                    <Select
+                      size="small"
+                      class="flex-1 min-w-0"
+                      :value="detailOverride.agentId || ''"
+                      :options="memberAgentOptions"
+                      :placeholder="`跟随 Bot 设置（${detailBotDefaultAgentLabel}）`"
+                      @change="(v) => onPickMemberAgent(String(v ?? ''))"
+                    >
+                      <template #optionRender="{ option }">
+                        <div class="flex items-center gap-2 min-w-0">
+                          <ProviderIcon
+                            v-if="option.value"
+                            :id="String(option.value)"
+                            :name="String(option.label)"
+                            :size="13.5"
+                          />
+                          <span class="truncate">{{ option.label }}</span>
+                        </div>
+                      </template>
+                    </Select>
                   </div>
                   <div class="flex items-center gap-2.5">
                     <div class="flex items-center gap-1 w-[56px] flex-none">
@@ -1267,7 +1394,7 @@ async function submit() {
                           type="button"
                           class="inline-flex items-center border-0 bg-transparent text-ink-3 text-[11px] cursor-pointer p-0.5 rounded hover:text-ink"
                           :disabled="probingMemberModel"
-                          @click="onRefreshAgentModels(detailBot.agentId)"
+                          @click="onRefreshAgentModels(detailEffectiveAgentId)"
                         >
                           <ReloadOutlined :spin="probingMemberModel" />
                         </button>
@@ -1279,7 +1406,7 @@ async function submit() {
                       :value="detailOverride.modelValue || ''"
                       :options="memberModelOptions"
                       :loading="probingMemberModel"
-                      :placeholder="`跟随 Bot 设置（${detailBotDefaultModelLabel}）`"
+                      :placeholder="detailModelInheritedLabel"
                       @change="(v) => onPickMemberModel(String(v ?? ''))"
                     >
                       <template #optionRender="{ option }">
@@ -1303,7 +1430,7 @@ async function submit() {
                       class="flex-1 min-w-0"
                       :value="detailOverride.thoughtValue || ''"
                       :options="memberThoughtOptions"
-                      :placeholder="`跟随 Bot 设置（${detailBotDefaultThoughtLabel}）`"
+                      :placeholder="detailThoughtInheritedLabel"
                       @change="(v) => onPickMemberThought(String(v ?? ''))"
                     >
                       <template #optionRender="{ option }">
@@ -1318,6 +1445,9 @@ async function submit() {
                       </template>
                     </Select>
                   </div>
+                  <div v-if="detailAgentChanged" class="text-[11px] text-warn leading-[1.5]">
+                    该成员在当前空间的旧会话无法续接，下一条消息将新建会话。
+                  </div>
                   <div class="text-[11px] text-ink-3 leading-[1.5]">
                     仅作用于本协作空间，不会修改 Bot 本体配置；之后修改 Bot 设置也不会覆盖此处自定义。
                   </div>
@@ -1328,7 +1458,7 @@ async function submit() {
                 <div class="flex items-center gap-2 flex-wrap">
                   <Button size="small" @click="editDetailBot">前往编辑 Bot</Button>
                   <Button
-                    v-if="detailOverride.modelValue || detailOverride.thoughtValue"
+                    v-if="detailOverride.agentId || detailOverride.modelValue || detailOverride.thoughtValue"
                     size="small"
                     @click="resetDetailMemberOverride"
                   >

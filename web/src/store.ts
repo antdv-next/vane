@@ -723,12 +723,13 @@ export const activeSpaceMembersLive = computed<SpaceMemberLive[]>(() => {
   }
   for (const id of sp.memberBotIds ?? []) {
     const b = botById(id);
-    const agent = store.agents.find((x) => x.id === b?.agentId);
+    const effectiveAgentId = sp.memberOverrides?.[id]?.agentId || b?.agentId || "";
+    const agent = store.agents.find((x) => x.id === effectiveAgentId);
     out.push({
       botId: id,
       botName: b?.name || id,
-      agentId: b?.agentId || "",
-      agentName: agent?.name || b?.agentId || "",
+      agentId: effectiveAgentId,
+      agentName: agent?.name || effectiveAgentId,
       isLead: !dedicated && id === sp.leadBotId,
       status: "idle" as const,
     });

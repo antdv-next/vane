@@ -735,23 +735,53 @@ func (a *API) SaveSettings(s Settings) (Settings, error) {
 							continue
 						}
 						ov := sp.MemberOverrides[b.ID]
-						if agentChanged && (ov.ModelValue != "" || ov.ThoughtValue != "") {
-							// Underlying agent changed; drop space-level overrides that belonged to the previous agent.
+						prevAgent := effectiveSpaceMemberAgentID(sp, prev)
+						nextAgent := effectiveSpaceMemberAgentID(sp, b)
+						effectiveAgentChanged := prevAgent != nextAgent
+						droppedOverrides := false
+						if effectiveAgentChanged && (ov.ModelValue != "" || ov.ThoughtValue != "") {
+							// The member's effective Agent changed; drop space-level
+							// model/thought overrides that belonged to the previous Agent.
+							droppedOverrides = true
 							h.spaces.update(sp.ID, func(cur *Space) {
-								if cur.MemberOverrides != nil {
+								if cur.MemberOverrides == nil {
+									return
+								}
+								curOv, ok := cur.MemberOverrides[b.ID]
+								if !ok {
+									return
+								}
+								curOv.ModelConfigID = ""
+								curOv.ModelValue = ""
+								curOv.ThoughtConfigID = ""
+								curOv.ThoughtValue = ""
+								if curOv.AgentID == "" {
 									delete(cur.MemberOverrides, b.ID)
-									if len(cur.MemberOverrides) == 0 {
-										cur.MemberOverrides = nil
-									}
+								} else {
+									cur.MemberOverrides[b.ID] = curOv
+								}
+								if len(cur.MemberOverrides) == 0 {
+									cur.MemberOverrides = nil
 								}
 							})
 						}
-						// Space-customized model/thought takes precedence over the Bot's own setting:
-						// never overwrite MemberOverrides and only recycle sessions whose effective config changed.
-						effectiveChanged := agentChanged ||
-							(modelChanged && ov.ModelValue == "") ||
-							(thoughtChanged && ov.ThoughtValue == "")
-						if effectiveChanged {
+						// Space-customized agent/model/thought takes precedence over the Bot's own
+						// setting: never overwrite MemberOverrides and only recycle sessions whose
+						// effective config changed. A pinned space Agent is unaffected by changes
+						// to the global Bot's Agent.
+						pmCfg, pmVal, ptCfg, ptVal := effectiveSpaceMemberConfig(sp, prev)
+						currentSp := sp
+						if droppedOverrides {
+							if cur, ok := h.spaces.get(sp.ID); ok {
+								currentSp = cur
+							}
+						}
+						nmCfg, nmVal, ntCfg, ntVal := effectiveSpaceMemberConfig(currentSp, b)
+						if effectiveAgentChanged {
+							h.closeSpaceBotAllSessions(sp.ID, b.ID)
+							h.resetSpaceBotStateAllSessions(sp.ID, b.ID)
+							h.pushSpaceLive(sp.ID, sp.ActiveSessionID)
+						} else if pmCfg != nmCfg || pmVal != nmVal || ptCfg != ntCfg || ptVal != ntVal {
 							h.closeSpaceBotAllSessions(sp.ID, b.ID)
 							h.pushSpaceLive(sp.ID, sp.ActiveSessionID)
 						}

@@ -214,3 +214,29 @@ export function resolveThoughtLabel(opt: ConfigOption | null | undefined, raw: s
   const hit = list.find((e) => e.value === target) ?? DEFAULT_EFFORTS.find((e) => e.value === target);
   return hit?.label ?? target;
 }
+
+/**
+ * A Bot's model/thought settings belong to its globally bound Agent. When a
+ * space overrides the member's Agent, inherited model/thought must fall back
+ * to the new Agent's defaults instead of reusing the old Agent's configured
+ * value (which may not exist on the new provider).
+ */
+export function resolveMemberInheritedModelLabel(
+  botAgentId: string,
+  botModelValue: string | undefined,
+  effectiveAgentId: string,
+  cachedModelOption: ConfigOption | null | undefined,
+): string {
+  if (!botModelValue || !effectiveAgentId || effectiveAgentId !== botAgentId) return "Agent 默认";
+  return resolveModelLabel(cachedModelOption, botModelValue);
+}
+
+export function resolveMemberInheritedThoughtLabel(
+  botAgentId: string,
+  botThoughtValue: string | undefined,
+  effectiveAgentId: string,
+  cachedThoughtOption: ConfigOption | null | undefined,
+): string {
+  if (!botThoughtValue || !effectiveAgentId || effectiveAgentId !== botAgentId) return "Agent 默认";
+  return resolveThoughtLabel(cachedThoughtOption, botThoughtValue);
+}

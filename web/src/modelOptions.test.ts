@@ -6,6 +6,8 @@ import {
   flattenModels,
   flattenThoughtOptions,
   mergeCachedConfigOption,
+  resolveMemberInheritedModelLabel,
+  resolveMemberInheritedThoughtLabel,
   resolveModelLabel,
   resolveThoughtLabel,
   resolveThoughtOption,
@@ -97,6 +99,41 @@ describe("model and thought option alignment helpers", () => {
     expect(resolveThoughtOption([], cached, true)?.id).toBe("effort");
     expect(resolveThoughtOption(undefined, cached, false)?.id).toBe("effort");
     expect(resolveThoughtOption([groupedModelOpt, cached], cached, true)?.id).toBe("effort");
+  });
+
+  it("does not inherit the old Agent's model/thought labels when a space overrides the Agent", () => {
+    const oldModelOpt: ConfigOption = {
+      id: "model",
+      name: "Model",
+      category: "model",
+      type: "select",
+      currentValue: "old-model",
+      options: [
+        { value: "old-model", name: "Old Model" },
+        { value: "shared-model", name: "Shared Model" },
+      ],
+    };
+    const oldThoughtOpt: ConfigOption = {
+      id: "thought_level",
+      name: "Thought",
+      category: "thought_level",
+      type: "select",
+      currentValue: "low",
+      options: [
+        { value: "low", name: "Low" },
+        { value: "high", name: "High" },
+      ],
+    };
+
+    // Same Agent: inherit the Bot's model/thought and resolve labels from its catalog.
+    expect(resolveMemberInheritedModelLabel("codex", "shared-model", "codex", oldModelOpt)).toBe("Shared Model");
+    expect(resolveMemberInheritedThoughtLabel("codex", "low", "codex", oldThoughtOpt)).toBe("Low");
+
+    // Space overrides the Agent: inherited value falls back to the new Agent default
+    // instead of resolving the old Agent's configured model/thought.
+    expect(resolveMemberInheritedModelLabel("codex", "old-model", "claude-code", oldModelOpt)).toBe("Agent 默认");
+    expect(resolveMemberInheritedModelLabel("codex", "shared-model", "claude-code", oldModelOpt)).toBe("Agent 默认");
+    expect(resolveMemberInheritedThoughtLabel("codex", "low", "claude-code", oldThoughtOpt)).toBe("Agent 默认");
   });
 
   it("preserves cached agent default currentValue when merging live session updates", () => {

@@ -570,16 +570,24 @@ function providerNameOf(m: SpaceMemberLive): string {
   return store.agents.find((a) => a.id === m.agentId)?.name || m.agentId;
 }
 
+function memberAgentOverridden(m: SpaceMemberLive): boolean {
+  if (m.botId === LEADER_BOT_ID) return false;
+  const bot = botById(m.botId);
+  return Boolean(bot && m.agentId && m.agentId !== bot.agentId);
+}
+
 function modelLabelOf(m: SpaceMemberLive): string {
   const overrideVal = space.value?.memberOverrides?.[m.botId]?.modelValue || "";
+  const agentOverridden = memberAgentOverridden(m);
   const configured =
     m.botId === LEADER_BOT_ID
       ? space.value?.leaderModelValue || ""
-      : overrideVal || botById(m.botId)?.modelValue || "";
+      : overrideVal || (agentOverridden ? "" : botById(m.botId)?.modelValue || "");
   const primary = m.modelValue || configured || m.model || "";
   if (primary) {
     return m.agentId ? resolveModelLabel(store.cachedModels[m.agentId], primary) : primary;
   }
+  if (agentOverridden) return "Agent 默认";
   const cachedCur = m.agentId ? store.cachedModels[m.agentId]?.currentValue : undefined;
   if (typeof cachedCur === "string" && cachedCur) {
     return resolveModelLabel(store.cachedModels[m.agentId], cachedCur);
@@ -589,10 +597,11 @@ function modelLabelOf(m: SpaceMemberLive): string {
 
 function thoughtInfoOf(m: SpaceMemberLive): { value: string; label: string; tier: string } | null {
   const overrideVal = space.value?.memberOverrides?.[m.botId]?.thoughtValue || "";
+  const agentOverridden = memberAgentOverridden(m);
   const configured =
     m.botId === LEADER_BOT_ID
       ? space.value?.leaderThoughtValue || ""
-      : overrideVal || botById(m.botId)?.thoughtValue || "";
+      : overrideVal || (agentOverridden ? "" : botById(m.botId)?.thoughtValue || "");
   const raw = m.thoughtValue || configured || m.thought || "";
   if (!raw) return null;
   const label = m.agentId ? resolveThoughtLabel(store.cachedThoughts[m.agentId], raw) : raw;

@@ -219,10 +219,12 @@ type ScheduleRun struct {
 	Summary        string `json:"summary,omitempty"`
 }
 
-// SpaceMemberOverride lets a space customize a member bot's model and/or
-// thinking effort independently from the Bot's own settings. Empty fields
-// follow the Bot's configured value (which falls back to the Agent default).
+// SpaceMemberOverride lets a space customize a member bot's underlying Agent,
+// model and/or thinking effort independently from the Bot's own settings.
+// Empty fields follow the Bot's configured value (which falls back to the
+// Agent default).
 type SpaceMemberOverride struct {
+	AgentID         string `json:"agentId,omitempty"`
 	ModelConfigID   string `json:"modelConfigId,omitempty"`
 	ModelValue      string `json:"modelValue,omitempty"`
 	ThoughtConfigID string `json:"thoughtConfigId,omitempty"`
