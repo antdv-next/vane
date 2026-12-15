@@ -14,7 +14,7 @@ cd site && python3 -m http.server 4399   # or any static file server
   and the hero tilt use native scroll-driven animations only where supported; all
   motion is gated on `prefers-reduced-motion: no-preference`. The live demo shows its
   final state when motion is reduced.
-- **Assets**: `assets/*-real.webp` are genuine captures from the live X-Chat v0.0.19 workbench (`cwebp -q 90 -m 6`). Agent SVG icons mirror `web/src/components/ProviderIcon.vue` and brand colors mirror `uno.config.ts`.
+- **Assets**: `assets/*-real.webp` are genuine 2× Retina (`2720 × 1700`) captures from the live X-Chat v0.0.20 workbench encoded as pixel-exact lossless WebP (`cwebp -lossless -z 9`). Agent SVG icons mirror `web/src/components/ProviderIcon.vue` and brand colors mirror `uno.config.ts`.
 - **GitHub stats**: star count and latest release tag are fetched from the public
   GitHub API (cached for an hour); the static fallbacks stay if the request fails.
 
