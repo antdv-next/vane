@@ -38,7 +38,7 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <!-- Subtle tactile grain (pure monochrome, zero gradients) -->
+  <!-- Subtle tactile grain over the whole page -->
   <div class="grain" aria-hidden="true"></div>
 
   <!-- Icon sprite -->
@@ -133,6 +133,15 @@
   <main id="main" class="rail-width page-rail">
     <!-- ───────────────────────── Hero ───────────────────────── -->
     <section class="hero" id="top">
+      <!-- Brand-palette aurora + hairline grid (decorative, drifts with pointer) -->
+      <div class="aurora" aria-hidden="true">
+        <i class="au au-1"></i>
+        <i class="au au-2"></i>
+        <i class="au au-3"></i>
+        <i class="au au-4"></i>
+        <span class="aurora-grid"></span>
+      </div>
+
       <!-- Top architectural telemetry bar -->
       <div class="spec-strip">
         <div class="spec-cell">
@@ -153,7 +162,7 @@
       <div class="hero-grid">
         <h1 class="display">
           <span class="line-mask"><span class="line-inner" data-l="en">Every coding agent.</span><span class="line-inner" data-l="zh">本机所有编程 Agent，</span></span>
-          <span class="line-mask"><span class="line-inner display-muted" data-l="en">One transparent workbench.</span><span class="line-inner display-muted" data-l="zh">一个透明的工作台。</span></span>
+          <span class="line-mask"><span class="line-inner display-muted flow-text" data-l="en">One transparent workbench.</span><span class="line-inner display-muted flow-text" data-l="zh">一个透明的工作台。</span></span>
         </h1>
 
         <div class="hero-meta">
@@ -926,11 +935,14 @@ pnpm serve   <span class="c"># browser UI on :4311</span></code></pre>
     <section class="final" aria-labelledby="final-title">
       <span class="xhair xh-tl" aria-hidden="true"></span>
       <span class="xhair xh-tr" aria-hidden="true"></span>
+      <div class="final-glow" aria-hidden="true"></div>
       <div class="final-inner">
-        <img class="final-logo" src="assets/logo.svg" width="52" height="52" alt="" loading="lazy">
+        <span class="final-logo-wrap">
+          <img class="final-logo" src="assets/logo.svg" width="52" height="52" alt="" loading="lazy">
+        </span>
         <h2 class="display display-sm" id="final-title">
-          <span data-l="en">Give your agents a <span class="display-muted">glass box</span>.</span>
-          <span data-l="zh">给你的 Agent 一个<span class="display-muted">玻璃盒子</span>。</span>
+          <span data-l="en">Give your agents a <span class="display-muted flow-text">glass box</span>.</span>
+          <span data-l="zh">给你的 Agent 一个<span class="display-muted flow-text">玻璃盒子</span>。</span>
         </h2>
         <div class="cta-row">
           <a class="btn btn-primary" href="https://github.com/antdv-next/x-chat/releases/latest" rel="noopener">
