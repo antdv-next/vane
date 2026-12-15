@@ -48,6 +48,8 @@ import {
   closeAllPanelTabs,
   closePanelTab,
   closePanelTabs,
+  ensureVisibleTabForMode,
+  getVisiblePanelTabs,
   openNewTab,
   openSingletonTab,
   openTerminalTab,
@@ -101,13 +103,7 @@ const activeEditorPath = computed(() =>
   useNativeEditorWindow.value ? workspaceEditor.remoteActivePath : workspaceEditor.activePath,
 );
 
-const visibleTabs = computed<WorkspacePanelTab[]>(() =>
-  workspaceTabs.tabs.filter((t) => {
-    if (t.kind === "bots" && store.navMode !== "space") return false;
-    if (t.kind === "botPanel" && store.navMode !== "bot") return false;
-    return true;
-  }),
-);
+const visibleTabs = computed<WorkspacePanelTab[]>(() => getVisiblePanelTabs(store.navMode));
 
 const activeTab = computed<WorkspacePanelTab | null>(
   () => visibleTabs.value.find((t) => t.id === workspaceTabs.activeId) ?? visibleTabs.value[0] ?? null,
@@ -123,28 +119,16 @@ const hasChangesTab = computed(() => workspaceTabs.tabs.some((t) => t.kind === "
 const hasBotsTab = computed(() => store.navMode === "space" && workspaceTabs.tabs.some((t) => t.kind === "bots"));
 const hasBotPanelTab = computed(() => store.navMode === "bot" && workspaceTabs.tabs.some((t) => t.kind === "botPanel"));
 
-// Keep mode-scoped tabs coherent when switching between chat / bot / space modes.
+// Always keep at least one visible, active tab for the current mode — including on
+// initial panel mount/open when restored tabs belong to another mode (e.g. botPanel/bots),
+// and after closing the last visible tab while another mode's tab remains hidden.
 watch(
-  () => store.navMode,
-  (mode) => {
-    const cur = workspaceTabs.tabs.find((t) => t.id === workspaceTabs.activeId);
-    if (mode === "bot") {
-      if (!cur || cur.kind === "bots" || cur.kind === "new") {
-        openSingletonTab("botPanel", cur?.kind === "new" ? cur.id : undefined);
-        return;
-      }
-    }
-    if (mode !== "space" && cur?.kind === "bots") {
-      const fallback = visibleTabs.value[0];
-      if (fallback) selectPanelTab(fallback.id);
-      else openNewTab();
-    }
-    if (mode !== "bot" && cur?.kind === "botPanel") {
-      const fallback = visibleTabs.value[0];
-      if (fallback) selectPanelTab(fallback.id);
-      else openNewTab();
-    }
+  () => [props.open, store.navMode, visibleTabs.value.length] as const,
+  ([, mode], prev) => {
+    const modeChanged = !prev || prev[1] !== mode;
+    ensureVisibleTabForMode(mode, { preferBotPanel: modeChanged });
   },
+  { immediate: true },
 );
 
 // Sync docked editor tabs into unified top-level panel tabs.

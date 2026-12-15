@@ -11,6 +11,7 @@ export type WorkspacePanelTabKind =
   | "file";
 
 export type SingletonPanelTabKind = "files" | "search" | "changes" | "bots" | "botPanel";
+export type WorkspaceNavMode = "chat" | "bot" | "space";
 
 export interface WorkspacePanelTab {
   id: string;
@@ -150,6 +151,42 @@ function removeBlankNewTab(tabId?: string) {
 
 export function getActivePanelTab(): WorkspacePanelTab | null {
   return workspaceTabs.tabs.find((t) => t.id === workspaceTabs.activeId) ?? null;
+}
+
+export function isTabVisibleInMode(tab: WorkspacePanelTab, mode: WorkspaceNavMode): boolean {
+  if (tab.kind === "bots" && mode !== "space") return false;
+  if (tab.kind === "botPanel" && mode !== "bot") return false;
+  return true;
+}
+
+export function getVisiblePanelTabs(mode: WorkspaceNavMode): WorkspacePanelTab[] {
+  return workspaceTabs.tabs.filter((t) => isTabVisibleInMode(t, mode));
+}
+
+/**
+ * Guarantees the right-side workspace panel always has at least one visible tab
+ * and a visible active tab for the given navigation mode — even when persisted
+ * or remaining tabs belong to another mode (e.g. `botPanel` or `bots`).
+ */
+export function ensureVisibleTabForMode(
+  mode: WorkspaceNavMode,
+  opts?: { preferBotPanel?: boolean },
+): WorkspacePanelTab {
+  const cur = getActivePanelTab();
+  if (mode === "bot" && opts?.preferBotPanel) {
+    if (!cur || !isTabVisibleInMode(cur, mode) || cur.kind === "new") {
+      return openSingletonTab("botPanel", cur?.kind === "new" ? cur.id : undefined);
+    }
+  }
+  const visible = getVisiblePanelTabs(mode);
+  if (visible.length === 0) {
+    return mode === "bot" && opts?.preferBotPanel ? openSingletonTab("botPanel") : openNewTab();
+  }
+  if (!cur || !isTabVisibleInMode(cur, mode)) {
+    selectPanelTab(visible[0].id);
+    return visible[0];
+  }
+  return cur;
 }
 
 export function selectPanelTab(id: string) {

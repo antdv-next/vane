@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   closeAllPanelTabs,
   closePanelTab,
+  ensureVisibleTabForMode,
   getActivePanelTab,
+  getVisiblePanelTabs,
   openNewTab,
   openSingletonTab,
   openTerminalTab,
@@ -107,5 +109,30 @@ describe("workspaceTabs", () => {
     syncFileTabsWithEditor([], null);
     expect(workspaceTabs.tabs.map((t) => t.kind)).toEqual(["files"]);
     expect(getActivePanelTab()?.kind).toBe("files");
+  });
+
+  it("ensures at least one visible tab when stored or remaining tabs belong to another mode", () => {
+    // Only a botPanel tab was persisted, then the panel opens in chat mode.
+    resetWorkspaceTabsForTest(["botPanel"]);
+    expect(getVisiblePanelTabs("chat")).toHaveLength(0);
+
+    const ensured = ensureVisibleTabForMode("chat", { preferBotPanel: true });
+    expect(ensured.kind).toBe("new");
+    expect(getVisiblePanelTabs("chat")).toHaveLength(1);
+    expect(workspaceTabs.activeId).toBe(ensured.id);
+
+    // Closing the last visible tab while botPanel remains hidden must still leave a visible tab.
+    closePanelTab(ensured.id);
+    expect(getVisiblePanelTabs("chat")).toHaveLength(0);
+    const recovered = ensureVisibleTabForMode("chat");
+    expect(recovered.kind).toBe("new");
+    expect(getVisiblePanelTabs("chat")).toHaveLength(1);
+    expect(workspaceTabs.activeId).toBe(recovered.id);
+
+    // Switching into bot mode promotes the blank new tab to botPanel, while opening + inside bot mode stays on new.
+    const botTab = ensureVisibleTabForMode("bot", { preferBotPanel: true });
+    expect(botTab.kind).toBe("botPanel");
+    const extraNew = openNewTab();
+    expect(ensureVisibleTabForMode("bot").id).toBe(extraNew.id);
   });
 });
