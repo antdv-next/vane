@@ -24,7 +24,7 @@
   </script>
   <title>Antdv Next X-Chat — every coding agent, one transparent workbench</title>
   <meta name="description" content="A local-first desktop and web workbench for Claude Code, Codex, Qoder, Antigravity, OpenCode and any ACP agent — every thought, tool call and diff laid out for review.">
-  <meta name="theme-color" content="#08090b">
+  <meta name="theme-color" content="#090a0d">
   <meta name="color-scheme" content="dark">
   <meta property="og:title" content="Antdv Next X-Chat">
   <meta property="og:description" content="Every coding agent on your machine. One transparent workbench.">
@@ -133,13 +133,10 @@
   <main id="main" class="rail-width page-rail">
     <!-- ───────────────────────── Hero ───────────────────────── -->
     <section class="hero" id="top">
-      <!-- Brand-palette aurora + hairline grid (decorative, drifts with pointer) -->
-      <div class="aurora" aria-hidden="true">
-        <i class="au au-1"></i>
-        <i class="au au-2"></i>
-        <i class="au au-3"></i>
-        <i class="au au-4"></i>
-        <span class="aurora-grid"></span>
+      <!-- Quiet architectural top light + hairline grid -->
+      <div class="hero-ambient" aria-hidden="true">
+        <span class="ambient-light"></span>
+        <span class="ambient-grid"></span>
       </div>
 
       <!-- Top architectural telemetry bar -->
@@ -162,7 +159,7 @@
       <div class="hero-grid">
         <h1 class="display">
           <span class="line-mask"><span class="line-inner" data-l="en">Every coding agent.</span><span class="line-inner" data-l="zh">本机所有编程 Agent，</span></span>
-          <span class="line-mask"><span class="line-inner display-muted flow-text" data-l="en">One transparent workbench.</span><span class="line-inner display-muted flow-text" data-l="zh">一个透明的工作台。</span></span>
+          <span class="line-mask"><span class="line-inner display-muted" data-l="en">One transparent workbench.</span><span class="line-inner display-muted" data-l="zh">一个透明的工作台。</span></span>
         </h1>
 
         <div class="hero-meta">
@@ -600,6 +597,7 @@
           <div class="viz perm-instrument">
             <fieldset class="seg">
               <legend class="sr-only"><span data-l="en">Permission mode</span><span data-l="zh">权限模式</span></legend>
+              <span class="seg-thumb" aria-hidden="true"></span>
               <label><input type="radio" name="perm-mode" value="ask" checked><span data-l="en">Ask</span><span data-l="zh">每次确认</span></label>
               <label><input type="radio" name="perm-mode" value="auto"><span data-l="en">Auto</span><span data-l="zh">自动批准</span></label>
               <label><input type="radio" name="perm-mode" value="full"><span data-l="en">Full</span><span data-l="zh">完全访问</span></label>
@@ -720,6 +718,7 @@
 
       <div class="gallery-frame">
         <div class="gallery-tabs" role="tablist" aria-labelledby="gallery-title">
+          <span class="gallery-ink" aria-hidden="true"></span>
           <button role="tab" id="tab-trace" aria-controls="panel-trace" aria-selected="true"
                   data-cap-en="Line-by-line additions and deletions expanded inline inside the operation chain."
                   data-cap-zh="操作链内直接展开行级红绿代码 Diff，每次改动一眼可审。">
@@ -933,16 +932,14 @@ pnpm serve   <span class="c"># browser UI on :4311</span></code></pre>
 
     <!-- ───────────────────────── Quiet Monumental Finale ───────────────────────── -->
     <section class="final" aria-labelledby="final-title">
+      <canvas class="final-shader" id="final-shader" aria-hidden="true"></canvas>
       <span class="xhair xh-tl" aria-hidden="true"></span>
       <span class="xhair xh-tr" aria-hidden="true"></span>
-      <div class="final-glow" aria-hidden="true"></div>
       <div class="final-inner">
-        <span class="final-logo-wrap">
-          <img class="final-logo" src="assets/logo.svg" width="52" height="52" alt="" loading="lazy">
-        </span>
+        <img class="final-logo" src="assets/logo.svg" width="52" height="52" alt="" loading="lazy">
         <h2 class="display display-sm" id="final-title">
-          <span data-l="en">Give your agents a <span class="display-muted flow-text">glass box</span>.</span>
-          <span data-l="zh">给你的 Agent 一个<span class="display-muted flow-text">玻璃盒子</span>。</span>
+          <span data-l="en">Give your agents a <span class="display-muted">glass box</span>.</span>
+          <span data-l="zh">给你的 Agent 一个<span class="display-muted">玻璃盒子</span>。</span>
         </h2>
         <div class="cta-row">
           <a class="btn btn-primary" href="https://github.com/antdv-next/x-chat/releases/latest" rel="noopener">

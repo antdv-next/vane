@@ -14,14 +14,15 @@ cd site && python3 -m http.server 4399   # or any static file server
   and the hero tilt use native scroll-driven animations only where supported; all
   motion is gated on `prefers-reduced-motion: no-preference`. The live demo shows its
   final state when motion is reduced.
-- **Luminous layer** (bottom of `styles.css`): flowing light in the logo's palette
-  (`--lu-*` tokens, sampled from `assets/logo.svg`) layered on the hairline grid: a hero
-  aurora with pointer parallax, flowing gradient headlines, conic "border beams" on the
-  primary CTA, hero capture and the demo window (only while the agent is working), a pointer
-  spotlight that lights up grid hairlines, light tracing the page rails on scroll, and a
-  one-pass sweep along each section's top line. Animated angles use `@property`. Scroll
-  reveals only hide content under `html.motion`, which `main.js` sets, so the page stays
-  visible without JS. With reduced motion the gradients stay and only the movement stops.
+- **AE-grade motion & Finale WebGL shader** (bottom of `styles.css` + `main.js`): pure
+  achromatic obsidian surfaces and optical platinum highlights aligned with X-Chat — staggered
+  hero typography & rule-draw choreography, specular glass glint, 3D scroll-driven hero settle,
+  rotating registration crosshairs, magnetic CTA with silver sheen, monochrome pointer hairline
+  tracking, sliding segmented permission pill & gallery tab ink, clip-path diff unfolds,
+  synchronized architecture bus wave, and a zero-dependency WebGL GLSL fluted-glass caustics
+  shader behind the Finale (pauses offscreen via `IntersectionObserver`, renders a single
+  static frame under `prefers-reduced-motion: reduce`). No rainbow gradients; all motion is
+  gated on `prefers-reduced-motion: no-preference`.
 - **Assets**: `assets/*-real.webp` are genuine 2× Retina (`2720 × 1700`) captures from the live X-Chat v0.0.20 workbench encoded as pixel-exact lossless WebP (`cwebp -lossless -z 9`). Agent SVG icons mirror `web/src/components/ProviderIcon.vue` and brand colors mirror `uno.config.ts`.
 - **GitHub stats**: star count and latest release tag are fetched from the public
   GitHub API (cached for an hour); the static fallbacks stay if the request fails.

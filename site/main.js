@@ -46,7 +46,7 @@
 
   applyLang();
 
-  /* ── Luminous motion: scroll reveal, pointer spotlight, parallax ─ */
+  /* ── Tactile motion: scroll reveal & optical hairline tracking ─ */
   // Everything here is decorative; the page is complete without it.
   (() => {
     const finePointer = matchMedia('(hover: hover) and (pointer: fine)');
@@ -80,11 +80,11 @@
               setTimeout(() => {
                 el.classList.remove('rv', 'rv-c', 'is-in');
                 el.style.removeProperty('--i');
-              }, 900 + Number(el.style.getPropertyValue('--i') || 0) * 70);
+              }, 700 + Number(el.style.getPropertyValue('--i') || 0) * 42);
             }
           }
         },
-        { rootMargin: '0px 0px -8% 0px', threshold: 0.08 },
+        { rootMargin: '0px 0px -6% 0px', threshold: 0.06 },
       );
       for (const [sel, cls] of REVEAL) {
         document.querySelectorAll(sel).forEach((el) => {
@@ -98,8 +98,8 @@
       document.querySelectorAll('.band').forEach((b) => io.observe(b));
     }
 
-    // Pointer spotlight: hairline gaps of a grid light up around the cursor,
-    // and every cell in that grid gets a matching wash of light.
+    // Monochrome optical hairline tracking: 1px grid gaps catch subtle light
+    // near the cursor without colored glow.
     const GRIDS = '.agent-matrix, .bento-matrix, .arch-grid, .facts-grid';
     let lit = null;
     let frame = 0;
@@ -125,20 +125,9 @@
       }
     }
 
-    // Hero aurora parallax (-1 … 1 on each axis).
-    const hero = document.querySelector('.hero');
-    const aurora = hero?.querySelector('.aurora');
-
     function onMove(e) {
       last = e;
       if (!frame) frame = requestAnimationFrame(paintSpot);
-      if (aurora && !reduceMotion.matches) {
-        const r = hero.getBoundingClientRect();
-        if (e.clientY >= r.top && e.clientY <= r.bottom) {
-          aurora.style.setProperty('--px', ((e.clientX / innerWidth) * 2 - 1).toFixed(3));
-          aurora.style.setProperty('--py', (((e.clientY - r.top) / r.height) * 2 - 1).toFixed(3));
-        }
-      }
     }
 
     function bindPointer() {
@@ -156,6 +145,292 @@
     });
     finePointer.addEventListener('change', bindPointer);
     bindPointer();
+
+    // Subtle magnetic micro-pull on primary CTAs (fine pointer + motion only)
+    document.querySelectorAll('.btn-primary').forEach((btn) => {
+      btn.addEventListener('pointermove', (e) => {
+        if (!finePointer.matches || reduceMotion.matches) return;
+        const r = btn.getBoundingClientRect();
+        const dx = ((e.clientX - r.left) / r.width - 0.5) * 7;
+        const dy = ((e.clientY - r.top) / r.height - 0.5) * 5;
+        btn.style.setProperty('--mag-x', `${dx.toFixed(2)}px`);
+        btn.style.setProperty('--mag-y', `${dy.toFixed(2)}px`);
+      });
+      btn.addEventListener('pointerleave', () => {
+        btn.style.setProperty('--mag-x', '0px');
+        btn.style.setProperty('--mag-y', '0px');
+      });
+    });
+
+    /* ── Finale WebGL Shader: Obsidian Fluted-Glass Caustics ──── */
+    const canvas = document.getElementById('final-shader');
+    const finalSection = canvas?.closest('.final');
+    if (canvas && finalSection) {
+      const gl = canvas.getContext('webgl', {
+        alpha: false,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        powerPreference: 'low-power',
+      });
+      if (gl) {
+        const VERT = `
+          attribute vec2 a_pos;
+          void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }
+        `;
+        const FRAG = `
+          precision highp float;
+          uniform vec2 u_res;
+          uniform float u_time;
+          uniform vec2 u_mouse;
+          uniform float u_hover;
+
+          float hash(vec2 p) {
+            p = fract(p * vec2(123.34, 456.21));
+            p += dot(p, p + 45.32);
+            return fract(p.x * p.y);
+          }
+
+          float noise(vec2 p) {
+            vec2 i = floor(p);
+            vec2 f = fract(p);
+            f = f * f * (3.0 - 2.0 * f);
+            float a = hash(i);
+            float b = hash(i + vec2(1.0, 0.0));
+            float c = hash(i + vec2(0.0, 1.0));
+            float d = hash(i + vec2(1.0, 1.0));
+            return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+          }
+
+          float fbm(vec2 p) {
+            float v = 0.0;
+            float a = 0.5;
+            mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+            for (int i = 0; i < 5; i++) {
+              v += a * noise(p);
+              p = rot * p * 2.03 + vec2(17.1, 31.7);
+              a *= 0.5;
+            }
+            return v;
+          }
+
+          float field(vec2 p, float t, float rib, out vec2 qOut, out vec2 rOut) {
+            qOut = vec2(
+              fbm(p * 1.42 + vec2(0.0, t * 0.62) + rib),
+              fbm(p * 1.42 + vec2(5.2, -t * 0.48) - rib)
+            );
+            rOut = vec2(
+              fbm(p * 1.85 + 2.55 * qOut + vec2(1.7, 9.2) + t * 0.34),
+              fbm(p * 1.85 + 2.55 * qOut + vec2(8.3, 2.8) - t * 0.26)
+            );
+            return fbm(p * 1.62 + 2.35 * rOut);
+          }
+
+          void main() {
+            vec2 uv = gl_FragCoord.xy / u_res;
+            float minDim = min(u_res.x, u_res.y);
+            vec2 p = (gl_FragCoord.xy - 0.5 * u_res) / minDim;
+
+            // Subtle architectural fluted-glass vertical ribs
+            float ribFreq = 28.0;
+            float rib = sin(uv.x * ribFreq * 3.14159265) * 0.013;
+
+            // Damped optical lens pull toward cursor
+            vec2 m = (u_mouse - 0.5) * (u_res / minDim);
+            vec2 dM = p - m;
+            float distM = length(dM);
+            float lens = exp(-distM * distM * 5.2) * u_hover;
+            p -= dM * lens * 0.17;
+
+            float t = u_time * 0.17;
+            vec2 q, r;
+            float f = field(p, t, rib, q, r);
+
+            // Micro optical dispersion along sharp caustic ridge (borosilicate glass feel, zero neon)
+            vec2 q2, r2;
+            float fShift = field(p + vec2(0.012, 0.0), t, rib, q2, r2);
+
+            float ridge = pow(clamp(1.0 - abs(f * 2.0 - 1.0), 0.0, 1.0), 4.0);
+            float ridgeShift = pow(clamp(1.0 - abs(fShift * 2.0 - 1.0), 0.0, 1.0), 4.2);
+            float ridgeSub = pow(clamp(1.0 - abs(length(q - 0.5) * 2.15 - 0.54), 0.0, 1.0), 4.8);
+            float caustic = ridge * 0.78 + ridgeSub * 0.44;
+
+            // Fluted-glass specular catch modulated by fluid warp
+            float fluteSpec = pow(0.5 + 0.5 * cos(uv.x * ribFreq * 6.2831853 + r.x * 2.6), 6.0);
+            float glassCatch = fluteSpec * (0.14 + ridge * 0.52);
+
+            // Radial architectural falloff centered behind the glass-box headline
+            float rad = length((uv - vec2(0.5, 0.48)) * vec2(1.28, 1.42));
+            float mask = smoothstep(0.98, 0.06, rad);
+
+            float cursorBloom = exp(-distM * distM * 6.8) * u_hover * 0.26;
+
+            // Pure obsidian -> cool slate -> brushed platinum -> crisp optical white
+            vec3 baseCol = vec3(0.0353, 0.0392, 0.0510); // #090a0d
+            vec3 slateCol = vec3(0.115, 0.140, 0.192);
+            vec3 silverCol = vec3(0.70, 0.76, 0.86);
+            vec3 whiteCol = vec3(0.96, 0.98, 1.0);
+
+            vec3 col = baseCol;
+            col = mix(col, slateCol, smoothstep(0.16, 0.80, f) * mask * 0.92);
+            col += silverCol * (caustic * 0.38 + glassCatch * 0.18) * mask;
+
+            // Delicate borosilicate specular dispersion (cool silver-white + whisper ice edge)
+            vec3 disp = vec3(ridge * 0.96, mix(ridge, ridgeShift, 0.5), ridgeShift * 1.06);
+            col += whiteCol * (pow(disp, vec3(2.1)) * 0.30 + cursorBloom * (0.45 + caustic * 0.95)) * mask;
+
+            // Seamless fade into #090a0d at all four borders
+            float edgeY = smoothstep(0.0, 0.24, uv.y) * smoothstep(1.0, 0.76, uv.y);
+            float edgeX = smoothstep(0.0, 0.14, uv.x) * smoothstep(1.0, 0.86, uv.x);
+            col = mix(baseCol, col, edgeY * edgeX);
+
+            // Filmic dither to eliminate dark-tone 8-bit banding
+            col += (hash(gl_FragCoord.xy + fract(u_time)) - 0.5) / 255.0;
+
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `;
+
+        const compile = (type, src) => {
+          const sh = gl.createShader(type);
+          gl.shaderSource(sh, src);
+          gl.compileShader(sh);
+          if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+            gl.deleteShader(sh);
+            return null;
+          }
+          return sh;
+        };
+
+        const vs = compile(gl.VERTEX_SHADER, VERT);
+        const fs = compile(gl.FRAGMENT_SHADER, FRAG);
+        if (vs && fs) {
+          const prog = gl.createProgram();
+          gl.attachShader(prog, vs);
+          gl.attachShader(prog, fs);
+          gl.linkProgram(prog);
+          if (gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+            gl.useProgram(prog);
+            const buf = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+            const loc = gl.getAttribLocation(prog, 'a_pos');
+            gl.enableVertexAttribArray(loc);
+            gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+            const uRes = gl.getUniformLocation(prog, 'u_res');
+            const uTime = gl.getUniformLocation(prog, 'u_time');
+            const uMouse = gl.getUniformLocation(prog, 'u_mouse');
+            const uHover = gl.getUniformLocation(prog, 'u_hover');
+
+            let w = 1;
+            let h = 1;
+            let inView = false;
+            let rafId = 0;
+            let simTime = 3.8;
+            let prevTs = 0;
+            let tx = 0.5;
+            let ty = 0.5;
+            let mx = 0.5;
+            let my = 0.5;
+            let hoverTarget = 0;
+            let hoverVal = 0;
+
+            const resize = () => {
+              const r = finalSection.getBoundingClientRect();
+              const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+              w = Math.max(1, Math.round(r.width * dpr));
+              h = Math.max(1, Math.round(r.height * dpr));
+              if (canvas.width !== w || canvas.height !== h) {
+                canvas.width = w;
+                canvas.height = h;
+                gl.viewport(0, 0, w, h);
+              }
+            };
+
+            const draw = (ts) => {
+              rafId = 0;
+              const dt = prevTs ? Math.min((ts - prevTs) / 1000, 0.05) : 0;
+              prevTs = ts;
+              if (!reduceMotion.matches) simTime += dt;
+
+              const ease = Math.min(1, dt * 6.5 || 0.12);
+              mx += (tx - mx) * ease;
+              my += (ty - my) * ease;
+              hoverVal += (hoverTarget - hoverVal) * ease;
+
+              gl.uniform2f(uRes, w, h);
+              gl.uniform1f(uTime, simTime);
+              gl.uniform2f(uMouse, mx, my);
+              gl.uniform1f(uHover, hoverVal);
+              gl.drawArrays(gl.TRIANGLES, 0, 3);
+              canvas.classList.add('is-ready');
+
+              if (inView && !document.hidden && !reduceMotion.matches) {
+                rafId = requestAnimationFrame(draw);
+              }
+            };
+
+            const kick = () => {
+              resize();
+              if (!rafId) {
+                prevTs = 0;
+                rafId = requestAnimationFrame(draw);
+              }
+            };
+
+            const stop = () => {
+              if (rafId) {
+                cancelAnimationFrame(rafId);
+                rafId = 0;
+              }
+            };
+
+            finalSection.addEventListener('pointermove', (e) => {
+              if (!finePointer.matches || reduceMotion.matches) return;
+              const r = finalSection.getBoundingClientRect();
+              tx = (e.clientX - r.left) / Math.max(1, r.width);
+              ty = 1 - (e.clientY - r.top) / Math.max(1, r.height);
+              hoverTarget = 1;
+            }, { passive: true });
+            finalSection.addEventListener('pointerleave', () => {
+              hoverTarget = 0;
+            });
+
+            if ('ResizeObserver' in window) {
+              new ResizeObserver(() => {
+                resize();
+                if (inView) kick();
+              }).observe(finalSection);
+            } else {
+              addEventListener('resize', () => {
+                resize();
+                if (inView) kick();
+              });
+            }
+
+            const shIO = new IntersectionObserver(
+              ([entry]) => {
+                inView = entry.isIntersecting;
+                if (inView) kick();
+                else stop();
+              },
+              { rootMargin: '120px 0px' },
+            );
+            shIO.observe(finalSection);
+
+            document.addEventListener('visibilitychange', () => {
+              if (document.hidden) stop();
+              else if (inView) kick();
+            });
+            reduceMotion.addEventListener('change', () => {
+              stop();
+              if (inView) kick();
+            });
+          }
+        }
+      }
+    }
   })();
 
   /* ── Active-section nav tracking ──────────────────────────── */
@@ -217,9 +492,18 @@
     } catch {}
   })();
 
-  /* ── Gallery tabs (WAI-ARIA + caption sync) ───────────────── */
+  /* ── Gallery tabs (WAI-ARIA + caption sync + sliding ink) ─── */
+  const gTabList = document.querySelector('.gallery-tabs');
+  const gInk = gTabList?.querySelector('.gallery-ink');
   const gTabs = [...document.querySelectorAll('.gallery-tabs [role="tab"]')];
   const gCap = document.getElementById('gallery-caption');
+
+  function syncGalleryInk(tab) {
+    if (!gTabList || !gInk || !tab) return;
+    gInk.style.width = `${tab.offsetWidth}px`;
+    gInk.style.transform = `translate3d(${tab.offsetLeft}px, ${tab.offsetTop + tab.offsetHeight - 1.5}px, 0)`;
+    gTabList.classList.add('has-ink');
+  }
 
   function selectGalleryTab(tab, focus) {
     for (const t of gTabs) {
@@ -228,6 +512,7 @@
       t.tabIndex = on ? 0 : -1;
       document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
     }
+    syncGalleryInk(tab);
     if (gCap) {
       const en = tab.dataset.capEn || '';
       const zh = tab.dataset.capZh || '';
@@ -245,6 +530,18 @@
       selectGalleryTab(gTabs[(next + gTabs.length) % gTabs.length], true);
     });
   });
+
+  if (gTabList && gInk && gTabs.length) {
+    const syncActiveInk = () => {
+      const active = gTabs.find((t) => t.getAttribute('aria-selected') === 'true') || gTabs[0];
+      syncGalleryInk(active);
+    };
+    requestAnimationFrame(syncActiveInk);
+    if ('ResizeObserver' in window) {
+      new ResizeObserver(syncActiveInk).observe(gTabList);
+    }
+    document.getElementById('lang-toggle')?.addEventListener('click', () => requestAnimationFrame(syncActiveInk));
+  }
 
   /* ── Quick-start CLI tabs + smart Copy button ─────────────── */
   const cTabs = [...document.querySelectorAll('[data-code-tab]')];
