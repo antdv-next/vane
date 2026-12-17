@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
     remoteStatus: vi.fn(), create: vi.fn(), createWorktree: vi.fn(), attachWorktree: vi.fn(), connect: vi.fn(), send: vi.fn(),
     setConfig: vi.fn(), setMode: vi.fn(), saveSettings: vi.fn(), probeModels: vi.fn(), refreshModels: vi.fn(),
     deleteSpaceSession: vi.fn(), archiveSpaceSession: vi.fn(),
+    btwOpen: vi.fn(), btwClose: vi.fn(),
   },
 }));
 vi.mock("./api", () => ({
@@ -43,8 +44,9 @@ vi.mock("./components/FolderPicker.vue", () => ({ default: {} }));
 vi.mock("./components/WindowControls.vue", () => ({ default: {} }));
 vi.mock("./components/RemoteSettingsPane.vue", () => ({ default: {} }));
 vi.mock("./components/ProviderIcon.vue", () => ({ default: {} }));
-import { notifyTurnDone } from "./notify";
+import { notifyNeedYou, notifyTurnDone } from "./notify";
 import { message } from "antdv-next";
+import { openSingletonTab, resetWorkspaceTabsForTest, workspaceTabs } from "./workspaceTabs";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -55,7 +57,7 @@ function deferred<T>() {
 const agent: AgentInfo = { id: "agent", name: "Agent", command: "agent", args: [], description: "", probe: "agent", available: true };
 const settings = (): Settings => ({ theme: "system", sendKey: "enter", autoAllow: false, notifyNeedYou: true, notifyTurnDone: true, notifySound: false, notifyInApp: true, defaultAgent: "agent", recentDirs: [], agents: {}, customAgents: [] });
 const meta = (id = "chat"): Meta => ({ id, agentId: "agent", agentName: "Agent", cwd: "/project", title: "Chat", createdAt: 0, updatedAt: 0, status: "idle" });
-const live = (status: LiveState["status"] = "running"): LiveState => ({ status, configOptions: [], agentInfo: null, capabilities: { loadSession: false, image: false, audio: false, embeddedContext: false }, modes: null, commands: [], resumed: false });
+const live = (status: LiveState["status"] = "running"): LiveState => ({ status, configOptions: [], agentInfo: null, capabilities: { loadSession: false, image: false, audio: false, embeddedContext: false, fork: false }, modes: null, commands: [], resumed: false });
 const user: HostEvent = { type: "user_message", id: "u1", blocks: [{ type: "text", text: "hi" }] };
 const delta = (text: string): HostEvent => ({ type: "message_delta", text });
 const end: HostEvent = { type: "turn_end", stopReason: "end_turn" };
@@ -685,11 +687,34 @@ describe("project directories", () => {
 });
 
 describe("global notifications and pending permissions", () => {
-  it("tracks pending permissions, mutual panel exclusion, and read state across chat/bot/space", async () => {
-    mod.store.workspaceOpen = true;
+  it("opens notifications beside a blank new tab and tracks pending permissions and read state", async () => {
+    resetWorkspaceTabsForTest();
+    const blankId = workspaceTabs.tabs[0].id;
+    mod.store.workspaceOpen = false;
     mod.toggleNotifPanel(true);
-    expect(mod.store.notifPanelOpen).toBe(true);
+    expect(mod.store.workspaceOpen).toBe(true);
+    expect(mod.notificationsOpen.value).toBe(true);
+    expect(workspaceTabs.tabs.map((t) => t.kind)).toEqual(["new", "notifications"]);
+    expect(workspaceTabs.tabs.some((t) => t.id === blankId)).toBe(true);
+
+    // Re-opening reuses the notifications tab instead of stacking duplicates.
+    mod.toggleNotifPanel(false);
+    mod.toggleNotifPanel(true);
+    expect(workspaceTabs.tabs.filter((t) => t.kind === "notifications")).toHaveLength(1);
+
+    // Notifications share the tab strip: switching modules keeps all tabs in the list.
+    openSingletonTab("files");
+    expect(mod.notificationsOpen.value).toBe(false);
+    expect(workspaceTabs.tabs.map((t) => t.kind)).toEqual(["new", "notifications", "files"]);
+    mod.toggleNotifPanel(true);
+    expect(mod.notificationsOpen.value).toBe(true);
+    expect(workspaceTabs.tabs.filter((t) => t.kind === "notifications")).toHaveLength(1);
+
+    // The bell toggles the module off without dropping it from the tab strip.
+    mod.toggleNotifPanel();
+    expect(mod.notificationsOpen.value).toBe(false);
     expect(mod.store.workspaceOpen).toBe(false);
+    expect(workspaceTabs.tabs.map((t) => t.kind)).toEqual(["new", "notifications", "files"]);
 
     mod.store.metas = {
       c1: { id: "c1", title: "Bot Run", agentId: "a", agentName: "A", botId: "b1", cwd: "", status: "running", createdAt: 1, updatedAt: 2 },
@@ -713,5 +738,88 @@ describe("global notifications and pending permissions", () => {
     expect(mod.store.turnOutcome.c1).toBe("done");
     expect(mod.globalPendingCount.value).toBe(1);
     expect(mod.globalNotifCount.value).toBe(1);
+  });
+});
+
+
+describe("btw ephemeral side chats", () => {
+  it("creates, streams and closes in-memory threads without notifications or sidebar entries", async () => {
+    await mod.select("chat");
+    const btwMeta: Meta = { ...meta("btw-1"), title: "旁聊", ephemeral: true, btwParentId: "chat", titleLocked: true };
+    mocks.api.btwOpen.mockResolvedValueOnce(btwMeta);
+    mocks.api.open.mockResolvedValueOnce({
+      meta: btwMeta,
+      live: live("ready"),
+      events: [user, delta("answer"), end],
+      epoch: "host",
+      revision: 1,
+    });
+    await expect(mod.ensureBtwThread("chat")).resolves.toBe("btw-1");
+    expect(mocks.api.btwOpen).toHaveBeenCalledWith("chat");
+    expect(mod.store.btwThreads.chat).toBe("btw-1");
+    expect(mod.sortedMetas.value.map((m) => m.id)).not.toContain("btw-1");
+    expect(answerText(mod.store.transcripts["btw-1"].turns[0])).toBe("answer");
+
+    // Re-opening the same conversation reuses its thread.
+    await expect(mod.ensureBtwThread("chat")).resolves.toBe("btw-1");
+    expect(mocks.api.btwOpen).toHaveBeenCalledTimes(1);
+
+    // A subsequent btw turn streams into the transcript but never notifies,
+    // marks unseen or inflates the global badge.
+    vi.mocked(notifyTurnDone).mockClear();
+    vi.mocked(notifyNeedYou).mockClear();
+    mocks.listener({
+      kind: "events",
+      conversationId: "btw-1",
+      epoch: "host",
+      revision: 2,
+      events: [
+        { ...user, id: "u2", blocks: [{ type: "text", text: "again" }] },
+        { type: "permission_request", requestId: "r1", options: [{ optionId: "reject", name: "拒绝", kind: "reject_once" }] },
+        { type: "permission_resolved", requestId: "r1", optionId: "reject", auto: true },
+        delta(" more"),
+        end,
+      ],
+    });
+    expect(answerText(mod.store.transcripts["btw-1"].turns[1])).toBe("more");
+    expect(notifyTurnDone).not.toHaveBeenCalled();
+    expect(notifyNeedYou).not.toHaveBeenCalled();
+    expect(mod.store.turnOutcome["btw-1"]).toBeUndefined();
+    expect(mod.globalNotifCount.value).toBe(0);
+
+    // Closing deletes the thread state and its ephemeral meta.
+    mocks.api.btwClose.mockResolvedValueOnce(undefined);
+    await mod.closeBtwThread("chat");
+    expect(mocks.api.btwClose).toHaveBeenCalledWith("btw-1");
+    expect(mod.store.btwThreads.chat).toBeUndefined();
+    expect(mod.store.metas["btw-1"]).toBeUndefined();
+    expect(mod.store.transcripts["btw-1"]).toBeUndefined();
+
+    // The next send opens a fresh ephemeral thread.
+    const nextMeta: Meta = { ...btwMeta, id: "btw-2" };
+    mocks.api.btwOpen.mockResolvedValueOnce(nextMeta);
+    mocks.api.open.mockResolvedValueOnce({ meta: nextMeta, live: live("ready"), events: [], epoch: "host", revision: 0 });
+    mocks.api.send.mockResolvedValueOnce(undefined);
+    await mod.sendBtw("chat", [{ type: "text", text: "hi" }]);
+    expect(mocks.api.btwOpen).toHaveBeenCalledTimes(2);
+    expect(mocks.api.send).toHaveBeenCalledWith("btw-2", [{ type: "text", text: "hi" }]);
+    expect(mod.store.btwThreads.chat).toBe("btw-2");
+  });
+
+  it("offers btw only when the active chat's live capabilities include fork", async () => {
+    await mod.select("chat");
+    expect(mod.btwAvailable.value).toBe(false);
+    mocks.listener({
+      kind: "live",
+      conversationId: "chat",
+      live: { ...live("ready"), capabilities: { ...live("ready").capabilities, fork: true } },
+    });
+    expect(mod.btwAvailable.value).toBe(true);
+    // A fork-less agent (or one whose capabilities are not known yet) gets no btw.
+    mocks.listener({ kind: "live", conversationId: "chat", live: live("ready") });
+    expect(mod.btwAvailable.value).toBe(false);
+    // Switching away from a chat never offers btw.
+    mod.store.activeId = null;
+    expect(mod.btwAvailable.value).toBe(false);
   });
 });

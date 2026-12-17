@@ -1737,7 +1737,7 @@ const activeNav = computed(() => {
           <section class="flex items-center gap-[14px] py-[10px] border-0 border-b border-solid border-line last-of-type:border-b-0">
             <div class="flex-1 min-w-0">
               <div class="text-[13px] fw-530">文件预览方式</div>
-              <div class="text-[11.5px] text-ink-3 mt-[1px]">默认在右侧面板内嵌打开文件，也可切换为浮层 / 独立窗口</div>
+              <div class="text-[11.5px] text-ink-3 mt-[1px]">默认在「文件」标签页内分栏打开，也可切换为浮层 / 独立窗口</div>
             </div>
             <div class="inline-flex items-center gap-[2px] p-[3px] rounded-[9px] bg-hover border border-solid border-line-strong flex-none" role="radiogroup" aria-label="文件预览方式">
               <button

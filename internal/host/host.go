@@ -72,6 +72,10 @@ type Host struct {
 	lives   map[string]*live
 	sending map[string]bool
 
+	// Btw (旁聊) threads live only in memory (see btw.go).
+	btwMu       sync.Mutex
+	btwByParent map[string]string
+
 	spaceDeleteMu sync.Mutex
 	spaceMu       sync.Mutex
 	spaceRuntimes map[string]*spaceRuntime
@@ -165,6 +169,9 @@ func (h *Host) listPendingPermissions() []PendingPermission {
 	for _, item := range convItems {
 		m, ok := h.store.meta(item.convID)
 		if !ok {
+			continue
+		}
+		if m.Ephemeral {
 			continue
 		}
 		scope := "chat"
@@ -1084,6 +1091,27 @@ func (h *Host) open(ctx context.Context, m Meta) (LiveState, string, error) {
 		"cwd":       sessionCwd,
 		"autoAllow": h.effectiveAutoAllow(m),
 	}
+	if m.Ephemeral {
+		// A btw session must not run tools: Claude disables its built-ins via
+		// _meta (in the sidecar), and every agent also auto-rejects permission
+		// requests instead of waiting for (or silently allowing) one.
+		params["autoDeny"] = true
+		if m.AcpSessionID == "" {
+			// Fork the parent conversation's full ACP history into a fresh
+			// session. forkKey makes the sidecar reuse the parent's agent
+			// connection, which can fork the live session on the spot.
+			parentID := m.BtwParentID
+			source := ""
+			if parentID != "" {
+				source = h.btwForkSource(parentID)
+			}
+			if source == "" {
+				return LiveState{}, "", errors.New("当前对话还没有可 fork 的会话")
+			}
+			params["forkFrom"] = source
+			params["forkKey"] = parentID
+		}
+	}
 	if m.AcpSessionID != "" {
 		params["resumeId"] = m.AcpSessionID
 	}
@@ -1269,6 +1297,13 @@ func (h *Host) send(ctx context.Context, id string, blocks []Block) error {
 	blocks = h.injectBotContextIfNeeded(m, blocks)
 	blocks, usedHandoff := h.injectHandoffContextIfNeeded(m, blocks)
 	blocks, usedFork := h.injectForkContextIfNeeded(m, blocks)
+	// Btw adds its short standing note only to the copy sent to the agent; the
+	// ephemeral transcript keeps the user's own blocks. Full context comes from
+	// forking the parent ACP session, not from a summary.
+	wireBlocks := blocks
+	if m.Ephemeral {
+		wireBlocks = btwWireBlocks(m, blocks)
+	}
 	text := ""
 	for _, b := range blocks {
 		if b["type"] == "text" {
@@ -1336,7 +1371,7 @@ func (h *Host) send(ctx context.Context, id string, blocks []Block) error {
 
 	sc, err := h.sidecar()
 	if err == nil {
-		err = sc.call(ctx, "prompt", map[string]any{"key": id, "blocks": blocks}, nil)
+		err = sc.call(ctx, "prompt", map[string]any{"key": id, "blocks": wireBlocks}, nil)
 	}
 	if err != nil {
 		h.finishTurn(id, Event{"type": "turn_end", "stopReason": "error", "error": err.Error()})
@@ -1466,6 +1501,10 @@ func (h *Host) agentEvents(id string, events []Event) {
 		keep = append(keep, e)
 	}
 	h.liveMu.Unlock()
+	ephemeral := false
+	if m, ok := h.store.meta(id); ok {
+		ephemeral = m.Ephemeral
+	}
 	if len(keep) > 0 {
 		h.emit(id, keep...)
 		settled := map[string]bool{}
@@ -1478,6 +1517,9 @@ func (h *Host) agentEvents(id string, events []Event) {
 		}
 		for _, ev := range keep {
 			if t, _ := ev["type"].(string); t == "permission_request" {
+				if ephemeral {
+					continue
+				}
 				rid, _ := ev["requestId"].(string)
 				if resolved, _ := ev["resolved"].(bool); !resolved && !settled[rid] {
 					detail := ""
@@ -1521,7 +1563,7 @@ func (h *Host) agentEvents(id string, events []Event) {
 			turnEnd["scheduled"] = true
 		}
 		h.finishTurn(id, turnEnd)
-		if h.remote != nil && !wasScheduled {
+		if h.remote != nil && !wasScheduled && !ephemeral {
 			reason, _ := turnEnd["stopReason"].(string)
 			errMsg, _ := turnEnd["error"].(string)
 			if reason == "end_turn" || reason == "error" || reason == "max_tokens" || reason == "refusal" || errMsg != "" {
@@ -1616,7 +1658,13 @@ func (h *Host) remove(id string) {
 		h.scheduler.onSessionClosed(id, "对话已删除")
 	}
 	h.store.remove(id)
+	children := h.btwChildren(id)
+	h.btwForget(id)
 	h.opts.Push(Push{Kind: "removed", ConversationID: id})
+	// Removing a main conversation discards the temporary side chat with it.
+	for _, child := range children {
+		h.remove(child)
+	}
 }
 
 // ------------------------------------------------------------- utilities

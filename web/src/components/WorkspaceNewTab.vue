@@ -2,7 +2,7 @@
 import { Icon } from "@iconify/vue";
 import { computed, nextTick, ref, watch } from "vue";
 import { renderFileIcon } from "../fileIcons";
-import { isMac, store } from "../store";
+import { btwAvailable, globalNotifCount, isMac, store } from "../store";
 import type { WorkspaceNode } from "../types";
 import { folderLabelFor, workspaceTabs, type SingletonPanelTabKind } from "../workspaceTabs";
 
@@ -166,6 +166,13 @@ const cards = computed<LauncherCard[]>(() => {
       onClick: () => emit("openTool", "changes"),
     },
     {
+      key: "notifications",
+      label: "通知",
+      icon: "lucide:bell",
+      hint: globalNotifCount.value > 0 ? `${globalNotifCount.value} 条待处理` : undefined,
+      onClick: () => emit("openTool", "notifications"),
+    },
+    {
       key: "terminal",
       label: "终端",
       icon: "lucide:square-terminal",
@@ -194,6 +201,16 @@ const cards = computed<LauncherCard[]>(() => {
       label: "Bot 面板",
       icon: "lucide:calendar-clock",
       onClick: () => emit("openTool", "botPanel"),
+    });
+  }
+  // Btw (旁聊) is offered only for agents that advertise ACP session/fork.
+  if (store.navMode === "chat" && btwAvailable.value) {
+    list.push({
+      key: "btw",
+      label: "旁聊",
+      icon: "lucide:message-circle-more",
+      hint: "完整上下文 · 不落会话",
+      onClick: () => emit("openTool", "btw"),
     });
   }
   return list;

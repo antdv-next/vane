@@ -1,0 +1,115 @@
+diff --git a/dist/acp/adapter-impl.d.ts b/dist/acp/adapter-impl.d.ts
+index 3314955f8e3087d0fbc78ffbc404204ac0f4be64..defce6770c15b8f3ca6e7d72750306fc35853c3e 100644
+--- a/dist/acp/adapter-impl.d.ts
++++ b/dist/acp/adapter-impl.d.ts
+@@ -1,4 +1,4 @@
+-import type { AdapterOptions, AgentAdapter, AgentLaunchSpec, AgentSessionSummary, CreateSessionOptions, AgentSession } from '../adapter.js';
++import type { AdapterOptions, AgentAdapter, AgentLaunchSpec, AgentSessionSummary, CreateSessionOptions, ForkSessionOptions, AgentSession } from '../adapter.js';
+ import type { SetSessionConfigOptionRequest, SetSessionConfigOptionResponse } from '@agentclientprotocol/sdk';
+ import type { AgentCapabilities } from '../capabilities.js';
+ import { AcpAgentConnection } from './connection.js';
+@@ -16,6 +16,8 @@ export declare class AcpAgentAdapter implements AgentAdapter {
+     get rawConnection(): AcpAgentConnection | undefined;
+     connect(): Promise<AgentCapabilities>;
+     createSession(options: CreateSessionOptions): Promise<AgentSession>;
++    /** ACP session/fork — a new session carrying a copy of an existing session's history. */
++    forkSession(options: ForkSessionOptions): Promise<AgentSession>;
+     authenticate(methodId: string): Promise<void>;
+     /** ACP `session/set_config_option` through the live connection. */
+     setSessionConfigOption(params: SetSessionConfigOptionRequest): Promise<SetSessionConfigOptionResponse>;
+diff --git a/dist/acp/adapter-impl.js b/dist/acp/adapter-impl.js
+index d2329d38e6518f2ca78552b85e78dd11536246b0..1f948e4fc2c6f9d6b1bb88654e8bbc88fc88e173 100644
+--- a/dist/acp/adapter-impl.js
++++ b/dist/acp/adapter-impl.js
+@@ -28,6 +28,13 @@ export class AcpAgentAdapter {
+             await connection.connect();
+         return connection.createSession(options);
+     }
++    async forkSession(options) {
++        this.#connection ??= new AcpAgentConnection(this.launch, this.options);
++        const connection = this.#connection;
++        if (!connection.isConnected)
++            await connection.connect();
++        return connection.forkSession(options);
++    }
+     async authenticate(methodId) {
+         this.#connection ??= new AcpAgentConnection(this.launch, this.options);
+         await this.#connection.authenticate(methodId);
+diff --git a/dist/acp/connection.d.ts b/dist/acp/connection.d.ts
+index 6058c5a380fcf9a0ffb8a1d4cd442746c751acd0..0d73db83c62042f623c7e1af4ce7bd7732abff8f 100644
+--- a/dist/acp/connection.d.ts
++++ b/dist/acp/connection.d.ts
+@@ -1,5 +1,5 @@
+ import * as acp from '@agentclientprotocol/sdk';
+-import type { AdapterOptions, AgentLaunchSpec, CreateSessionOptions } from '../adapter.js';
++import type { AdapterOptions, AgentLaunchSpec, CreateSessionOptions, ForkSessionOptions } from '../adapter.js';
+ import type { AgentCapabilities } from '../capabilities.js';
+ import type { AgentSessionSummary } from '../adapter.js';
+ import type { ContentBlock } from '../events.js';
+@@ -16,6 +16,8 @@ export declare class AcpAgentConnection {
+     get rawConnection(): acp.ClientSideConnection | undefined;
+     connect(): Promise<AgentCapabilities>;
+     createSession(options: CreateSessionOptions): Promise<AcpSession>;
++    /** ACP session/fork — a new session carrying a copy of an existing session's history. */
++    forkSession(options: ForkSessionOptions): Promise<AcpSession>;
+     prompt(sessionId: string, blocks: ContentBlock[], meta?: Record<string, unknown>): Promise<acp.PromptResponse>;
+     cancel(sessionId: string): Promise<void>;
+     setSessionMode(sessionId: string, modeId: string): Promise<void>;
+diff --git a/dist/acp/connection.js b/dist/acp/connection.js
+index 8e88430c5ea3964f8de69b6937839c51f672eecf..69b973863707e37eedb4c0b8fe29137c2d15d467 100644
+--- a/dist/acp/connection.js
++++ b/dist/acp/connection.js
+@@ -189,6 +189,23 @@ export class AcpAgentConnection {
+         this.#sessions.set(session.id, session);
+         return session;
+     }
++    async forkSession(options) {
++        const connection = this.#connection;
++        if (!connection || !this.#initResponse) {
++            throw new AdapterError('unknown', 'connect() must complete before forkSession()');
++        }
++        const meta = options.meta;
++        const response = await connection.unstable_forkSession({
++            sessionId: options.sessionId,
++            cwd: options.cwd,
++            ...(options.mcpServers ? { mcpServers: options.mcpServers } : {}),
++            ...(options.additionalDirectories ? { additionalDirectories: options.additionalDirectories } : {}),
++            ...(meta ? { _meta: meta } : {}),
++        });
++        const session = new AcpSession(response.sessionId, response, this, { adoptable: false });
++        this.#sessions.set(session.id, session);
++        return session;
++    }
+     async prompt(sessionId, blocks, meta) {
+         const connection = this.#connection;
+         if (!connection)
+diff --git a/dist/adapter.d.ts b/dist/adapter.d.ts
+index b06bc1f23e67a9bbe238b134c26de462c01d629a..c69d1fc0faf32ca985bda82e7d4c86f371372b7c 100644
+--- a/dist/adapter.d.ts
++++ b/dist/adapter.d.ts
+@@ -37,6 +37,16 @@ export interface PromptOptions {
+     /** Sent as `_meta` on `session/prompt` — e.g. goal control or brand metadata. */
+     meta?: Record<string, unknown>;
+ }
++/** Fork an existing ACP session (session/fork, only when the agent advertises it). */
++export interface ForkSessionOptions {
++    /** The ACP session to fork. */
++    sessionId: string;
++    cwd: string;
++    mcpServers?: McpServer[];
++    additionalDirectories?: string[];
++    /** Sent as `_meta` on `session/fork` — brand extension hooks live here. */
++    meta?: Record<string, unknown>;
++}
+ /**
+  * One conversation with one agent. Events stream through `events` while
+  * `prompt()` resolves when the turn ends (ACP semantics: one active prompt
+@@ -91,6 +101,8 @@ export interface AgentAdapter {
+     /** Spawn the agent process and run the ACP handshake. Idempotent. */
+     connect(): Promise<AgentCapabilities>;
+     createSession(options: CreateSessionOptions): Promise<AgentSession>;
++    /** Fork an existing session when the agent advertises session/fork. */
++    forkSession?(options: ForkSessionOptions): Promise<AgentSession>;
+     authenticate?(methodId: string): Promise<void>;
+     /** List sessions known to the agent (only when it advertises `listSessions`). */
+     listSessions?(options?: {

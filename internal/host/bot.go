@@ -498,6 +498,11 @@ func isReservedPiAgentID(id string) bool {
 }
 
 func (h *Host) effectiveAutoAllow(m Meta) bool {
+	// Ephemeral btw threads never auto-approve tools: the sidecar rejects
+	// permission requests instead (see open's autoDeny flag).
+	if m.Ephemeral {
+		return false
+	}
 	// Pi / Oh My Pi only supports full access. The composer offers no other
 	// mode for it, so forcing the policy here keeps the visible mode and the
 	// real one in sync; a per-bot override cannot be honored anyway.

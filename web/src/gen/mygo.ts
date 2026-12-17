@@ -193,6 +193,11 @@ export interface Capabilities {
   image: boolean;
   audio: boolean;
   embeddedContext: boolean;
+  /**
+   * Fork is ACP `session/fork`: a fresh session copied from an existing
+   * session's full history. Only fork-capable agents offer btw (旁聊).
+   */
+  fork: boolean;
 }
 
 export interface ChatModelPref {
@@ -330,6 +335,14 @@ export interface Meta {
   status: string;
   /** Pending is how many permission requests wait on the user. */
   pending?: number;
+  /**
+   * Ephemeral marks a btw (旁聊) thread: its meta and transcript live only in
+   * memory. It is never written to index.json / conversations/, never listed
+   * in Bootstrap, and disappears when its tab closes or the host exits.
+   */
+  ephemeral?: boolean;
+  /** BtwParentID is the main conversation an ephemeral btw thread belongs to. */
+  btwParentId?: string;
 }
 
 export interface Mode {
@@ -1057,6 +1070,20 @@ export const Host = {
   attachWorktree: bind<[string, string], Meta>("Host.AttachWorktree", (agentID: string, path: string) => [agentID, path]),
   /** Bootstrap returns everything the first frame needs. */
   bootstrap: bind<[], Bootstrap>("Host.Bootstrap", () => []),
+  /**
+   * BtwClose discards an ephemeral btw thread and its agent session. Closing a
+   * normal conversation ID is rejected; deleting the parent conversation closes
+   * its btw threads automatically.
+   */
+  btwClose: bind<[string], void>("Host.BtwClose", (id: string) => [id]),
+  /**
+   * BtwOpen returns the in-memory side chat attached to parentID, creating it on
+   * first use. A btw thread inherits the parent's agent, working directory and
+   * model selection but never appears in the sidebar, index.json or Bootstrap.
+   * Only agents advertising ACP session/fork are offered btw; full context comes
+   * from forking the parent conversation instead of a token-costly summary.
+   */
+  btwOpen: bind<[string], Meta>("Host.BtwOpen", (parentID: string) => [parentID]),
   /** Cancel stops the running turn. */
   cancel: bind<[string], void>("Host.Cancel", (id: string) => [id]),
   /**

@@ -1,11 +1,9 @@
 <script setup lang="ts">
-import { CloseOutlined } from "@antdv-next/icons";
 import { Icon, addCollection, type IconifyJSON } from "@iconify/vue";
 import rawLucide from "virtual:iconify-lucide";
-import { Button, Tooltip, message } from "antdv-next";
+import { Button, message } from "antdv-next";
 import { computed, ref } from "vue";
 import {
-  globalNotifCount,
   globalPendingCount,
   markAllGlobalNotifsRead,
   respond,
@@ -19,12 +17,6 @@ import BotAvatar from "./BotAvatar.vue";
 import ProviderIcon from "./ProviderIcon.vue";
 
 addCollection(rawLucide as unknown as IconifyJSON);
-
-const props = defineProps<{
-  open: boolean;
-}>();
-
-const emit = defineEmits<{ close: [] }>();
 
 type FilterTab = "all" | "pending" | "chat" | "bot" | "space";
 
@@ -172,7 +164,7 @@ const activityNotifs = computed<ActivityNotif[]>(() => {
   const out: ActivityNotif[] = [];
 
   for (const m of Object.values(store.metas)) {
-    if (m.archived) continue;
+    if (m.archived || m.ephemeral) continue;
     const outcome = store.turnOutcome[m.id];
     const status = store.lives[m.id]?.status ?? m.status;
     const kind: "err" | "ok" | null =
@@ -287,50 +279,13 @@ const tabs = computed<{ key: FilterTab; label: string; count?: number }[]>(() =>
 </script>
 
 <template>
-  <aside
-    class="xc-notif-slot flex-none h-full min-h-0 relative overflow-hidden glass border-0 border-l border-solid z-8 transition-[width,background-color,border-color,opacity] ease-xc"
-    :class="
-      props.open
-        ? 'w-[360px] max-md:fixed max-md:inset-y-0 max-md:right-0 max-md:w-[min(360px,92vw)] max-md:z-40 bg-sidebar border-l-line opacity-100 duration-240'
-        : 'w-0 bg-transparent border-l-transparent opacity-0 pointer-events-none duration-220'
-    "
+  <div
+    class="xc-notif-pane flex-1 min-h-0 flex flex-col"
     aria-label="全局通知与审批中心"
   >
-    <div class="w-[360px] max-md:w-[min(360px,92vw)] h-full min-h-0 flex flex-col">
-      <!-- Header -->
-      <header class="flex-none h-titlebar flex items-center gap-2 px-3 border-0 border-b border-solid border-line select-none">
-        <Icon icon="lucide:bell" :width="14.5" :height="14.5" class="text-ink-2 flex-none" />
-        <span class="text-[13px] fw-600 text-ink">通知中心</span>
-        <span
-          v-if="globalNotifCount > 0"
-          class="text-[10.5px] font-mono px-1.5 py-[1px] rounded-full"
-          :class="globalPendingCount > 0 ? 'bg-warn-soft text-warn' : 'bg-hover text-ink-3'"
-        >
-          {{ globalNotifCount }}
-        </span>
-        <span class="flex-1" />
-        <button
-          v-if="hasUnreadOk"
-          type="button"
-          class="border-0 bg-transparent text-[11.5px] text-ink-3 cursor-pointer px-1.5 py-[2px] rounded-[6px] transition-colors hover:bg-hover hover:text-ink"
-          @click="markAllGlobalNotifsRead"
-        >
-          全部已读
-        </button>
-        <Tooltip title="关闭" :mouse-enter-delay="0.35">
-          <button
-            type="button"
-            class="inline-grid place-items-center w-6 h-6 border-0 p-0 rounded-[6px] bg-transparent text-ink-3 cursor-pointer transition-colors hover:bg-hover hover:text-ink"
-            aria-label="关闭通知中心"
-            @click="emit('close')"
-          >
-            <CloseOutlined class="text-[11.5px]" />
-          </button>
-        </Tooltip>
-      </header>
-
-      <!-- Filter Tabs -->
-      <div class="flex-none flex items-center gap-1 px-2.5 py-2 border-0 border-b border-solid border-line overflow-x-auto">
+    <!-- Filter Tabs + read-all action -->
+    <div class="flex-none flex items-center gap-1 px-2.5 py-2 border-0 border-b border-solid border-line">
+      <div class="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto">
         <button
           v-for="t in tabs"
           :key="t.key"
@@ -352,9 +307,18 @@ const tabs = computed<{ key: FilterTab; label: string; count?: number }[]>(() =>
           </span>
         </button>
       </div>
+      <button
+        v-if="hasUnreadOk"
+        type="button"
+        class="flex-none border-0 bg-transparent text-[11.5px] text-ink-3 cursor-pointer px-1.5 py-[2px] rounded-[6px] transition-colors hover:bg-hover hover:text-ink whitespace-nowrap"
+        @click="markAllGlobalNotifsRead"
+      >
+        全部已读
+      </button>
+    </div>
 
-      <!-- Content -->
-      <div class="flex-1 min-h-0 overflow-y-auto px-2.5 py-2.5 flex flex-col gap-2.5">
+    <!-- Content -->
+    <div class="flex-1 min-h-0 overflow-y-auto px-2.5 py-2.5 flex flex-col gap-2.5">
         <!-- Pending Approvals Section -->
         <template v-if="filteredPendingPerms.length > 0 || filteredPendingDispatches.length > 0">
           <div class="flex items-center justify-between px-1 text-[11px] fw-560 text-warn">
@@ -528,7 +492,6 @@ const tabs = computed<{ key: FilterTab; label: string; count?: number }[]>(() =>
             对话、Bot（含定时任务）和协作空间的待审批与完成提醒会汇总在这里
           </div>
         </div>
-      </div>
     </div>
-  </aside>
+  </div>
 </template>

@@ -377,6 +377,10 @@ interface Live {
   agentEntry: AdapterEntry;
   session: AcpSession;
   autoAllow: boolean;
+  /** Btw sessions: answer every tool permission request with a rejection. */
+  autoDeny: boolean;
+  /** True when this live was created by ACP session/fork (shares the parent's connection). */
+  forked: boolean;
   buffer: SessionEvent[];
   timer: NodeJS.Timeout | null;
   /** Permission requests waiting on the user, so a closing session can release them. */
@@ -1097,6 +1101,28 @@ function pump(live: Live): void {
               continue;
             }
           }
+          if (live.autoDeny) {
+            const deny =
+              event.options.find((option) => option.kind === "reject_once") ??
+              event.options.find((option) => option.kind.startsWith("reject"));
+            if (deny) {
+              enqueue(live, {
+                ...event,
+                resolved: { optionId: deny.optionId, auto: true },
+              } as never);
+              enqueue(live, { type: "permission_resolved", requestId: event.requestId, optionId: deny.optionId, auto: true } as never);
+              flush(live);
+              await live.session.respondPermission(event.requestId, deny.optionId).catch(() => {});
+            } else {
+              // No reject option (or one without an id): cancel the request so
+              // the agent cannot proceed with the tool call.
+              enqueue(live, { ...event, resolved: { optionId: null, auto: true } } as never);
+              enqueue(live, { type: "permission_resolved", requestId: event.requestId, optionId: null, auto: true } as never);
+              flush(live);
+              await live.session.cancelPermission(event.requestId).catch(() => {});
+            }
+            continue;
+          }
           live.pendingPermissions.add(event.requestId);
         }
         const normalized = normalize(event);
@@ -1189,6 +1215,15 @@ export async function appliedConfigOptions(
   return undefined;
 }
 
+/** Whether the agent advertised ACP session/fork (v1 sessionCapabilities.fork or v2 capabilities.session.fork). */
+function supportsFork(caps: AgentCapabilities): boolean {
+  const raw = caps.raw as unknown as {
+    agentCapabilities?: { sessionCapabilities?: { fork?: unknown } };
+    capabilities?: { session?: { fork?: unknown } };
+  };
+  return Boolean(raw.agentCapabilities?.sessionCapabilities?.fork || raw.capabilities?.session?.fork);
+}
+
 function describeSession(session: AcpSession, caps: AgentCapabilities, resumed: boolean) {
   const raw = session.raw as {
     modes?: { currentModeId: string; availableModes: { id: string; name: string; description?: string | null }[] } | null;
@@ -1205,6 +1240,7 @@ function describeSession(session: AcpSession, caps: AgentCapabilities, resumed: 
       image: prompt.image === true,
       audio: prompt.audio === true,
       embeddedContext: prompt.embeddedContext === true,
+      fork: supportsFork(caps),
     },
     authMethods: caps.authMethods.map((method) => ({ id: method.id, name: method.name, description: method.description ?? "" })),
     modes: raw.modes
@@ -1311,6 +1347,10 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
     const agent = params?.agent as AgentLaunch;
     const cwd = normalizeCwd(String(params?.cwd ?? process.cwd()));
     const resumeId = typeof params?.resumeId === "string" ? params.resumeId : undefined;
+    // Btw threads fork the parent conversation's live ACP session. forkKey names
+    // that parent so the fork shares its agent connection (same process).
+    const forkFrom = typeof params?.forkFrom === "string" && params.forkFrom ? params.forkFrom : undefined;
+    const forkKey = typeof params?.forkKey === "string" && params.forkKey ? params.forkKey : undefined;
     if (!key || !agent?.command) throw new AdapterError("unknown", "open 需要 key 与 agent");
     invalidateOpen(key);
     const operation = Symbol(key);
@@ -1324,7 +1364,8 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
     try {
       // Scope by key and opening generation; non-overlapping opens still reuse
       // the idle process, while invalidated ones cannot affect the new session.
-      const scope = `${key}@${openGeneration.get(key) ?? 0}`;
+      const scopeKey = forkFrom && forkKey ? forkKey : key;
+      const scope = `${scopeKey}@${openGeneration.get(scopeKey) ?? 0}`;
       entry = await adapterFor(agent, cwd, scope, checkCurrent);
       checkCurrent();
       const { key: agentKey, adapter, caps } = entry;
@@ -1361,6 +1402,17 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
           log("warn", `${agent.id}: session/load ${resumeId} failed, starting fresh: ${detail}`);
           session = (await adapter.createSession(sessionOptions)) as AcpSession;
         }
+      } else if (forkFrom) {
+        if (!supportsFork(caps)) throw new AdapterError("unsupported", "当前 Agent 不支持 session/fork");
+        // Claude's ACP server forwards `_meta.claudeCode.options` to the Claude
+        // Agent SDK; `tools: []` disables every built-in tool at the API layer.
+        // Other agents ignore unknown _meta and keep our permission autoDeny.
+        const forkMeta = agent.id === "claude-code" ? { claudeCode: { options: { tools: [] } } } : undefined;
+        session = (await adapter.forkSession!({
+          sessionId: forkFrom,
+          cwd,
+          ...(forkMeta ? { meta: forkMeta } : {}),
+        })) as AcpSession;
       } else {
         session = (await adapter.createSession(sessionOptions)) as AcpSession;
       }
@@ -1375,6 +1427,8 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
         agentEntry: entry,
         session,
         autoAllow: params?.autoAllow === true,
+        autoDeny: params?.autoDeny === true,
+        forked: Boolean(forkFrom),
         buffer: [],
         timer: null,
         pendingPermissions: new Set(),
@@ -1596,6 +1650,16 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
     lives.delete(key);
     releaseSpaceBridgeToken(key);
     disarmWatchdog(live);
+    if (live.forked) {
+      // A fork shares the parent's agent connection, so disposing our local
+      // wrapper is not enough: tear the agent-side fork session down too.
+      const conn = live.agentEntry.adapter.rawConnection?.rawConnection;
+      try {
+        await conn?.closeSession?.({ sessionId: live.session.id });
+      } catch {
+        // Best effort; the local wrapper is disposed below either way.
+      }
+    }
     await live.session.dispose().catch(() => {});
     await release(live.agentEntry);
     return { ok: true };

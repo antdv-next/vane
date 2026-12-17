@@ -52,7 +52,7 @@ const conversationCount = computed(() => {
   if (!dir) return 0;
   let n = 0;
   for (const m of Object.values(store.metas)) {
-    if (m.botId) continue;
+    if (m.botId || m.ephemeral) continue;
     if (normalize(m.worktreeRepo || m.cwd || "") === dir) n += 1;
   }
   return n;

@@ -612,6 +612,10 @@ export interface Meta {
   preview?: string;
   status: Status;
   pending?: number;
+  /** In-memory-only btw (旁聊) thread; never listed as a conversation. */
+  ephemeral?: boolean;
+  /** Main conversation id an ephemeral btw thread belongs to. */
+  btwParentId?: string;
 }
 
 export interface Mode {
@@ -647,7 +651,7 @@ export interface LiveState {
   status: Status;
   error?: string;
   agentInfo: { name: string; version: string } | null;
-  capabilities: { loadSession: boolean; image: boolean; audio: boolean; embeddedContext: boolean };
+  capabilities: { loadSession: boolean; image: boolean; audio: boolean; embeddedContext: boolean; fork: boolean };
   modes: { currentModeId: string; availableModes: Mode[] } | null;
   configOptions: ConfigOption[];
   commands: { name: string; description?: string }[] | null;

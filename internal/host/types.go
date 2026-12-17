@@ -166,13 +166,13 @@ type ScheduledJob struct {
 	Schedule               string `json:"schedule"`           // "daily HH:MM" | "every 30m" | 5-field cron | "at <RFC3339>"
 	Timezone               string `json:"timezone,omitempty"` // optional IANA timezone; empty = local
 	Prompt                 string `json:"prompt"`
-	TitleFormat            string `json:"titleFormat,omitempty"`      // e.g. "{YYYY-MM-DD HH:mm:ss} {task}"
-	SessionPolicy          string `json:"sessionPolicy,omitempty"`    // "new_session" | "reuse_session"
-	MisfirePolicy          string `json:"misfirePolicy,omitempty"`    // "skip" | "run_once"
-	NotifyPolicy           string `json:"notifyPolicy,omitempty"`     // "always" | "on_error" | "never"
-	TimeoutSec             int    `json:"timeoutSec,omitempty"`       // default 600s
-	MaxConsecutiveFailures int    `json:"maxConsecutiveFailures"`     // default 3; 0 = no auto-pause
-	NextRunAt              int64  `json:"nextRunAt,omitempty"`        // Unix ms; 0 when disabled or finished
+	TitleFormat            string `json:"titleFormat,omitempty"`   // e.g. "{YYYY-MM-DD HH:mm:ss} {task}"
+	SessionPolicy          string `json:"sessionPolicy,omitempty"` // "new_session" | "reuse_session"
+	MisfirePolicy          string `json:"misfirePolicy,omitempty"` // "skip" | "run_once"
+	NotifyPolicy           string `json:"notifyPolicy,omitempty"`  // "always" | "on_error" | "never"
+	TimeoutSec             int    `json:"timeoutSec,omitempty"`    // default 600s
+	MaxConsecutiveFailures int    `json:"maxConsecutiveFailures"`  // default 3; 0 = no auto-pause
+	NextRunAt              int64  `json:"nextRunAt,omitempty"`     // Unix ms; 0 when disabled or finished
 	LastRunAt              int64  `json:"lastRunAt,omitempty"`
 	LastStatus             string `json:"lastStatus,omitempty"` // "" | "running" | "ok" | "error" | "timeout" | "skipped_overlap"
 	LastError              string `json:"lastError,omitempty"`
@@ -643,6 +643,12 @@ type Meta struct {
 	Status string `json:"status"`
 	// Pending is how many permission requests wait on the user.
 	Pending int `json:"pending,omitempty"`
+	// Ephemeral marks a btw (旁聊) thread: its meta and transcript live only in
+	// memory. It is never written to index.json / conversations/, never listed
+	// in Bootstrap, and disappears when its tab closes or the host exits.
+	Ephemeral bool `json:"ephemeral,omitempty"`
+	// BtwParentID is the main conversation an ephemeral btw thread belongs to.
+	BtwParentID string `json:"btwParentId,omitempty"`
 }
 
 // Conversation is a conversation with its transcript and live state.
@@ -697,6 +703,9 @@ type Capabilities struct {
 	Image           bool `json:"image"`
 	Audio           bool `json:"audio"`
 	EmbeddedContext bool `json:"embeddedContext"`
+	// Fork is ACP `session/fork`: a fresh session copied from an existing
+	// session's full history. Only fork-capable agents offer btw (旁聊).
+	Fork bool `json:"fork"`
 }
 
 type Modes struct {

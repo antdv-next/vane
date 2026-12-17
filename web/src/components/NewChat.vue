@@ -298,7 +298,7 @@ async function send(blocks: Block[]) {
 const emptyLive = {
   status: "idle" as const,
   agentInfo: null,
-  capabilities: { loadSession: false, image: false, audio: false, embeddedContext: false },
+  capabilities: { loadSession: false, image: false, audio: false, embeddedContext: false, fork: false },
   modes: null,
   configOptions: [] as never[],
   commands: [] as never[],
