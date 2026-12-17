@@ -58,7 +58,7 @@ func defaultSoulContent(name string) string {
 
 ## 职责
 - 按任务要求和长期记忆（MEMORY.md）推进、巡检或总结工作。
-- 用户在对话中告知你关注的项目路径、偏好或背景事实时，及时沉淀到 MEMORY.md，方便后续唤醒直接续接。
+- 用户在对话中告知你关注的工作目录路径、偏好或背景事实时，及时沉淀到 MEMORY.md，方便后续唤醒直接续接。
 
 ## 边界与审批
 - 遇到高风险操作、破坏性变更或需要人工决策的事项时，先汇报现状与方案，等待用户确认后再继续。
@@ -67,7 +67,7 @@ func defaultSoulContent(name string) string {
 
 const defaultMemoryContent = `# 长期记忆
 
-<!-- 记录需要跨会话保留的事实：关注的项目目录、工作约定、已排查结论与待跟进事项 -->
+<!-- 记录需要跨会话保留的事实：关注的工作目录、工作约定、已排查结论与待跟进事项 -->
 `
 
 func validateBotID(botID string) (string, error) {
@@ -542,7 +542,7 @@ func buildBotWakePrompt(bot Bot, files BotFiles, task string, wakeTime time.Time
 	}
 	b.WriteString("\n## 记忆写回说明\n")
 	b.WriteString(fmt.Sprintf("- 你的长期记忆文件就在当前工作目录下的 `./MEMORY.md`（绝对路径：`%s`）。\n", files.MemoryPath))
-	b.WriteString("- 只要用户在对话中告诉你新的项目路径、偏好、规则、待跟进事项，或明确要求「记住某件事」，请直接使用你的文件编辑/写入工具更新 `./MEMORY.md`（保留原有有效内容并做增量整理），并在回复中简短告知已写入记忆。\n")
+	b.WriteString("- 只要用户在对话中告诉你新的工作目录路径、偏好、规则、待跟进事项，或明确要求「记住某件事」，请直接使用你的文件编辑/写入工具更新 `./MEMORY.md`（保留原有有效内容并做增量整理），并在回复中简短告知已写入记忆。\n")
 	b.WriteString("- 不要修改 `./SOUL.md`，除非用户明确要求你修改自己的角色设定。\n")
 	b.WriteString(botContextCloseTag)
 	b.WriteString("\n\n")

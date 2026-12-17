@@ -928,7 +928,7 @@ describe("command menu and notifications", () => {
 });
 
 describe("stacked sticky project folders and sections", () => {
-  it("stacks every folder directly below 项目 and docks 最近 beneath all folders", async () => {
+  it("stacks every folder directly below 工作目录 and docks 最近 beneath all folders", async () => {
     store.navMode = "chat";
     store.metas = {
       a: meta("a", { cwd: "/a", updatedAt: 30 }),
@@ -946,7 +946,7 @@ describe("stacked sticky project folders and sections", () => {
     expect(vm.folderStickyTop(2)).toBe(86);
     expect(vm.recentStickyTop).toBe(116);
 
-    // Collapsing 项目 brings 最近 right beneath the 项目 header.
+    // Collapsing 工作目录 brings 最近 right beneath the 工作目录 header.
     vm.toggleSection("projects");
     await nextTick();
     expect(vm.recentStickyTop).toBe(26);

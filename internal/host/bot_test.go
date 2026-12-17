@@ -404,9 +404,9 @@ func TestInjectBotContextOnlyOnFirstTurn(t *testing.T) {
 	m := Meta{ID: "c-bot", BotID: "bot-chat", BotName: "助手", AgentID: "codex", AgentName: "Codex"}
 	st.create(m)
 
-	first := h.injectBotContextIfNeeded(m, []Block{{"type": "text", "text": "你好，记住我的项目"}})
+	first := h.injectBotContextIfNeeded(m, []Block{{"type": "text", "text": "你好，记住我的工作目录"}})
 	got1, _ := first[0]["text"].(string)
-	if !strings.Contains(got1, "<bot-context>") || !strings.Contains(got1, "只读分析") || !strings.Contains(got1, "你好，记住我的项目") {
+	if !strings.Contains(got1, "<bot-context>") || !strings.Contains(got1, "只读分析") || !strings.Contains(got1, "你好，记住我的工作目录") {
 		t.Fatalf("first turn not injected: %q", got1)
 	}
 	// Already prefixed is not double-injected

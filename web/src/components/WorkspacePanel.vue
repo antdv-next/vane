@@ -416,7 +416,7 @@ const spaceScopeMenu = computed(() => {
       ]),
       active ? h(CheckOutlined, { class: "text-[11px] text-ink flex-none" }) : h("span", { class: "w-[11px] flex-none" }),
     ]);
-  const wsTitle = activeSpace.value?.cwd ? "项目工作空间" : "空间独立工作区";
+  const wsTitle = activeSpace.value?.cwd ? "工作目录" : "空间独立工作区";
   const wsDesc = activeSpace.value?.cwd ? workspaceScopeLabel.value : "workspace/";
   return {
     items: [
@@ -1436,7 +1436,7 @@ async function refreshFiles() {
             </div>
             <div v-else-if="loadingTree && tree.length === 0" class="flex-1 flex flex-col items-center justify-center gap-2 text-[12.5px] text-ink-3 p-6 text-center">
               <Spin size="small" />
-              <span>正在读取项目文件…</span>
+              <span>正在读取工作目录文件…</span>
             </div>
             <div
               v-else-if="treeData.length === 0"

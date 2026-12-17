@@ -1348,7 +1348,7 @@
   padding: 0 !important;
 }
 
-/* Chat sidebar sections (项目 / 最近) */
+/* Chat sidebar sections (工作目录 / 最近) */
 .xc-sec + .xc-sec {
   margin-top: 10px;
   padding-top: 8px;
@@ -1371,7 +1371,7 @@
   background: var(--hover);
   color: var(--text-2);
 }
-/* 项目 / 最近 heads pin to the top of the list (项目 at top:0, 最近 right
+/* 工作目录 / 最近 heads pin to the top of the list (工作目录 at top:0, 最近 right
    below the stacked project folders). Keep margin-bottom at 0 at all times so
    toggling .is-stuck never shifts layout height or triggers scroll-anchor jitter. */
 .xc-sec-head.is-sticky {

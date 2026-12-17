@@ -94,12 +94,12 @@ async function use(path: string) {
 </script>
 
 <template>
-  <Modal :open="props.open" :width="760" centered title="项目" :footer="null" @cancel="close">
+  <Modal :open="props.open" :width="760" centered title="工作目录" :footer="null" @cancel="close">
     <div class="flex gap-3 min-h-0 max-h-[min(560px,78vh)]">
       <!-- Left: added projects -->
       <div class="w-[260px] flex-none flex flex-col min-h-0 border border-solid border-line rounded-[12px] bg-surface-2 overflow-hidden">
         <div class="flex items-center gap-2 px-3 h-9 flex-none border-0 border-b border-solid border-line">
-          <span class="text-[12px] fw-560 text-ink-2">已添加的项目</span>
+          <span class="text-[12px] fw-560 text-ink-2">已添加的工作目录</span>
           <span class="text-[11px] text-ink-3">{{ projects.length }}</span>
         </div>
 
@@ -122,7 +122,7 @@ async function use(path: string) {
           </button>
 
           <div v-if="!projects.length" class="px-3 py-6 text-center text-[12px] text-ink-3 leading-[1.6]">
-            还没有添加项目。<br />在右侧选择目录，使用后即会出现在这里。
+            还没有添加工作目录。<br />在右侧选择目录，使用后即会出现在这里。
           </div>
         </div>
       </div>
@@ -139,11 +139,11 @@ async function use(path: string) {
 
         <div class="flex items-center gap-2 mt-3 flex-none">
           <span v-if="isAdded" class="text-[11px] text-ink-3">{{ conversationCount }} 个对话</span>
-          <span v-else-if="browsing" class="text-[11px] text-ink-3">使用后会加入左侧项目列表，Agent 会在这个目录里读写文件与执行命令</span>
+          <span v-else-if="browsing" class="text-[11px] text-ink-3">使用后会加入左侧工作目录列表，Agent 会在这个目录里读写文件与执行命令</span>
           <span class="flex-1" />
           <Button @click="close">取消</Button>
           <Button type="primary" :loading="busy" :disabled="!browsing || busy" @click="use(browsing)">
-            {{ isAdded ? "使用这个项目" : "使用这个目录" }}
+            {{ isAdded ? "使用这个工作目录" : "使用这个目录" }}
           </Button>
         </div>
       </div>

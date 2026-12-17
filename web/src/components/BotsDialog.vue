@@ -43,7 +43,7 @@ const { modal } = App.useApp();
 
 const DEFAULT_MEMORY = `# 长期记忆
 
-<!-- 在对话中持续沉淀：关注的项目目录、工作约定、已排查结论与待跟进事项 -->
+<!-- 在对话中持续沉淀：关注的工作目录、工作约定、已排查结论与待跟进事项 -->
 `;
 
 type PermissionPolicy = "allow" | "ask" | "inherit";
@@ -489,7 +489,7 @@ async function saveDraft(openAfterCreate = false): Promise<boolean> {
     if (savedBot) {
       const soulText =
         draftSoul.value.trim() ||
-        `# ${name}\n\n你是拥有独立长期记忆（MEMORY.md）的常驻 Bot。用户在对话中交代的项目、偏好与结论请及时沉淀到 MEMORY.md，高风险操作前先确认。\n`;
+        `# ${name}\n\n你是拥有独立长期记忆（MEMORY.md）的常驻 Bot。用户在对话中交代的工作目录、偏好与结论请及时沉淀到 MEMORY.md，高风险操作前先确认。\n`;
       const memText = isNew ? DEFAULT_MEMORY : draftMemory.value;
       const savedFiles = await api.saveBotFiles(savedBot.id, soulText, memText);
 
@@ -939,7 +939,7 @@ async function revealBotDir() {
                 class="font-mono text-[12px]"
                 :disabled="loadingFiles"
                 :auto-size="{ minRows: 5, maxRows: 9 }"
-                placeholder="跨会话保留的项目路径、偏好与结论…"
+                placeholder="跨会话保留的工作目录路径、偏好与结论…"
               />
             </template>
           </div>

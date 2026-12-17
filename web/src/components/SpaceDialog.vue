@@ -913,7 +913,7 @@ function submit() {
                   <div class="flex items-center justify-between gap-2">
                     <label class="text-[12px] fw-580 text-ink">
                       工作目录
-                      <span class="ml-1 text-[11px] fw-400 text-ink-3">可选 · 绑定后类似于项目工作区</span>
+                      <span class="ml-1 text-[11px] fw-400 text-ink-3">可选 · 绑定后作为工作目录使用</span>
                     </label>
                   </div>
                   <div
@@ -945,7 +945,7 @@ function submit() {
                         v-if="cwd"
                         type="button"
                         class="h-[24px] px-2 rounded-[6px] border border-solid border-transparent bg-transparent text-[11.5px] text-ink-3 cursor-pointer transition-colors hover:bg-hover hover:text-ink"
-                        title="解除项目目录绑定，恢复使用空间独立工作区"
+                        title="解除工作目录绑定，恢复使用空间独立工作区"
                         @click="clearCwd"
                       >
                         清除
@@ -971,7 +971,7 @@ function submit() {
                     </button>
                   </div>
                   <div class="text-[11px] text-ink-3 leading-[1.5]">
-                    空间章程、共享记忆与聊天记录始终由 x-chat 独立托管，不会写入绑定的项目目录。
+                    空间章程、共享记忆与聊天记录始终由 x-chat 独立托管，不会写入绑定的工作目录。
                     <span v-if="isEdit && cwd.trim() !== originalCwd" class="text-warn">
                       保存后，空间成员将在下次发言时切换到新工作目录。
                     </span>

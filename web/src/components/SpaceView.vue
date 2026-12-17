@@ -1612,7 +1612,7 @@ async function copyDiagnostics() {
   lines.push(`# 协作空间诊断 ${new Date().toLocaleString("zh-CN", { hour12: false })}`);
   lines.push(`空间: ${space.value.name} (${space.value.id})`);
   lines.push(`Leader模式: ${space.value.leaderMode || "bot"} · Lead: ${leadMember.value?.botName ?? "-"}`);
-  lines.push(`工作目录: ${space.value.cwd || space.value.workspaceDir || space.value.dir || "-"}${space.value.cwd ? " (已绑定项目)" : " (空间独立工作区)"}`);
+  lines.push(`工作目录: ${space.value.cwd || space.value.workspaceDir || space.value.dir || "-"}${space.value.cwd ? " (已绑定工作目录)" : " (空间独立工作区)"}`);
   lines.push(`空间资料目录: ${space.value.dir || "-"}`);
   lines.push("");
   lines.push("## 成员实时状态");
@@ -1701,7 +1701,7 @@ async function confirmDelete() {
                 </button>
               </Tooltip>
             </Dropdown>
-            <Tooltip v-else title="当前使用空间独立工作区，点击绑定本地项目目录" :mouse-enter-delay="0.4">
+            <Tooltip v-else title="当前使用空间独立工作区，点击绑定本地工作目录" :mouse-enter-delay="0.4">
               <button
                 type="button"
                 class="inline-flex items-center gap-[4px] h-[22px] px-[7px] rounded-[6px] border border-dashed border-line bg-transparent text-[11px] text-ink-3 flex-none cursor-pointer transition-colors duration-140 hover:bg-hover hover:border-line-strong hover:text-ink-2 no-drag"
@@ -2835,7 +2835,7 @@ async function confirmDelete() {
         将删除「{{ space.name }}」的全部聊天记录与空间资料目录（SOUL.md / MEMORY.md / ROSTER.md）<template v-if="!space.cwd">，以及空间独立工作区（workspace/）中的全部文件</template>。
       </p>
       <p v-if="space.cwd" class="m-0 mt-2 text-[12px] text-ink-3">
-        已绑定的项目目录 <code class="font-mono text-ink-2">{{ space.cwd }}</code> 不会被删除。
+        已绑定的工作目录 <code class="font-mono text-ink-2">{{ space.cwd }}</code> 不会被删除。
       </p>
     </Modal>
 
