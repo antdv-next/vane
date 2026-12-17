@@ -46,6 +46,16 @@ import type {
   SpaceFiles,
   SpaceInput,
   TermInfo,
+  TransferArchiveInfo,
+  TransferCandidate,
+  TransferChunk,
+  TransferExportRequest,
+  TransferFeatures,
+  TransferImportRequest,
+  TransferInspection,
+  TransferJob,
+  TransferPreview,
+  TransferPreviewRequest,
   WorkspaceFileInfo,
   WorkspaceNode,
   WorkspaceSearchOptions,
@@ -226,6 +236,25 @@ export const api = {
   remoteStartTunnel: () => call<RemoteStatus>("RemoteStartTunnel"),
   remoteStopTunnel: () => call<RemoteStatus>("RemoteStopTunnel"),
   remoteTestWebhook: (w: RemoteWebhook) => call<void>("RemoteTestWebhook", w),
+  transferFeatures: () => call<TransferFeatures>("TransferFeatures"),
+  listTransferCandidates: () => call<TransferCandidate[]>("ListTransferCandidates"),
+  pickTransferFile: () => call<TransferInspection>("PickTransferFile"),
+  beginTransferUpload: (name: string, size: number) => call<string>("BeginTransferUpload", name, size),
+  writeTransferUpload: (id: string, offset: number, data: string) =>
+    call<void>("WriteTransferUpload", id, offset, data),
+  finishTransferUpload: (id: string) => call<TransferInspection>("FinishTransferUpload", id),
+  listTransferJobs: () => call<TransferJob[]>("ListTransferJobs"),
+  cancelTransferJob: (id: string) => call<void>("CancelTransferJob", id),
+  previewTransferConversation: (req: TransferPreviewRequest) =>
+    call<TransferPreview>("PreviewTransferConversation", req),
+  startTransferImport: (req: TransferImportRequest) => call<TransferJob>("StartTransferImport", req),
+  startTransferExport: (req: TransferExportRequest) => call<TransferJob>("StartTransferExport", req),
+  transferArchiveInfo: (token: string) => call<TransferArchiveInfo>("TransferArchiveInfo", token),
+  readTransferArchive: (token: string, offset: number, maxBytes: number) =>
+    call<TransferChunk>("ReadTransferArchive", token, offset, maxBytes),
+  saveTransferArchive: (token: string) => call<string>("SaveTransferArchive", token),
+  discardTransferArchive: (token: string) => call<void>("DiscardTransferArchive", token),
+  discardTransferSource: (token: string) => call<void>("DiscardTransferSource", token),
 };
 
 /** Subscribes to the host's pushes. `onReconnect` runs after a dropped stream comes back. */

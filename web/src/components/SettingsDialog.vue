@@ -13,6 +13,7 @@ import {
   PlusOutlined,
   ReloadOutlined,
   SettingOutlined,
+  SwapOutlined,
 } from "@antdv-next/icons";
 import { Button, Dropdown, Input, Modal, Select, Skeleton, Slider, Switch, Tag, Tooltip, message } from "antdv-next";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
@@ -36,6 +37,7 @@ import type { AgentUpdateChannel, AgentUpdateResult, CustomAgent, Settings } fro
 import ProviderIcon from "./ProviderIcon.vue";
 import RemoteSettingsPane from "./RemoteSettingsPane.vue";
 import TerminalSettingsPane from "./TerminalSettingsPane.vue";
+import TransferPane from "./TransferPane.vue";
 
 const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ "update:open": [boolean] }>();
@@ -891,6 +893,7 @@ const navGroups = [
     label: "应用",
     items: [
       { key: "general", label: "通用", desc: "文件预览、发送快捷键与运行环境", icon: SettingOutlined },
+      { key: "transfer", label: "导入与导出", desc: "按 Agent 勾选迁移聊天会话，保留完整记录", icon: SwapOutlined },
       { key: "appearance", label: "外观", desc: "浅色深色、背景质感与会话宽度", icon: BgColorsOutlined },
       { key: "terminal", label: "终端", desc: "终端字体、字号、行高、光标样式与默认 Shell", icon: CodeOutlined },
       { key: "notify", label: "通知", desc: "站内汇总、待确认提醒、会话完成通知与提示音", icon: BellOutlined },
@@ -912,14 +915,21 @@ const activeNav = computed(() => {
 <template>
   <Modal
     :open="props.open"
-    :width="780"
+    :width="tab === 'transfer' ? 1040 : 780"
     :footer="null"
     :closable="false"
     wrap-class-name="xc-settings-modal"
     centered
     @cancel="emit('update:open', false)"
   >
-    <div class="flex flex-col md:flex-row h-[min(88dvh,640px)] md:h-[min(74dvh,580px)] min-h-0 md:min-h-[460px] w-full overflow-hidden">
+    <div
+      class="flex flex-col md:flex-row min-h-0 w-full overflow-hidden"
+      :class="
+        tab === 'transfer'
+          ? 'h-[min(92dvh,760px)] md:h-[min(86dvh,720px)] md:min-h-[560px]'
+          : 'h-[min(88dvh,640px)] md:h-[min(74dvh,580px)] md:min-h-[460px]'
+      "
+    >
       <!-- Left Navigation Sidebar (horizontal pill bar on mobile) -->
       <aside class="w-full md:w-[180px] flex-none bg-hover border-0 border-b md:border-b-0 md:border-r border-solid border-line flex flex-col p-2.5 md:p-3 select-none">
         <div class="px-1.5 md:px-2 pt-0.5 pb-2 md:pb-2.5 flex items-center justify-between gap-2">
@@ -1002,7 +1012,10 @@ const activeNav = computed(() => {
           </button>
         </header>
 
-        <div class="flex-1 min-h-0 overflow-y-auto px-5 py-4">
+        <div
+          class="flex-1 min-h-0"
+          :class="tab === 'transfer' ? 'overflow-hidden' : 'overflow-y-auto px-5 py-4'"
+        >
           <!-- ACP Providers -->
           <div v-if="tab === 'agents'" class="flex flex-col gap-2.5">
             <div class="flex items-center justify-between gap-2">
@@ -1901,13 +1914,14 @@ const activeNav = computed(() => {
 
           <TerminalSettingsPane v-else-if="tab === 'terminal' && local" :local="local" />
           <RemoteSettingsPane v-else-if="tab === 'remote' && local" :local="local" />
+          <TransferPane v-else-if="tab === 'transfer'" />
           <div v-else-if="!local" class="flex flex-col gap-4 py-1">
             <Skeleton active :title="{ width: '32%' }" :paragraph="{ rows: 3, width: ['90%', '76%', '62%'] }" />
             <Skeleton active :title="{ width: '28%' }" :paragraph="{ rows: 2, width: ['84%', '68%'] }" />
           </div>
         </div>
 
-        <footer class="flex-none px-5 py-3 border-0 border-t border-solid border-line flex items-center justify-end gap-2 bg-modal">
+        <footer v-if="tab !== 'transfer'" class="flex-none px-5 py-3 border-0 border-t border-solid border-line flex items-center justify-end gap-2 bg-modal">
           <Button size="small" @click="emit('update:open', false)">取消</Button>
           <Button size="small" type="primary" :loading="saving" @click="save">保存</Button>
         </footer>

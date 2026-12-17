@@ -34,6 +34,8 @@ type Options struct {
 	Push func(Push)
 	// Desktop integrations; nil in web mode.
 	PickFolder   func(ctx context.Context) (string, error)
+	PickFile     func(ctx context.Context, title string, extensions []string) (string, error)
+	SaveFile     func(ctx context.Context, title, suggestedName string, extensions []string) (string, error)
 	Reveal       func(path string) error
 	OpenExternal func(target string) error
 	Notify       func(conversationID, title, subtitle, body string, sound bool) error
@@ -90,6 +92,11 @@ type Host struct {
 	// Running agent installs, keyed by agent id, so the page can cancel one.
 	installMu sync.Mutex
 	installs  map[string]context.CancelFunc
+
+	// Conversation import/export files and background jobs. Initialized lazily
+	// so tests that construct a Host literal still get a working temp area.
+	transferOnce sync.Once
+	transfer     *transferManager
 
 	fileSrvMu      sync.Mutex
 	fileSrv        *http.Server
@@ -311,6 +318,7 @@ func New(opts Options) (*Host, error) {
 	}
 	h.remote = newRemoteManager(h)
 	h.scheduler = newBotScheduler(h, schedSt)
+	h.transfer = newTransferManager(h)
 	h.opts.Push = func(p Push) {
 		localPush(p)
 		if h.remote != nil {
@@ -357,6 +365,15 @@ func (h *Host) ConfigureRemote(fn func(*RemoteSettings)) (RemoteStatus, error) {
 	return h.remote.Status(), nil
 }
 
+func (h *Host) transferManager() *transferManager {
+	h.transferOnce.Do(func() {
+		if h.transfer == nil {
+			h.transfer = newTransferManager(h)
+		}
+	})
+	return h.transfer
+}
+
 func (h *Host) emitLocalPush(p Push) {
 	if h.localPush != nil {
 		h.localPush(p)
@@ -382,6 +399,9 @@ func (h *Host) Close() {
 		sc.stop()
 	}
 	h.stopSpaceRuns()
+	if h.transfer != nil {
+		h.transfer.close()
+	}
 	h.store.flush()
 	if h.spaces != nil {
 		h.spaces.flush()
@@ -1269,6 +1289,7 @@ func (h *Host) send(ctx context.Context, id string, blocks []Block) error {
 	blocks = h.injectBotContextIfNeeded(m, blocks)
 	blocks, usedHandoff := h.injectHandoffContextIfNeeded(m, blocks)
 	blocks, usedFork := h.injectForkContextIfNeeded(m, blocks)
+	blocks, usedImport := h.injectImportContextIfNeeded(m, blocks)
 	text := ""
 	for _, b := range blocks {
 		if b["type"] == "text" {
@@ -1349,6 +1370,11 @@ func (h *Host) send(ctx context.Context, id string, blocks []Block) error {
 	}
 	if usedFork {
 		if updated, ok := h.store.update(id, func(mm *Meta) { mm.PendingFork = false }); ok {
+			h.pushMeta(updated)
+		}
+	}
+	if usedImport {
+		if updated, ok := h.store.update(id, func(mm *Meta) { mm.PendingImport = false }); ok {
 			h.pushMeta(updated)
 		}
 	}

@@ -166,13 +166,13 @@ type ScheduledJob struct {
 	Schedule               string `json:"schedule"`           // "daily HH:MM" | "every 30m" | 5-field cron | "at <RFC3339>"
 	Timezone               string `json:"timezone,omitempty"` // optional IANA timezone; empty = local
 	Prompt                 string `json:"prompt"`
-	TitleFormat            string `json:"titleFormat,omitempty"`      // e.g. "{YYYY-MM-DD HH:mm:ss} {task}"
-	SessionPolicy          string `json:"sessionPolicy,omitempty"`    // "new_session" | "reuse_session"
-	MisfirePolicy          string `json:"misfirePolicy,omitempty"`    // "skip" | "run_once"
-	NotifyPolicy           string `json:"notifyPolicy,omitempty"`     // "always" | "on_error" | "never"
-	TimeoutSec             int    `json:"timeoutSec,omitempty"`       // default 600s
-	MaxConsecutiveFailures int    `json:"maxConsecutiveFailures"`     // default 3; 0 = no auto-pause
-	NextRunAt              int64  `json:"nextRunAt,omitempty"`        // Unix ms; 0 when disabled or finished
+	TitleFormat            string `json:"titleFormat,omitempty"`   // e.g. "{YYYY-MM-DD HH:mm:ss} {task}"
+	SessionPolicy          string `json:"sessionPolicy,omitempty"` // "new_session" | "reuse_session"
+	MisfirePolicy          string `json:"misfirePolicy,omitempty"` // "skip" | "run_once"
+	NotifyPolicy           string `json:"notifyPolicy,omitempty"`  // "always" | "on_error" | "never"
+	TimeoutSec             int    `json:"timeoutSec,omitempty"`    // default 600s
+	MaxConsecutiveFailures int    `json:"maxConsecutiveFailures"`  // default 3; 0 = no auto-pause
+	NextRunAt              int64  `json:"nextRunAt,omitempty"`     // Unix ms; 0 when disabled or finished
 	LastRunAt              int64  `json:"lastRunAt,omitempty"`
 	LastStatus             string `json:"lastStatus,omitempty"` // "" | "running" | "ok" | "error" | "timeout" | "skipped_overlap"
 	LastError              string `json:"lastError,omitempty"`
@@ -634,6 +634,16 @@ type Meta struct {
 	// was copied, but the ACP session is new, so the next prompt prepends the
 	// copied turns as <fork-context>.
 	PendingFork bool `json:"pendingFork,omitempty"`
+	// PendingImport marks a conversation brought in from an .xchat package.
+	// Its ACP session is new, so the first prompt prepends a bounded history
+	// summary as <import-context> and then clears this marker.
+	PendingImport bool `json:"pendingImport,omitempty"`
+	// ImportedAt/ImportedFrom mark imported history for the sidebar and for
+	// import provenance. ImportedCwd remembers the source working directory
+	// even when it could not be mapped on this machine.
+	ImportedAt   int64  `json:"importedAt,omitempty"`
+	ImportedFrom string `json:"importedFrom,omitempty"`
+	ImportedCwd  string `json:"importedCwd,omitempty"`
 	// ForkedFrom is the parent conversation id and ForkedFromTurnID the turn
 	// (user_message id) the fork was cut at. The parent is never modified, so
 	// the pair survives even after the parent is deleted.
@@ -748,7 +758,7 @@ type SpaceSessionDone struct {
 
 // Push is what the host tells the pages, as the "push" event.
 type Push struct {
-	Kind                   string                 `json:"kind"` // events | live | meta | removed | focus | settings | agent_update | term_out | term_exit | space_events | space_meta | space_live | space_done | space_session_removed | space_removed | editor_open | editor_sync | remote_status | schedule_update
+	Kind                   string                 `json:"kind"` // events | live | meta | removed | focus | settings | agent_update | term_out | term_exit | space_events | space_meta | space_live | space_done | space_session_removed | space_removed | editor_open | editor_sync | remote_status | schedule_update | transfer
 	ConversationID         string                 `json:"conversationId,omitempty"`
 	Epoch                  string                 `json:"epoch,omitempty"`
 	Revision               uint64                 `json:"revision,omitempty"`
@@ -771,6 +781,7 @@ type Push struct {
 	RemoteStatus           *RemoteStatus          `json:"remoteStatus,omitempty"`
 	ScheduleJob            *ScheduledJob          `json:"scheduleJob,omitempty"`
 	ScheduleRemovedID      string                 `json:"scheduleRemovedId,omitempty"`
+	Transfer               *TransferJob           `json:"transfer,omitempty"`
 }
 
 // EditorOpenRequest asks the detached desktop editor window to open or focus a file tab.

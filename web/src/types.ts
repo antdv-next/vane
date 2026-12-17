@@ -606,6 +606,13 @@ export interface Meta {
   pendingHandoff?: boolean;
   /** Set by a fork: the next prompt prepends the copied turns as <fork-context>. */
   pendingFork?: boolean;
+  /** Set by an import: the next prompt prepends the bounded history as <import-context>. */
+  pendingImport?: boolean;
+  /** Import provenance: when it arrived, which source conversation it came from. */
+  importedAt?: number;
+  importedFrom?: string;
+  /** Original working directory, retained even when it could not be mapped locally. */
+  importedCwd?: string;
   /** Parent conversation id and the turn (user_message id) the fork was cut at. */
   forkedFrom?: string;
   forkedFromTurnId?: string;
@@ -910,6 +917,127 @@ export interface SpaceSessionDone {
   error?: string;
 }
 
+export interface TransferFeatures {
+  nativeFiles: boolean;
+}
+
+export interface TransferCandidate {
+  id: string;
+  title: string;
+  agentId: string;
+  agentName: string;
+  cwd?: string;
+  preview?: string;
+  createdAt: number;
+  updatedAt: number;
+  bytes: number;
+  archived?: boolean;
+  botName?: string;
+  agentAvailable: boolean;
+  exportable: boolean;
+  reason?: string;
+}
+
+export interface TransferConversationSummary {
+  id: string;
+  title: string;
+  agentId: string;
+  agentName: string;
+  cwd?: string;
+  preview?: string;
+  createdAt: number;
+  updatedAt: number;
+  bytes: number;
+  eventCount: number;
+  turnCount: number;
+  archived?: boolean;
+  botName?: string;
+  agentAvailable: boolean;
+  cwdAvailable: boolean;
+}
+
+export interface TransferInspection {
+  token: string;
+  name: string;
+  size: number;
+  exportedAt: number;
+  appVersion: string;
+  conversations: TransferConversationSummary[];
+}
+
+export interface TransferImportRequest {
+  token: string;
+  ids: string[];
+  continue: boolean;
+  cwdMap?: Record<string, string>;
+}
+
+export interface TransferExportRequest {
+  ids: string[];
+}
+
+export interface TransferFailure {
+  id: string;
+  title?: string;
+  error: string;
+}
+
+export interface TransferJob {
+  id: string;
+  kind: "import" | "export";
+  status: "running" | "done" | "cancelled" | "error";
+  completed: number;
+  total: number;
+  percent: number;
+  current?: string;
+  message?: string;
+  error?: string;
+  startedAt: number;
+  updatedAt: number;
+  importedIds?: string[];
+  importedTitles?: string[];
+  failures?: TransferFailure[];
+  downloadToken?: string;
+  fileName?: string;
+  fileSize?: number;
+}
+
+export interface TransferPreviewMessage {
+  role: "user" | "assistant";
+  agentName?: string;
+  text: string;
+}
+
+export interface TransferPreview {
+  id: string;
+  title: string;
+  agentId: string;
+  agentName: string;
+  cwd?: string;
+  turnCount: number;
+  messages: TransferPreviewMessage[];
+  truncated?: boolean;
+  sourceName?: string;
+}
+
+export interface TransferPreviewRequest {
+  token?: string;
+  conversationId: string;
+  package: boolean;
+}
+
+export interface TransferChunk {
+  data: string;
+  size: number;
+  eof: boolean;
+}
+
+export interface TransferArchiveInfo {
+  token: string;
+  fileName: string;
+  size: number;
+}
+
 export type Push =
   | { kind: "events"; conversationId: string; epoch: string; revision: number; events: HostEvent[] }
   | { kind: "live"; conversationId: string; live: LiveState }
@@ -936,7 +1064,8 @@ export type Push =
   | { kind: "editor_open"; editorOpen: EditorOpenRequest }
   | { kind: "editor_sync"; editorSync: EditorSyncEvent }
   | { kind: "remote_status"; remoteStatus: RemoteStatus }
-  | { kind: "schedule_update"; scheduleJob?: ScheduledJob; scheduleRemovedId?: string };
+  | { kind: "schedule_update"; scheduleJob?: ScheduledJob; scheduleRemovedId?: string }
+  | { kind: "transfer"; transfer: TransferJob };
 
 export type AgentUpdateChannel = "mise" | "npm" | "bun" | "pnpm" | "brew" | "native" | "unknown";
 

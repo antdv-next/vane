@@ -13,6 +13,8 @@ const (
 	handoffContextCloseTag = "</handoff-context>"
 	forkContextOpenTag     = "<fork-context>"
 	forkContextCloseTag    = "</fork-context>"
+	importContextOpenTag   = "<import-context>"
+	importContextCloseTag  = "</import-context>"
 	maxHandoffChars        = 24000
 	maxHandoffTurns        = 20
 	maxHandoffEntryChars   = 3200
@@ -21,6 +23,8 @@ const (
 const handoffContextHeader = "以下是本对话此前与其他 Agent 的历史记录。用户刚刚将对话切换给你继续处理，请结合这些上下文和当前工作目录中的最新文件状态无缝衔接，无需重复已完成的工作。"
 
 const forkContextHeader = "以下是本对话在分叉前已经完成的历史记录（分叉点之前的对话）。用户从那里分叉出了这个新会话，请把它当作已经发生的上下文，直接继续处理，无需重复已完成的工作。"
+
+const importContextHeader = "以下是用户从其他环境导入本对话时带来的历史记录。导入后这是新会话，并非原 Agent 的原生会话；请把这些历史当作已经发生的对话，结合当前工作目录继续处理，无需重复已完成的工作。"
 
 // switchAgent changes a conversation's active ACP agent (and optional model)
 // without losing its transcript. When prior messages exist, PendingHandoff is
@@ -83,9 +87,11 @@ func (h *Host) switchAgent(ctx context.Context, id, agentID, modelConfigID, mode
 		mm.ModelValue = modelValue
 		h.applyChatModelDefault(mm)
 		mm.PendingHandoff = hasHistory
-		// The handoff summary already carries the same transcript a fork would
-		// inject; keeping both would send two context blocks on the next prompt.
+		// The handoff summary already carries the same transcript a fork or
+		// import would inject; keeping any of them would send two context blocks
+		// on the next prompt.
 		mm.PendingFork = false
+		mm.PendingImport = false
 		mm.UpdatedAt = now()
 	})
 	if !ok {
@@ -115,6 +121,12 @@ func stripForkContext(text string) string {
 	return stripContextTag(text, forkContextOpenTag, forkContextCloseTag)
 }
 
+// stripImportContext removes a prepended <import-context> wrapper (see
+// transfer.go).
+func stripImportContext(text string) string {
+	return stripContextTag(text, importContextOpenTag, importContextCloseTag)
+}
+
 func stripContextTag(text, openTag, closeTag string) string {
 	trimmed := strings.TrimSpace(text)
 	if !strings.HasPrefix(trimmed, openTag) {
@@ -133,7 +145,7 @@ func stripDisplayContext(text string) string {
 	for i := 0; i < 3; i++ {
 		before := text
 		text = stripBotContext(text)
-		text = stripForkContext(stripHandoffContext(text))
+		text = stripImportContext(stripForkContext(stripHandoffContext(text)))
 		if text == before {
 			break
 		}
@@ -149,8 +161,8 @@ func stripInjectedBlocks(blocks []Block) []Block {
 		if b["type"] == "text" {
 			if s, ok := b["text"].(string); ok {
 				trimmed := strings.TrimSpace(s)
-				if strings.HasPrefix(trimmed, handoffContextOpenTag) || strings.HasPrefix(trimmed, forkContextOpenTag) {
-					cleaned := stripForkContext(stripHandoffContext(s))
+				if strings.HasPrefix(trimmed, handoffContextOpenTag) || strings.HasPrefix(trimmed, forkContextOpenTag) || strings.HasPrefix(trimmed, importContextOpenTag) {
+					cleaned := stripImportContext(stripForkContext(stripHandoffContext(s)))
 					if cleaned == "" {
 						continue
 					}
@@ -216,6 +228,43 @@ func buildHandoffContext(events []Event) string {
 
 func buildForkContext(events []Event) string {
 	return buildContextSummary(events, forkContextHeader)
+}
+
+func buildImportContext(events []Event) string {
+	return buildContextSummary(events, importContextHeader)
+}
+
+// injectImportContextIfNeeded prepends the copied pre-import transcript to the
+// first prompt of an imported conversation. The imported conversation always
+// starts a fresh ACP session: x-chat packages carry the visible transcript,
+// not the Agent's private session store.
+func (h *Host) injectImportContextIfNeeded(m Meta, blocks []Block) ([]Block, bool) {
+	if !m.PendingImport || len(blocks) == 0 {
+		return blocks, false
+	}
+	contextText := buildImportContext(h.store.transcript(m.ID))
+	if contextText == "" {
+		return blocks, false
+	}
+	prefix := importContextOpenTag + "\n" + contextText + "\n" + importContextCloseTag
+	out := make([]Block, len(blocks))
+	injected := false
+	for i, b := range blocks {
+		cp := make(Block, len(b))
+		for k, v := range b {
+			cp[k] = v
+		}
+		if !injected && cp["type"] == "text" {
+			s, _ := cp["text"].(string)
+			cp["text"] = prefix + "\n\n" + s
+			injected = true
+		}
+		out[i] = cp
+	}
+	if !injected {
+		out = append([]Block{{"type": "text", "text": prefix}}, out...)
+	}
+	return out, true
 }
 
 func buildContextSummary(events []Event, header string) string {

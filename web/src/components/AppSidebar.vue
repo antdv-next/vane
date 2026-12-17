@@ -1471,6 +1471,17 @@ function renderConvRow(item: ConversationItemType) {
       m.forkedFrom
         ? h("span", { class: "conv-fork-mark", title: "分叉自另一个对话", "aria-label": "分叉" }, [h(ForkIcon, { size: 11 })])
         : null,
+      m.importedAt
+        ? h(
+            "span",
+            {
+              class: "conv-fork-mark",
+              title: m.importedCwd ? `从迁移包导入 · 原工作目录：${m.importedCwd}` : "从迁移包导入的对话",
+              "aria-label": "导入的对话",
+            },
+            [lucideIcon("lucide:download", 11)],
+          )
+        : null,
       h("span", { class: "conv-title" }, m.title || "新对话"),
       statusNodeFor(m),
       h("span", { class: "conv-time mono" }, ago(m.updatedAt)),
