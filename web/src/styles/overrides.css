@@ -981,14 +981,18 @@
 }
 .xc-convs.xc-chat-convs .antd-conversations-item:not(.xc-conv-more-item),
 .xc-convs.xc-chat-convs .antd-conversations-group-collapsible-list .antd-conversations-item:not(.xc-conv-more-item) {
-  /* Extra left inset lines the session title up under the folder / Bot name
-     instead of sticking out past its header. */
-  padding: 6px 6px 6px 10px !important;
+  padding: 6px !important;
   margin: 0 0 1px !important;
   border: 0;
   border-radius: 8px;
   /* The zero-width menu wrapper still eats antd's item gap, which pushed the time column 8px left of the row edge */
   gap: 0 !important;
+}
+/* Bot group heads sit on a 20px avatar, so only Bot lists need the extra
+   session inset; Chat project folders keep their original 6px rows. */
+.xc-convs.xc-bot-convs .antd-conversations-item:not(.xc-conv-more-item),
+.xc-convs.xc-bot-convs .antd-conversations-group-collapsible-list .antd-conversations-item:not(.xc-conv-more-item) {
+  padding-left: 10px !important;
 }
 .xc-convs.xc-chat-convs.is-selecting .antd-conversations-item:has(.conv[data-selected="true"]) {
   box-shadow: inset 0 0 0 1px var(--border-strong);

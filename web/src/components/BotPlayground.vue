@@ -70,6 +70,7 @@ const BODY_RESTITUTION = 0.24;
 const WALL_RESTITUTION = 0.45;
 const MAX_THROW = 1800;
 const SLEEP_FRAMES = 45;
+const SLEEP_SPEED = 60;
 
 let ctx: CanvasRenderingContext2D | null = null;
 let width = 0;
@@ -294,7 +295,8 @@ function resolvePair(a: Body, b: Body): void {
   const rvy = b.vy - a.vy;
   const vn = rvx * nx + rvy * ny;
   if (vn < 0) {
-    const impulse = (-(1 + BODY_RESTITUTION) * vn) / invSum;
+    const restitution = -vn > 55 ? BODY_RESTITUTION : 0;
+    const impulse = (-(1 + restitution) * vn) / invSum;
     a.vx -= impulse * nx * invA;
     a.vy -= impulse * ny * invA;
     b.vx += impulse * nx * invB;
@@ -309,8 +311,13 @@ function resolvePair(a: Body, b: Body): void {
     a.vy -= friction * ty * invA;
     b.vx += friction * tx * invB;
     b.vy += friction * ty * invB;
-    if (invA > 0) a.spin = clamp(a.spin - vt * 0.0012, -5, 5);
-    if (invB > 0) b.spin = clamp(b.spin + vt * 0.0012, -5, 5);
+    // Only a real impact imparts spin; resting-contact micro-jitter must not
+    // keep winding mascots up forever.
+    if (-vn > 40) {
+      const kick = clamp(vt * 0.0008, -0.7, 0.7);
+      if (invA > 0) a.spin = clamp(a.spin - kick, -5, 5);
+      if (invB > 0) b.spin = clamp(b.spin + kick, -5, 5);
+    }
   }
 }
 
@@ -320,10 +327,10 @@ function settleBounds(dt: number): void {
     if (body.dragged) continue;
     if (body.x - body.r < 0) {
       body.x = body.r;
-      if (body.vx < 0) body.vx = -body.vx * WALL_RESTITUTION;
+      if (body.vx < 0) body.vx = Math.abs(body.vx) > 55 ? -body.vx * WALL_RESTITUTION : 0;
     } else if (body.x + body.r > width) {
       body.x = width - body.r;
-      if (body.vx > 0) body.vx = -body.vx * WALL_RESTITUTION;
+      if (body.vx > 0) body.vx = Math.abs(body.vx) > 55 ? -body.vx * WALL_RESTITUTION : 0;
     }
     if (body.y + body.r > floor) {
       body.y = floor - body.r;
@@ -332,6 +339,15 @@ function settleBounds(dt: number): void {
       body.spin *= Math.exp(-8 * dt);
       if (Math.abs(body.vx) < 1.5) body.vx = 0;
       if (Math.abs(body.spin) < 0.02) body.spin = 0;
+    }
+    // Piled mascots that have stopped moving also stop spinning, preserving
+    // whatever tilt they landed at instead of rotating in place.
+    const speed = Math.hypot(body.vx, body.vy);
+    if (speed < 90) {
+      body.spin *= Math.exp(-7 * dt);
+      if (Math.abs(body.spin) < 0.02) body.spin = 0;
+    } else if (speed < 240) {
+      body.spin *= Math.exp(-2.5 * dt);
     }
   }
 }
@@ -443,7 +459,7 @@ function frame(now: number): void {
     for (const body of bodies) {
       fastest = Math.max(fastest, Math.hypot(body.vx, body.vy), Math.abs(body.spin) * body.r);
     }
-    if (fastest > 6) restFrames = 0;
+    if (fastest > SLEEP_SPEED) restFrames = 0;
     else restFrames++;
     moving = restFrames < SLEEP_FRAMES;
   }

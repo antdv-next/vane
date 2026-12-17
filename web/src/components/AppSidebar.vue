@@ -2931,7 +2931,7 @@ watch(
             :label-render="chatLabelRender"
             :menu="selecting ? undefined : menuFor"
             :groupable="archivedBotGroupable"
-            class="xc-convs xc-chat-convs"
+            class="xc-convs xc-chat-convs xc-bot-convs"
             :class="{ 'is-selecting': selecting }"
             @active-change="onBotActiveChange"
           />
@@ -2950,7 +2950,7 @@ watch(
             :label-render="chatLabelRender"
             :menu="selecting ? undefined : menuFor"
             :groupable="botGroupableConfig"
-            class="xc-convs xc-chat-convs is-project-mode is-sticky-bots"
+            class="xc-convs xc-chat-convs xc-bot-convs is-project-mode is-sticky-bots"
             :class="{ 'is-selecting': selecting }"
             @active-change="onBotActiveChange"
           />
