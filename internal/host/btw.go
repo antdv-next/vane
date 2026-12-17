@@ -31,8 +31,11 @@ func (h *Host) btwOpen(parentID string) (Meta, error) {
 	if !h.liveState(parentID).Capabilities.Fork {
 		return Meta{}, errors.New("当前 Agent 不支持旁聊（需要 ACP session/fork）")
 	}
-	if h.btwForkSource(parentID) == "" {
-		return Meta{}, errors.New("当前对话还没有可 fork 的会话")
+	if parent.AcpSessionID == "" {
+		// Forking happens in a fresh agent process and reads the source
+		// session from the agent's own store, so the conversation must have
+		// sent at least one prompt (its AcpSessionID is persisted by then).
+		return Meta{}, errors.New("当前对话还没有可 fork 的会话，请先发送一条消息")
 	}
 	h.btwMu.Lock()
 	if h.btwByParent == nil {
@@ -70,17 +73,10 @@ func (h *Host) btwOpen(parentID string) (Meta, error) {
 	return m, nil
 }
 
-// btwForkSource returns the ACP session id a btw thread should fork. The live
-// session id wins over the stored one (a fresh session id is persisted to meta
-// only after its first prompt).
+// btwForkSource returns the persisted ACP session id a btw thread should fork.
+// The fork runs in its own agent process, so it can rely only on the session
+// the agent has already stored (persisted after the parent's first prompt).
 func (h *Host) btwForkSource(parentID string) string {
-	h.liveMu.Lock()
-	if l := h.lives[parentID]; l != nil && l.acpSessionID != "" {
-		id := l.acpSessionID
-		h.liveMu.Unlock()
-		return id
-	}
-	h.liveMu.Unlock()
 	if m, ok := h.store.meta(parentID); ok {
 		return m.AcpSessionID
 	}

@@ -1096,10 +1096,11 @@ func (h *Host) open(ctx context.Context, m Meta) (LiveState, string, error) {
 		// _meta (in the sidecar), and every agent also auto-rejects permission
 		// requests instead of waiting for (or silently allowing) one.
 		params["autoDeny"] = true
+		params["btw"] = true
 		if m.AcpSessionID == "" {
 			// Fork the parent conversation's full ACP history into a fresh
-			// session. forkKey makes the sidecar reuse the parent's agent
-			// connection, which can fork the live session on the spot.
+			// session. The sidecar forks it in its own agent process, so a
+			// side question can be answered while the main turn is running.
 			parentID := m.BtwParentID
 			source := ""
 			if parentID != "" {
@@ -1109,7 +1110,6 @@ func (h *Host) open(ctx context.Context, m Meta) (LiveState, string, error) {
 				return LiveState{}, "", errors.New("当前对话还没有可 fork 的会话")
 			}
 			params["forkFrom"] = source
-			params["forkKey"] = parentID
 		}
 	}
 	if m.AcpSessionID != "" {
@@ -1365,7 +1365,9 @@ func (h *Host) send(ctx context.Context, id string, blocks []Block) error {
 	l.state.TurnStartedAt = now()
 	h.liveMu.Unlock()
 	if sid != "" {
-		h.store.update(id, func(mm *Meta) { mm.AcpSessionID = sid })
+		if updated, ok := h.store.update(id, func(mm *Meta) { mm.AcpSessionID = sid }); ok {
+			h.pushMeta(updated)
+		}
 	}
 	h.pushLive(id)
 

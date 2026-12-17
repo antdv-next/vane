@@ -1224,6 +1224,38 @@ function supportsFork(caps: AgentCapabilities): boolean {
   return Boolean(raw.agentCapabilities?.sessionCapabilities?.fork || raw.capabilities?.session?.fork);
 }
 
+/** Whether the agent advertised ACP session/delete (v1 sessionCapabilities.delete or v2 capabilities.session.delete). */
+function supportsSessionDelete(caps: AgentCapabilities): boolean {
+  const raw = caps.raw as unknown as {
+    agentCapabilities?: { sessionCapabilities?: { delete?: unknown } };
+    capabilities?: { session?: { delete?: unknown } };
+  };
+  return Boolean(raw.agentCapabilities?.sessionCapabilities?.delete || raw.capabilities?.session?.delete);
+}
+
+/**
+ * Tear down a btw thread's ACP session. `session/delete` also removes the fork
+ * from the agent's own session store (Claude Code writes a fork transcript to
+ * disk); agents without delete fall back to `session/close`.
+ */
+async function teardownBtwSession(entry: AdapterEntry, sessionId: string): Promise<void> {
+  const conn = entry.adapter.rawConnection?.rawConnection;
+  if (!conn) return;
+  if (supportsSessionDelete(entry.caps)) {
+    try {
+      await conn.deleteSession?.({ sessionId });
+      return;
+    } catch {
+      // Fall through to close: the local wrapper is still disposed by the caller.
+    }
+  }
+  try {
+    await conn.closeSession?.({ sessionId });
+  } catch {
+    // Best effort; the local wrapper is disposed by the caller either way.
+  }
+}
+
 function describeSession(session: AcpSession, caps: AgentCapabilities, resumed: boolean) {
   const raw = session.raw as {
     modes?: { currentModeId: string; availableModes: { id: string; name: string; description?: string | null }[] } | null;
@@ -1347,10 +1379,11 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
     const agent = params?.agent as AgentLaunch;
     const cwd = normalizeCwd(String(params?.cwd ?? process.cwd()));
     const resumeId = typeof params?.resumeId === "string" ? params.resumeId : undefined;
-    // Btw threads fork the parent conversation's live ACP session. forkKey names
-    // that parent so the fork shares its agent connection (same process).
+    // Btw threads fork the parent conversation's persisted ACP session. The
+    // fork runs in its own agent process (this key's scope), so a side
+    // question doesn't queue behind a running main turn.
     const forkFrom = typeof params?.forkFrom === "string" && params.forkFrom ? params.forkFrom : undefined;
-    const forkKey = typeof params?.forkKey === "string" && params.forkKey ? params.forkKey : undefined;
+    const btw = params?.btw === true;
     if (!key || !agent?.command) throw new AdapterError("unknown", "open 需要 key 与 agent");
     invalidateOpen(key);
     const operation = Symbol(key);
@@ -1361,11 +1394,11 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
     let entry: AdapterEntry | undefined;
     let session: AcpSession | undefined;
     let installed = false;
+    let forkCreated = false;
     try {
       // Scope by key and opening generation; non-overlapping opens still reuse
       // the idle process, while invalidated ones cannot affect the new session.
-      const scopeKey = forkFrom && forkKey ? forkKey : key;
-      const scope = `${scopeKey}@${openGeneration.get(scopeKey) ?? 0}`;
+      const scope = `${key}@${openGeneration.get(key) ?? 0}`;
       entry = await adapterFor(agent, cwd, scope, checkCurrent);
       checkCurrent();
       const { key: agentKey, adapter, caps } = entry;
@@ -1373,6 +1406,7 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
       if (existing) {
         lives.delete(key);
         disarmWatchdog(existing);
+        if (existing.forked) await teardownBtwSession(existing.agentEntry, existing.session.id);
         await existing.session.dispose().catch(() => {});
         await release(existing.agentEntry);
         checkCurrent();
@@ -1413,6 +1447,7 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
           cwd,
           ...(forkMeta ? { meta: forkMeta } : {}),
         })) as AcpSession;
+        forkCreated = true;
       } else {
         session = (await adapter.createSession(sessionOptions)) as AcpSession;
       }
@@ -1428,7 +1463,7 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
         session,
         autoAllow: params?.autoAllow === true,
         autoDeny: params?.autoDeny === true,
-        forked: Boolean(forkFrom),
+        forked: Boolean(forkFrom) || btw,
         buffer: [],
         timer: null,
         pendingPermissions: new Set(),
@@ -1460,7 +1495,10 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
       throw error;
     } finally {
       if (!installed) {
-        if (session) await session.dispose().catch(() => {});
+        if (session) {
+          if (forkCreated && entry) await teardownBtwSession(entry, session.id);
+          await session.dispose().catch(() => {});
+        }
         if (entry) await release(entry, true);
       }
       if (opening.get(key) === operation) {
@@ -1651,14 +1689,7 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
     releaseSpaceBridgeToken(key);
     disarmWatchdog(live);
     if (live.forked) {
-      // A fork shares the parent's agent connection, so disposing our local
-      // wrapper is not enough: tear the agent-side fork session down too.
-      const conn = live.agentEntry.adapter.rawConnection?.rawConnection;
-      try {
-        await conn?.closeSession?.({ sessionId: live.session.id });
-      } catch {
-        // Best effort; the local wrapper is disposed below either way.
-      }
+      await teardownBtwSession(live.agentEntry, live.session.id);
     }
     await live.session.dispose().catch(() => {});
     await release(live.agentEntry);

@@ -139,7 +139,7 @@ watch(parentId, async () => {
         </div>
         <div class="text-[10.5px] text-ink-3 leading-[15px] truncate">不写入对话 · 只读问答 · 不改代码</div>
       </div>
-      <Tooltip v-if="threadId" title="清空旁聊，重新开始" :mouse-enter-delay="0.35">
+      <Tooltip v-if="threadId" title="清空旁聊，按最新上下文重新 fork" :mouse-enter-delay="0.35">
         <button
           type="button"
           class="icon-btn text-[13px] flex-none"
@@ -183,7 +183,7 @@ watch(parentId, async () => {
           <Icon icon="lucide:message-circle-more" :width="22" :height="22" class="text-ink-3 opacity-50" />
           <div class="text-[12.5px] text-ink-2">就当前对话，问点什么</div>
           <div class="text-[11.5px] text-ink-3 leading-[1.65] max-w-[290px]">
-            旁聊会 fork 当前对话的完整上下文。回答只留在这里，不写入主对话，也不会调用工具或修改文件。
+            旁聊会 fork 开始旁聊时的完整上下文，主对话之后的新内容不会自动同步；右上角清空后重新提问即可刷新上下文。回答只留在这里，不写入主对话。
           </div>
         </div>
         <template v-else>

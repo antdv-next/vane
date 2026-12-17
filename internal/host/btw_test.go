@@ -19,6 +19,7 @@ func seedBtwParent(t *testing.T, h *Host) Meta {
 		Cwd:           t.TempDir(),
 		ModelConfigID: "model",
 		ModelValue:    "main-model",
+		AcpSessionID:  "parent-session",
 	})
 	h.store.append("parent",
 		Event{"type": "user_message", "id": "u1", "blocks": []Block{{"type": "text", "text": "主对话的问题"}}, "t": 1},
@@ -164,8 +165,11 @@ func TestBtwSendForksParentAndKeepsCleanTranscript(t *testing.T) {
 	if openCall["key"] != child.ID || openCall["autoDeny"] != true || openCall["autoAllow"] != false {
 		t.Fatalf("btw open must enable autoDeny and never autoAllow: %v", openCall)
 	}
-	if openCall["forkFrom"] != "parent-session" || openCall["forkKey"] != "parent" {
-		t.Fatalf("btw open must fork the parent's ACP session: %v", openCall)
+	if openCall["forkFrom"] != "parent-session" || openCall["btw"] != true {
+		t.Fatalf("btw open must fork the parent's persisted ACP session: %v", openCall)
+	}
+	if _, hasForkKey := openCall["forkKey"]; hasForkKey {
+		t.Fatalf("a btw fork must use its own agent process, not the parent's connection: %v", openCall)
 	}
 	if _, hasResume := openCall["resumeId"]; hasResume {
 		t.Fatalf("a fresh btw thread must not resume anything: %v", openCall)
@@ -211,6 +215,15 @@ func TestBtwSendForksParentAndKeepsCleanTranscript(t *testing.T) {
 	nextText, _ := next[0]["text"].(string)
 	if !strings.HasPrefix(nextText, btwPromptNote) || !strings.HasSuffix(nextText, "再问一个") || strings.Contains(nextText, "主对话的问题") {
 		t.Fatalf("btw standing note or clean prompt is wrong: %q", nextText)
+	}
+}
+
+func TestBtwOpenRequiresPersistedParentSession(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	seedBtwParent(t, h)
+	h.store.update("parent", func(m *Meta) { m.AcpSessionID = "" })
+	if _, err := api.BtwOpen("parent"); err == nil {
+		t.Fatal("BtwOpen must wait for the parent's persisted ACP session id")
 	}
 }
 

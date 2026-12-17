@@ -806,7 +806,7 @@ describe("btw ephemeral side chats", () => {
     expect(mod.store.btwThreads.chat).toBe("btw-2");
   });
 
-  it("offers btw only when the active chat's live capabilities include fork", async () => {
+  it("offers btw only when the active chat has a persisted session and fork capability", async () => {
     await mod.select("chat");
     expect(mod.btwAvailable.value).toBe(false);
     mocks.listener({
@@ -814,12 +814,44 @@ describe("btw ephemeral side chats", () => {
       conversationId: "chat",
       live: { ...live("ready"), capabilities: { ...live("ready").capabilities, fork: true } },
     });
+    // Forking runs in a fresh agent process and reads the persisted session:
+    // capability alone is not enough until the parent has an AcpSessionID.
+    expect(mod.btwAvailable.value).toBe(false);
+    mod.store.metas.chat = { ...mod.store.metas.chat, acpSessionId: "main-session" };
     expect(mod.btwAvailable.value).toBe(true);
-    // A fork-less agent (or one whose capabilities are not known yet) gets no btw.
+    // A fork-less agent gets no btw.
     mocks.listener({ kind: "live", conversationId: "chat", live: live("ready") });
     expect(mod.btwAvailable.value).toBe(false);
     // Switching away from a chat never offers btw.
+    mocks.listener({
+      kind: "live",
+      conversationId: "chat",
+      live: { ...live("ready"), capabilities: { ...live("ready").capabilities, fork: true } },
+    });
     mod.store.activeId = null;
     expect(mod.btwAvailable.value).toBe(false);
+  });
+
+  it("drops stale ephemeral threads on reconnect after a host restart", async () => {
+    await mod.select("chat");
+    const btwMeta: Meta = { ...meta("btw-1"), title: "旁聊", ephemeral: true, btwParentId: "chat", acpSessionId: "fork-sid" };
+    mocks.api.btwOpen.mockResolvedValueOnce(btwMeta);
+    mocks.api.open.mockResolvedValueOnce({ meta: btwMeta, live: live("ready"), events: [], epoch: "host", revision: 0 });
+    await mod.ensureBtwThread("chat");
+    expect(mod.store.btwThreads.chat).toBe("btw-1");
+    expect(mod.store.metas["btw-1"]).toBeTruthy();
+
+    // Transport reconnect to a restarted host: ephemeral threads aren't in
+    // Bootstrap and Open(btw) now answers "对话不存在".
+    mocks.api.open.mockImplementation(async (id: string) => {
+      if (id === "btw-1") throw new Error("对话不存在");
+      return snapshot();
+    });
+    mocks.reconnect();
+    await vi.advanceTimersByTimeAsync(10);
+    await Promise.resolve();
+    expect(mod.store.btwThreads.chat).toBeUndefined();
+    expect(mod.store.metas["btw-1"]).toBeUndefined();
+    expect(mod.store.transcripts["btw-1"]).toBeUndefined();
   });
 });

@@ -761,7 +761,8 @@ export const activeTranscript = computed(() => (store.activeId ? store.transcrip
  */
 export const btwAvailable = computed(() => {
   if (store.navMode !== "chat" || !store.activeId) return false;
-  if (store.metas[store.activeId]?.ephemeral) return false;
+  const meta = store.metas[store.activeId];
+  if (!meta || meta.ephemeral || !meta.acpSessionId) return false;
   return store.lives[store.activeId]?.capabilities?.fork === true;
 });
 
@@ -1169,7 +1170,25 @@ async function reload() {
   // Every warm transcript may have missed batches, not only the active one.
   const ids = new Set(Object.keys(store.transcripts));
   if (store.activeId) ids.add(store.activeId);
-  await Promise.all([...ids].filter((id) => metas[id]).map((id) => load(id)));
+  // Ephemeral btw threads exist only in the host process's memory. A transport
+  // reconnect to the same host can reload them; after a host restart (serve
+  // process replaced while the page stays open) Open fails with "对话不存在",
+  // so drop those dead threads instead of failing the whole reload.
+  const ephemeralIds = new Set(
+    [...ids, ...Object.values(store.btwThreads)].filter((id) => metas[id]?.ephemeral),
+  );
+  await Promise.all(
+    [...ids].filter((id) => metas[id] && !metas[id].ephemeral).map((id) => load(id)),
+  );
+  await Promise.all(
+    [...ephemeralIds].map(async (id) => {
+      try {
+        await load(id);
+      } catch {
+        dropBtwThreadState(id);
+      }
+    }),
+  );
   if (generation !== hostGeneration || request !== reloadGeneration) return;
   if (store.activeId && !metas[store.activeId]) store.activeId = null;
   const openSpace = store.activeSpaceId;
@@ -1893,7 +1912,9 @@ function dropBtwThreadState(id: string) {
   delete store.draftAttachments[id];
   delete store.turnOutcome[id];
   for (const [parentId, tid] of Object.entries(store.btwThreads)) {
-    if (tid === id) delete store.btwThreads[parentId];
+    if (tid !== id) continue;
+    delete store.btwThreads[parentId];
+    delete store.btwDrafts[parentId];
   }
 }
 
@@ -1901,7 +1922,14 @@ function dropBtwThreadState(id: string) {
 export async function ensureBtwThread(parentId: string): Promise<string> {
   const known = store.btwThreads[parentId];
   if (known && store.metas[known]) {
-    if (!store.transcripts[known]) await load(known);
+    if (!store.transcripts[known]) {
+      try {
+        await load(known);
+      } catch (error) {
+        if (store.btwThreads[parentId] === known) dropBtwThreadState(known);
+        throw error;
+      }
+    }
     return known;
   }
   const inflight = btwOpening.get(parentId);
