@@ -96,7 +96,7 @@ async function enterSpace(spaceId: string) {
             <div
               v-for="(m, mi) in HERO_MASCOTS"
               :key="m.key"
-              class="xc-space-avatar-card w-[60px] h-[60px] rounded-[16px] border border-solid border-line-strong bg-modal grid place-items-center shadow-card select-none"
+              class="xc-space-avatar-card w-[60px] h-[60px] grid place-items-center select-none"
               :style="{ '--fan-index': mi }"
             >
               <BotAvatar

@@ -629,7 +629,7 @@ async function revealBotDir() {
             @click="onClickSelectBot(b)"
           >
             <div class="relative flex-none">
-              <span class="w-[26px] h-[26px] md:w-[30px] md:h-[30px] rounded-[8px] bg-surface border border-solid border-line grid place-items-center">
+              <span class="w-[26px] h-[26px] md:w-[30px] md:h-[30px] grid place-items-center">
                 <BotAvatar
                   :avatar="b.avatar"
                   :name="b.name"
@@ -688,7 +688,7 @@ async function revealBotDir() {
               </div>
             </template>
             <template v-else-if="draft">
-              <span class="w-[30px] h-[30px] rounded-[8px] bg-hover border border-solid border-line grid place-items-center flex-none">
+              <span class="w-[30px] h-[30px] grid place-items-center flex-none">
                 <BotAvatar :avatar="draft.avatar" :name="draft.name" :size="24" :halo="false" />
               </span>
               <div class="min-w-0">
@@ -772,7 +772,7 @@ async function revealBotDir() {
                   <Tooltip title="点击定制角色外观（71 角色 / 配色 / 脸型 / 画风）" :mouse-enter-delay="0.35">
                     <button
                       type="button"
-                      class="relative w-[64px] h-[64px] rounded-[16px] border border-solid border-line bg-modal inline-flex items-center justify-center cursor-pointer overflow-visible transition-transform duration-150 p-0 hover:scale-[1.03] shadow-card"
+                      class="relative w-[64px] h-[64px] border-0 bg-transparent inline-flex items-center justify-center cursor-pointer overflow-visible transition-transform duration-150 p-0 hover:scale-[1.03]"
                       aria-label="定制 Bot 头像"
                     >
                       <BotAvatar

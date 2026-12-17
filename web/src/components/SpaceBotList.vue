@@ -706,7 +706,7 @@ async function onStopAll() {
           @click="openInspect(leadMember)"
         >
           <div class="relative flex-none mt-[1px]">
-            <div class="w-[32px] h-[32px] rounded-[9px] bg-modal border border-solid border-line grid place-items-center overflow-visible">
+            <div class="w-[32px] h-[32px] grid place-items-center overflow-visible">
               <BotAvatar
                 :avatar="avatarOf(leadMember.botId)"
                 :name="leadMember.botName"
@@ -802,7 +802,7 @@ async function onStopAll() {
           @click="openInspect(m)"
         >
           <div class="relative flex-none mt-[1px]">
-            <div class="w-[30px] h-[30px] rounded-[8px] bg-surface border border-solid border-line grid place-items-center overflow-visible">
+            <div class="w-[30px] h-[30px] grid place-items-center overflow-visible">
               <BotAvatar
                 :avatar="avatarOf(m.botId)"
                 :name="m.botName"
@@ -912,7 +912,7 @@ async function onStopAll() {
         <!-- Modal Header -->
         <header class="flex-none px-5 py-3 border-0 border-b border-solid border-line flex items-center justify-between gap-3">
           <div class="flex items-center gap-2.5 min-w-0">
-            <div class="w-[34px] h-[34px] rounded-[9px] bg-hover border border-solid border-line grid place-items-center flex-none">
+            <div class="w-[34px] h-[34px] grid place-items-center flex-none">
               <BotAvatar
                 :avatar="avatarOf(inspectDisplay.botId)"
                 :name="inspectDisplay.botName"
@@ -1038,7 +1038,7 @@ async function onStopAll() {
                     <template #avatar>
                       <div
                         v-if="turn.promptFrom === 'lead' && leadMember"
-                        class="mt-[5px] w-8 h-8 rounded-full inline-flex items-center justify-center overflow-hidden flex-none bg-surface border border-solid border-warn/40 shadow-card"
+                        class="mt-[5px] w-8 h-8 inline-flex items-center justify-center overflow-hidden flex-none"
                         :title="turn.promptSenderName"
                       >
                         <BotAvatar :avatar="avatarOf(leadMember.botId)" :name="leadMember.botName" :size="26" :halo="false" />

@@ -771,7 +771,7 @@ function submit() {
                     class="mx-2 min-w-0 px-2 py-1.5 rounded-[8px] border-0 flex items-center gap-2 text-left cursor-pointer transition-colors duration-120 bg-transparent hover:bg-hover"
                     @click="toggleMember(b.id)"
                   >
-                    <span class="w-[22px] h-[22px] rounded-[6px] bg-surface border border-solid border-line grid place-items-center flex-none">
+                    <span class="w-[22px] h-[22px] grid place-items-center flex-none">
                       <BotAvatar :avatar="b.avatar" :name="b.name" :size="18" :halo="false" />
                     </span>
                     <span class="min-w-0 flex-1 flex flex-col">
@@ -807,7 +807,7 @@ function submit() {
                 :class="activeTab === 'bot' && memberDetailId === b.id ? 'bg-modal text-ink shadow-card' : 'bg-transparent hover:bg-hover'"
                 @click="selectMemberDetail(b)"
               >
-                <span class="w-[24px] h-[24px] rounded-[6px] bg-surface border border-solid border-line grid place-items-center flex-none">
+                <span class="w-[24px] h-[24px] grid place-items-center flex-none">
                   <BotAvatar :avatar="b.avatar" :name="b.name" :size="20" :halo="false" />
                 </span>
                 <span class="min-w-0 flex-1 flex flex-col">
@@ -1020,7 +1020,7 @@ function submit() {
                     "
                     @click="toggleMember(b.id)"
                   >
-                    <span class="w-[26px] h-[26px] rounded-[7px] bg-modal border border-solid border-line grid place-items-center flex-none">
+                    <span class="w-[26px] h-[26px] grid place-items-center flex-none">
                       <BotAvatar :avatar="b.avatar" :name="b.name" :size="22" :halo="false" />
                     </span>
                     <span class="min-w-0 flex-1 flex flex-col">
@@ -1121,7 +1121,7 @@ function submit() {
                     <Tooltip title="点击定制超管形象" :mouse-enter-delay="0.35">
                       <button
                         type="button"
-                        class="relative w-[56px] h-[56px] rounded-[14px] border border-solid border-line bg-hover/40 inline-flex items-center justify-center cursor-pointer overflow-visible p-0 transition-transform duration-150 hover:scale-[1.03]"
+                        class="relative w-[56px] h-[56px] border-0 bg-transparent inline-flex items-center justify-center cursor-pointer overflow-visible p-0 transition-transform duration-150 hover:scale-[1.03]"
                         aria-label="定制超管头像"
                       >
                         <BotAvatar
@@ -1272,7 +1272,7 @@ function submit() {
                     "
                     @click="setLeadBot(b.id)"
                   >
-                    <span class="w-[26px] h-[26px] rounded-[7px] bg-modal border border-solid border-line grid place-items-center flex-none">
+                    <span class="w-[26px] h-[26px] grid place-items-center flex-none">
                       <BotAvatar :avatar="b.avatar" :name="b.name" :size="22" :halo="false" />
                     </span>
                     <div class="min-w-0 flex-1">
@@ -1334,7 +1334,7 @@ function submit() {
             <template v-else-if="activeTab === 'bot'">
               <div v-if="detailBot" class="flex flex-col gap-3.5">
                 <div class="flex items-center gap-3 min-w-0">
-                  <span class="w-[46px] h-[46px] rounded-[12px] bg-hover border border-solid border-line grid place-items-center flex-none">
+                  <span class="w-[46px] h-[46px] grid place-items-center flex-none">
                     <BotAvatar :avatar="detailBot.avatar" :name="detailBot.name" :size="38" :halo="false" />
                   </span>
                   <div class="min-w-0 flex-1">

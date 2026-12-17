@@ -1081,7 +1081,7 @@ const PERMISSION_SEGMENTS: { key: AutoAllowChoice; label: string; icon: string }
           @click="enterBot(b.id)"
         >
           <div class="relative flex-none">
-            <span class="w-[34px] h-[34px] rounded-[9px] bg-surface border border-solid border-line grid place-items-center">
+            <span class="w-[34px] h-[34px] grid place-items-center">
               <BotAvatar
                 :avatar="b.avatar"
                 :name="b.name"
@@ -1471,7 +1471,7 @@ const PERMISSION_SEGMENTS: { key: AutoAllowChoice; label: string; icon: string }
               <Tooltip title="点击定制头像或上传图片" :mouse-enter-delay="0.35">
                 <button
                   type="button"
-                  class="relative group/ava w-[52px] h-[52px] rounded-[14px] border border-solid border-line bg-surface shadow-card grid place-items-center cursor-pointer transition-all hover:border-line-strong hover:scale-[1.02]"
+                  class="relative group/ava w-[52px] h-[52px] border-0 bg-transparent p-0 grid place-items-center cursor-pointer transition-all hover:scale-[1.02]"
                 >
                   <BotAvatar
                     ref="previewAvatarRef"

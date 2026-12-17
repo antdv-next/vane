@@ -173,7 +173,7 @@ function toggleTaskExpand(key: string) {
           <span
             v-for="r in visibleAvatars"
             :key="r.key"
-            class="relative w-[20px] h-[20px] rounded-full bg-modal border border-solid border-line-strong grid place-items-center"
+            class="relative w-[20px] h-[20px] grid place-items-center"
           >
             <span class="w-[18px] h-[18px] rounded-full overflow-hidden grid place-items-center">
               <BotAvatar :avatar="r.avatar" :name="r.entry.botName" :size="17" :halo="false" />
@@ -253,7 +253,7 @@ function toggleTaskExpand(key: string) {
           title="查看成员执行过程"
           @click="emit('inspect', r.entry.botId)"
         >
-          <span class="w-[18px] h-[18px] rounded-full bg-modal border border-solid border-line grid place-items-center overflow-hidden flex-none">
+          <span class="w-[18px] h-[18px] grid place-items-center overflow-hidden flex-none">
             <BotAvatar :avatar="r.avatar" :name="r.entry.botName" :size="16" :halo="false" />
           </span>
           <span class="fw-580">{{ r.entry.botName }}</span>

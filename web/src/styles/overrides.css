@@ -609,6 +609,17 @@
 .xc-convs .antd-conversations-group-collapsible-list .antd-conversations-item {
   padding: 7px 10px 7px 14px !important;
 }
+/* The more row is a quiet affordance in every list flavour (chat folders, Bot
+   groups, Space previews), not a conversation row: tertiary at rest, full text
+   contrast only while hovered. */
+.xc-convs .antd-conversations-item.xc-conv-more-item {
+  color: var(--text-3) !important;
+  transition: none;
+}
+.xc-convs .antd-conversations-item.xc-conv-more-item:hover {
+  background: var(--hover) !important;
+  color: var(--text) !important;
+}
 .xc-convs .antd-conversations-group-collapsible-list .antd-conversations-item.xc-conv-more-item {
   height: 26px !important;
   min-height: 26px !important;
@@ -616,14 +627,12 @@
   margin: 2px 0 !important;
   border-radius: 7px;
   justify-content: center;
-  color: var(--text-3) !important;
   background: transparent;
   border-color: transparent;
   box-shadow: none !important;
 }
 .xc-convs .antd-conversations-group-collapsible-list .antd-conversations-item.xc-conv-more-item:hover {
   background: var(--hover) !important;
-  color: var(--text-2) !important;
 }
 .xc-convs .antd-conversations-item.xc-conv-more-item .antd-conversations-label {
   display: flex !important;
@@ -671,11 +680,17 @@
   color: var(--text-3);
   text-align: center;
   cursor: pointer;
-  transition: background-color 0.14s var(--ease), color 0.14s var(--ease);
+  transition: none;
 }
 .xc-group-more-btn:hover {
   background: var(--hover);
-  color: var(--text-2);
+  color: var(--text);
+}
+.xc-group-more-btn:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+  outline: 1px solid var(--border-strong);
+  outline-offset: -1px;
 }
 .xc-collapse {
   display: grid;
@@ -966,7 +981,9 @@
 }
 .xc-convs.xc-chat-convs .antd-conversations-item:not(.xc-conv-more-item),
 .xc-convs.xc-chat-convs .antd-conversations-group-collapsible-list .antd-conversations-item:not(.xc-conv-more-item) {
-  padding: 6px !important;
+  /* Extra left inset lines the session title up under the folder / Bot name
+     instead of sticking out past its header. */
+  padding: 6px 6px 6px 10px !important;
   margin: 0 0 1px !important;
   border: 0;
   border-radius: 8px;
@@ -1301,9 +1318,6 @@
   flex: none;
   width: 24px;
   height: 24px;
-  border-radius: 7px;
-  background: var(--surface);
-  border: 1px solid var(--border);
   display: grid;
   place-items: center;
 }
@@ -2469,7 +2483,7 @@
   top: 0;
   left: 50%;
   margin-left: -32px;
-  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.24s ease, border-color 0.16s ease;
+  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
   transform-origin: bottom center;
 }
 .xc-space-avatar-deck.is-stacked .xc-space-avatar-card:nth-child(1) {
@@ -2494,7 +2508,6 @@
 }
 .xc-space-avatar-deck.is-stacked:hover .xc-space-avatar-card {
   transform: translate(calc((var(--fan-index, 0) - (var(--fan-count, 2) - 1) / 2) * 68px), -3px) rotate(calc((var(--fan-index, 0) - (var(--fan-count, 2) - 1) / 2) * 2.5deg));
-  box-shadow: var(--shadow-pop);
 }
 
 /* ToolTrace (操作链条：摘要 → 行) */

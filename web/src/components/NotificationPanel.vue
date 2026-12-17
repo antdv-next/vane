@@ -332,7 +332,7 @@ const tabs = computed<{ key: FilterTab; label: string; count?: number }[]>(() =>
             class="rounded-[12px] border border-solid border-line-strong bg-surface p-3 flex flex-col gap-2 shadow-card"
           >
             <div class="flex items-start gap-2 min-w-0">
-              <div class="w-6 h-6 rounded-[7px] bg-modal border border-solid border-line grid place-items-center flex-none overflow-hidden mt-[1px]">
+              <div class="w-6 h-6 grid place-items-center flex-none overflow-hidden mt-[1px]">
                 <BotAvatar
                   v-if="p.scope === 'bot' || p.scope === 'space'"
                   :avatar="botById(p.botId)?.avatar || ''"
@@ -413,7 +413,7 @@ const tabs = computed<{ key: FilterTab; label: string; count?: number }[]>(() =>
             class="rounded-[12px] border border-solid border-line-strong bg-surface p-3 flex flex-col gap-2 shadow-card"
           >
             <div class="flex items-center gap-2 min-w-0">
-              <div class="w-6 h-6 rounded-[7px] bg-modal border border-solid border-line grid place-items-center flex-none overflow-hidden">
+              <div class="w-6 h-6 grid place-items-center flex-none overflow-hidden">
                 <BotAvatar :avatar="d.avatar" :name="d.avatarName" :size="20" state="idle" :halo="false" />
               </div>
               <div class="flex-1 min-w-0">
@@ -446,7 +446,7 @@ const tabs = computed<{ key: FilterTab; label: string; count?: number }[]>(() =>
             class="w-full border border-solid border-line bg-surface rounded-[10px] px-2.5 py-2 flex items-center gap-2 text-left cursor-pointer transition-colors hover:bg-hover"
             @click="openActivity(n)"
           >
-            <div class="w-6 h-6 rounded-[7px] bg-modal border border-solid border-line grid place-items-center flex-none overflow-hidden">
+            <div class="w-6 h-6 grid place-items-center flex-none overflow-hidden">
               <BotAvatar
                 v-if="n.scope === 'bot' || n.scope === 'space'"
                 :avatar="n.avatar || ''"

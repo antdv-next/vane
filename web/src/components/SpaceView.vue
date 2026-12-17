@@ -1822,7 +1822,7 @@ async function confirmDelete() {
                 :mouse-enter-delay="0.25"
               >
                 <div
-                  class="xc-space-avatar-card w-[64px] h-[64px] rounded-[16px] border border-solid border-line-strong bg-modal grid place-items-center shadow-card select-none"
+                  class="xc-space-avatar-card w-[64px] h-[64px] grid place-items-center select-none"
                   :style="{ '--fan-index': mi }"
                 >
                   <BotAvatar
@@ -2393,7 +2393,7 @@ async function confirmDelete() {
             >
               <div class="flex items-center justify-between gap-2 flex-wrap">
                 <div class="flex items-center gap-2 min-w-0">
-                  <span class="w-[22px] h-[22px] rounded-[6px] bg-modal border border-solid border-line grid place-items-center flex-none">
+                  <span class="w-[22px] h-[22px] grid place-items-center flex-none">
                     <BotAvatar :avatar="botAvatarOf(pd.leaderBotId)" :name="pd.leaderName" :size="18" state="notifying" :halo="false" />
                   </span>
                   <span class="text-[12.5px] fw-600 text-ink truncate">
@@ -2443,7 +2443,7 @@ async function confirmDelete() {
                     :checked="dispatchSelectedMap[pd.id]?.[entry.runId] !== false"
                     @change="(e) => toggleDispatchEntry(pd.id, entry.runId, Boolean(e.target.checked))"
                   />
-                  <span class="w-[20px] h-[20px] rounded-[5px] bg-surface border border-solid border-line grid place-items-center flex-none mt-[1px]">
+                  <span class="w-[20px] h-[20px] grid place-items-center flex-none mt-[1px]">
                     <BotAvatar :avatar="botAvatarOf(entry.botId)" :name="entry.botName" :size="16" :halo="false" />
                   </span>
                   <div class="min-w-0 flex-1 flex flex-col gap-0.5">
@@ -2483,7 +2483,7 @@ async function confirmDelete() {
                 class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-[7px] bg-modal/80 border border-solid border-line/70"
               >
                 <div class="flex items-center gap-2 min-w-0 flex-1">
-                  <span class="w-[18px] h-[18px] rounded-[5px] bg-surface border border-solid border-line grid place-items-center flex-none">
+                  <span class="w-[18px] h-[18px] grid place-items-center flex-none">
                     <BotAvatar :avatar="botAvatarOf(qt.botId)" :name="qt.botName" :size="15" :halo="false" />
                   </span>
                   <span class="text-[11.5px] fw-580 text-ink flex-none">@{{ qt.botName }}</span>
@@ -2527,7 +2527,7 @@ async function confirmDelete() {
               class="flex items-center justify-between gap-2 flex-wrap"
             >
               <div class="flex items-center gap-2 min-w-0">
-                <span class="w-[22px] h-[22px] rounded-[6px] bg-modal border border-solid border-line grid place-items-center flex-none">
+                <span class="w-[22px] h-[22px] grid place-items-center flex-none">
                   <BotAvatar :avatar="botAvatarOf(p.botId)" :name="p.botName" :size="18" state="notifying" :halo="false" />
                 </span>
                 <span class="text-[12px] fw-600 text-ink flex-none">{{ p.botName }}</span>
@@ -2585,7 +2585,7 @@ async function confirmDelete() {
               @mouseenter="mentionIndex = idx"
             >
               <div class="relative flex-none">
-                <span class="w-[26px] h-[26px] rounded-[7px] bg-surface border border-solid border-line grid place-items-center">
+                <span class="w-[26px] h-[26px] grid place-items-center">
                   <BotAvatar :avatar="t.avatar" :name="t.name" :size="22" :halo="false" />
                 </span>
                 <span
