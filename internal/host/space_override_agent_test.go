@@ -452,3 +452,46 @@ func TestSpaceMemberOverrideRejectsDisabledAgent(t *testing.T) {
 		t.Fatalf("expected disabled-Agent validation error, got %v", err)
 	}
 }
+
+func TestSpaceMemberOverridePendingPermissionUsesEffectiveAgent(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	sp, err := api.CreateSpace(SpaceInput{
+		Name:         "审批 Agent 覆盖测试",
+		LeaderMode:   "bot",
+		LeadBotID:    "bot-lead",
+		MemberBotIDs: []string{"bot-lead", "bot-fe"},
+		MemberOverrides: map[string]SpaceMemberOverride{
+			"bot-fe": {AgentID: "codex"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateSpace: %v", err)
+	}
+	sid := sp.ActiveSessionID
+	runKey := spaceRunKey(sp.ID, sid)
+	h.spaceMu.Lock()
+	h.spaceRuntimes[runKey] = &spaceRuntime{
+		sessions: map[string]*spaceMemberSession{
+			"bot-fe": {
+				botID:   "bot-fe",
+				status:  "running",
+				pending: map[string]bool{"req-1": true},
+				pendingReqs: map[string]Event{
+					"req-1": {"type": "permission_request", "requestId": "req-1", "t": int64(1)},
+				},
+			},
+		},
+	}
+	h.spaceMu.Unlock()
+
+	perms := h.listPendingPermissions()
+	if len(perms) != 1 {
+		t.Fatalf("expected 1 pending permission, got %d: %+v", len(perms), perms)
+	}
+	if perms[0].AgentID != "codex" {
+		t.Fatalf("pending permission should report space-overridden Agent codex, got %+v", perms[0])
+	}
+	if perms[0].AgentName != "Codex" {
+		t.Fatalf("pending permission should report overridden AgentName Codex, got %+v", perms[0])
+	}
+}

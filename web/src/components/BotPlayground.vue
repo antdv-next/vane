@@ -661,6 +661,7 @@ function resize(): void {
 
 function onBotsChanged(): void {
   if (!ctx || width <= 0) return;
+  refreshPalette();
   resetField();
 }
 
@@ -681,6 +682,7 @@ onMounted(() => {
 watch(
   () => [props.bots.map((b) => `${b.id}\u0000${b.name}\u0000${b.avatar ?? ""}`).join("\u0001"), isDark.value],
   onBotsChanged,
+  { flush: "post" },
 );
 
 onBeforeUnmount(() => {

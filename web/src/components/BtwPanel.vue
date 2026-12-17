@@ -21,10 +21,14 @@ const error = ref("");
 const scrollEl = ref<HTMLElement | null>(null);
 const inputEl = ref<HTMLTextAreaElement | null>(null);
 const activeLive = computed(() => (parentId.value ? store.lives[parentId.value] : undefined));
-/** Btw requires the active agent to advertise ACP session/fork. */
+const parentMeta = computed(() => (parentId.value ? store.metas[parentId.value] ?? null : null));
+/** Btw requires the active agent to advertise ACP session/fork and the parent conversation to have a persisted session. */
 const supported = computed(() => btwAvailable.value);
+const needsFirstMessage = computed(() =>
+  Boolean(parentId.value && activeLive.value?.capabilities?.fork === true && !parentMeta.value?.acpSessionId),
+);
 const checking = computed(() => {
-  if (!parentId.value || supported.value) return false;
+  if (!parentId.value || supported.value || needsFirstMessage.value) return false;
   const status = activeLive.value?.status;
   return !status || status === "idle" || status === "connecting";
 });
@@ -159,6 +163,17 @@ watch(parentId, async () => {
       <Icon icon="lucide:message-circle-more" :width="22" :height="22" class="opacity-50" />
       <div class="text-[12.5px] text-ink-2">先选择一个对话，再开始旁聊</div>
       <div class="text-[11.5px] leading-[1.6]">旁聊只存在于内存中，关闭标签即清除</div>
+    </div>
+
+    <div
+      v-else-if="needsFirstMessage"
+      class="flex-1 min-h-0 flex flex-col items-center justify-center gap-2 px-6 text-center text-ink-3"
+    >
+      <Icon icon="lucide:message-circle-more" :width="22" :height="22" class="opacity-50" />
+      <div class="text-[12.5px] text-ink-2">先在主对话发一条消息，再开始旁聊</div>
+      <div class="text-[11.5px] leading-[1.6] max-w-[280px]">
+        旁聊会 fork 主对话的完整上下文，主对话建立会话后即可在这里自由提问。
+      </div>
     </div>
 
     <div

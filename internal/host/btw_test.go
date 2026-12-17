@@ -248,3 +248,46 @@ func TestBtwNeverAutoAllowsTools(t *testing.T) {
 		t.Fatal("normal conversations must still follow the global auto-allow setting")
 	}
 }
+
+func TestBtwRecycleClearsAcpSessionID(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	seedBtwParent(t, h)
+	child, err := api.BtwOpen("parent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.store.update(child.ID, func(m *Meta) { m.AcpSessionID = "forked-session" })
+	h.liveMu.Lock()
+	h.lives[child.ID] = &live{
+		state:        LiveState{Status: "ready"},
+		acpSessionID: "forked-session",
+		pending:      map[string]bool{},
+	}
+	h.liveMu.Unlock()
+
+	var pushedMeta *Meta
+	h.opts.Push = func(p Push) {
+		if p.Kind == "meta" && p.ConversationID == child.ID && p.Meta != nil {
+			cp := *p.Meta
+			pushedMeta = &cp
+		}
+	}
+
+	h.recycleAgentSessions(map[string]bool{"claude-code": true})
+
+	got, ok := h.store.meta(child.ID)
+	if !ok {
+		t.Fatal("btw meta missing after recycle")
+	}
+	if got.AcpSessionID != "" {
+		t.Fatalf("recycleAgentSessions must clear btw AcpSessionID so reconnect re-forks, got %q", got.AcpSessionID)
+	}
+	if pushedMeta == nil || pushedMeta.AcpSessionID != "" {
+		t.Fatalf("expected updated btw meta push with empty AcpSessionID, got %+v", pushedMeta)
+	}
+	// Normal parent keeps its persisted AcpSessionID for session/load.
+	parent, _ := h.store.meta("parent")
+	if parent.AcpSessionID != "parent-session" {
+		t.Fatalf("parent AcpSessionID was unexpectedly changed: %q", parent.AcpSessionID)
+	}
+}

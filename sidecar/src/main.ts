@@ -1081,26 +1081,6 @@ function pump(live: Live): void {
           }
         }
         if (event.type === "permission_request") {
-          if (live.autoAllow) {
-            const allow =
-              event.options.find((option) => option.kind === "allow_once") ??
-              event.options.find((option) => option.kind.startsWith("allow"));
-            if (allow) {
-              // Deliver the request and its auto-resolution in ONE batch.
-              // respondPermission is an async round trip to the agent; the 24ms
-              // debounce would otherwise flush the bare request first, flashing
-              // a confirm card for every auto-approved call. The request itself
-              // carries `resolved` so no consumer mistakes it for pending.
-              enqueue(live, {
-                ...event,
-                resolved: { optionId: allow.optionId, auto: true },
-              } as never);
-              enqueue(live, { type: "permission_resolved", requestId: event.requestId, optionId: allow.optionId, auto: true } as never);
-              flush(live);
-              await live.session.respondPermission(event.requestId, allow.optionId).catch(() => {});
-              continue;
-            }
-          }
           if (live.autoDeny) {
             const deny =
               event.options.find((option) => option.kind === "reject_once") ??
@@ -1122,6 +1102,26 @@ function pump(live: Live): void {
               await live.session.cancelPermission(event.requestId).catch(() => {});
             }
             continue;
+          }
+          if (live.autoAllow) {
+            const allow =
+              event.options.find((option) => option.kind === "allow_once") ??
+              event.options.find((option) => option.kind.startsWith("allow"));
+            if (allow) {
+              // Deliver the request and its auto-resolution in ONE batch.
+              // respondPermission is an async round trip to the agent; the 24ms
+              // debounce would otherwise flush the bare request first, flashing
+              // a confirm card for every auto-approved call. The request itself
+              // carries `resolved` so no consumer mistakes it for pending.
+              enqueue(live, {
+                ...event,
+                resolved: { optionId: allow.optionId, auto: true },
+              } as never);
+              enqueue(live, { type: "permission_resolved", requestId: event.requestId, optionId: allow.optionId, auto: true } as never);
+              flush(live);
+              await live.session.respondPermission(event.requestId, allow.optionId).catch(() => {});
+              continue;
+            }
           }
           live.pendingPermissions.add(event.requestId);
         }
@@ -1237,22 +1237,37 @@ function supportsSessionDelete(caps: AgentCapabilities): boolean {
  * Tear down a btw thread's ACP session. `session/delete` also removes the fork
  * from the agent's own session store (Claude Code writes a fork transcript to
  * disk); agents without delete fall back to `session/close`.
+ * Bounded by `timeoutMs` so a wedged agent cannot stall shutdown or forceCancel.
  */
-async function teardownBtwSession(entry: AdapterEntry, sessionId: string): Promise<void> {
+async function teardownBtwSession(entry: AdapterEntry, sessionId: string, timeoutMs = 2_000): Promise<void> {
   const conn = entry.adapter.rawConnection?.rawConnection;
   if (!conn) return;
-  if (supportsSessionDelete(entry.caps)) {
-    try {
-      await conn.deleteSession?.({ sessionId });
-      return;
-    } catch {
-      // Fall through to close: the local wrapper is still disposed by the caller.
+  const run = async () => {
+    if (supportsSessionDelete(entry.caps)) {
+      try {
+        await conn.deleteSession?.({ sessionId });
+        return;
+      } catch {
+        // Fall through to close: the local wrapper is still disposed by the caller.
+      }
     }
-  }
+    try {
+      await conn.closeSession?.({ sessionId });
+    } catch {
+      // Best effort; the local wrapper is disposed by the caller either way.
+    }
+  };
+  let timer: NodeJS.Timeout | undefined;
   try {
-    await conn.closeSession?.({ sessionId });
-  } catch {
-    // Best effort; the local wrapper is disposed by the caller either way.
+    await Promise.race([
+      run(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -1414,7 +1429,27 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
 
       let resumed = false;
       const mcpServers = spaceMcpServers(key);
-      const sessionOptions = mcpServers.length ? { cwd, mcpServers } : { cwd };
+      // Claude's ACP server forwards `_meta.claudeCode.options` to the Claude
+      // Agent SDK; `tools: []` disables every built-in tool at the API layer
+      // for both initial forks and resumed btw sessions. Other agents ignore
+      // unknown _meta and keep our permission autoDeny.
+      const btwMeta = btw && agent.id === "claude-code" ? { claudeCode: { options: { tools: [] } } } : undefined;
+      const sessionOptions = {
+        cwd,
+        ...(mcpServers.length ? { mcpServers } : {}),
+        ...(btwMeta ? { meta: btwMeta } : {}),
+      };
+      const openFork = async () => {
+        if (!forkFrom) throw new AdapterError("unknown", "旁聊会话已失效，请清空后重试");
+        if (!supportsFork(caps)) throw new AdapterError("unsupported", "当前 Agent 不支持 session/fork");
+        const forked = (await adapter.forkSession!({
+          sessionId: forkFrom,
+          cwd,
+          ...(btwMeta ? { meta: btwMeta } : {}),
+        })) as AcpSession;
+        forkCreated = true;
+        return forked;
+      };
       if (resumeId && caps.supportsLoad) {
         try {
           session = (await adapter.createSession({
@@ -1433,21 +1468,18 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
                   data: (error as { data?: unknown }).data,
                 })
               : String(error);
-          log("warn", `${agent.id}: session/load ${resumeId} failed, starting fresh: ${detail}`);
-          session = (await adapter.createSession(sessionOptions)) as AcpSession;
+          if (btw) {
+            log("warn", `${agent.id}: btw session/load ${resumeId} failed, re-forking: ${detail}`);
+            session = await openFork();
+          } else {
+            log("warn", `${agent.id}: session/load ${resumeId} failed, starting fresh: ${detail}`);
+            session = (await adapter.createSession(sessionOptions)) as AcpSession;
+          }
         }
       } else if (forkFrom) {
-        if (!supportsFork(caps)) throw new AdapterError("unsupported", "当前 Agent 不支持 session/fork");
-        // Claude's ACP server forwards `_meta.claudeCode.options` to the Claude
-        // Agent SDK; `tools: []` disables every built-in tool at the API layer.
-        // Other agents ignore unknown _meta and keep our permission autoDeny.
-        const forkMeta = agent.id === "claude-code" ? { claudeCode: { options: { tools: [] } } } : undefined;
-        session = (await adapter.forkSession!({
-          sessionId: forkFrom,
-          cwd,
-          ...(forkMeta ? { meta: forkMeta } : {}),
-        })) as AcpSession;
-        forkCreated = true;
+        session = await openFork();
+      } else if (btw) {
+        throw new AdapterError("unknown", "旁聊会话已失效，请清空后重试");
       } else {
         session = (await adapter.createSession(sessionOptions)) as AcpSession;
       }
@@ -1670,9 +1702,11 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
     const key = typeof params?.key === "string" ? params.key : "";
     if (key) {
       const live = lives.get(key);
-      if (live) live.autoAllow = val;
+      if (live && !live.autoDeny) live.autoAllow = val;
     } else {
-      for (const live of lives.values()) live.autoAllow = val;
+      for (const live of lives.values()) {
+        if (!live.autoDeny) live.autoAllow = val;
+      }
     }
     return { ok: true };
   },
@@ -1727,13 +1761,18 @@ function forceCancel(live: Live, reason?: string): void {
   if (lives.get(live.key) === live) {
     lives.delete(live.key);
     releaseSpaceBridgeToken(live.key);
-    void live.session.dispose().catch(() => {});
     // A forced cancel means the agent ignored session/cancel and is likely wedged.
     // Bump the launch generation and dispose immediately if no other session shares it,
     // so the next turn spawns a fresh process instead of reusing the hung one.
     const entry = live.agentEntry;
     bumpGenerationBase(entry.baseKey);
-    void release(entry, true);
+    void (async () => {
+      if (live.forked) {
+        await teardownBtwSession(entry, live.session.id, 1_000);
+      }
+      await live.session.dispose().catch(() => {});
+      await release(entry, true);
+    })();
   }
 }
 
@@ -1742,6 +1781,9 @@ async function disposeAll(): Promise<void> {
   for (const live of lives.values()) {
     if (live.cancelTimer) clearTimeout(live.cancelTimer);
     disarmWatchdog(live);
+    if (live.forked) {
+      await teardownBtwSession(live.agentEntry, live.session.id, 1_500);
+    }
     await live.session.dispose().catch(() => {});
   }
   lives.clear();

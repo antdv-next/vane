@@ -241,7 +241,7 @@ func (h *Host) listPendingPermissions() []PendingPermission {
 				agentID = sp.LeaderAgentID
 			} else if b, bok := h.botByID(item.botID); bok {
 				botName = b.Name
-				agentID = b.AgentID
+				agentID = effectiveSpaceMemberAgentID(sp, b)
 			}
 			if a, aok := h.agent(agentID); aok {
 				agentName = a.Name
@@ -726,6 +726,7 @@ func (h *Host) recycleAgentSessions(changed map[string]bool) {
 	}
 	h.liveMu.Lock()
 	var closeIDs []string
+	var ephemeralIDs []string
 	for id, l := range h.lives {
 		if l == nil || l.state.Status == "running" || l.connecting != nil {
 			continue
@@ -733,6 +734,9 @@ func (h *Host) recycleAgentSessions(changed map[string]bool) {
 		if h.store != nil {
 			if m, ok := h.store.meta(id); ok && changed[m.AgentID] {
 				closeIDs = append(closeIDs, id)
+				if m.Ephemeral {
+					ephemeralIDs = append(ephemeralIDs, id)
+				}
 				delete(h.lives, id)
 			}
 		}
@@ -749,6 +753,14 @@ func (h *Host) recycleAgentSessions(changed map[string]bool) {
 				cancel()
 			}
 			h.pushLive(id)
+		}
+		// Closing a btw session tears down (and deletes) the agent's forked
+		// session on disk, so drop the stale AcpSessionID; the next turn will
+		// re-fork cleanly from the parent under the updated agent settings.
+		for _, id := range ephemeralIDs {
+			if updated, ok := h.store.update(id, func(mm *Meta) { mm.AcpSessionID = "" }); ok {
+				h.pushMeta(updated)
+			}
 		}
 	}
 	if h.spaces != nil {
@@ -1097,18 +1109,19 @@ func (h *Host) open(ctx context.Context, m Meta) (LiveState, string, error) {
 		// requests instead of waiting for (or silently allowing) one.
 		params["autoDeny"] = true
 		params["btw"] = true
-		if m.AcpSessionID == "" {
-			// Fork the parent conversation's full ACP history into a fresh
-			// session. The sidecar forks it in its own agent process, so a
-			// side question can be answered while the main turn is running.
-			parentID := m.BtwParentID
-			source := ""
-			if parentID != "" {
-				source = h.btwForkSource(parentID)
-			}
-			if source == "" {
-				return LiveState{}, "", errors.New("当前对话还没有可 fork 的会话")
-			}
+		// Always pass forkFrom when the parent has a persisted ACP session:
+		// on first connect it creates the fork, and on reconnect after an
+		// unexpected teardown it lets the sidecar re-fork instead of falling
+		// back to an empty context-less session.
+		parentID := m.BtwParentID
+		source := ""
+		if parentID != "" {
+			source = h.btwForkSource(parentID)
+		}
+		if m.AcpSessionID == "" && source == "" {
+			return LiveState{}, "", errors.New("当前对话还没有可 fork 的会话")
+		}
+		if source != "" {
 			params["forkFrom"] = source
 		}
 	}
