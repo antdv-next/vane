@@ -140,9 +140,9 @@ func stripContextTag(text, openTag, closeTag string) string {
 }
 
 // stripDisplayContext removes the <bot-context> wrapper plus every injected
-// context block (handoff, fork) from either end of it.
+// context block (handoff, fork, import) from either end of it.
 func stripDisplayContext(text string) string {
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 64; i++ {
 		before := text
 		text = stripBotContext(text)
 		text = stripImportContext(stripForkContext(stripHandoffContext(text)))
@@ -162,7 +162,14 @@ func stripInjectedBlocks(blocks []Block) []Block {
 			if s, ok := b["text"].(string); ok {
 				trimmed := strings.TrimSpace(s)
 				if strings.HasPrefix(trimmed, handoffContextOpenTag) || strings.HasPrefix(trimmed, forkContextOpenTag) || strings.HasPrefix(trimmed, importContextOpenTag) {
-					cleaned := stripImportContext(stripForkContext(stripHandoffContext(s)))
+					cleaned := s
+					for i := 0; i < 64; i++ {
+						before := cleaned
+						cleaned = stripImportContext(stripForkContext(stripHandoffContext(cleaned)))
+						if cleaned == before || cleaned == "" {
+							break
+						}
+					}
 					if cleaned == "" {
 						continue
 					}
@@ -275,7 +282,10 @@ func buildContextSummary(events []Event, header string) string {
 		t, _ := ev["type"].(string)
 		switch t {
 		case "user_message":
-			userStr := extractUserBlocksText(ev["blocks"])
+			// A user_message may have been stored with a prior handoff/fork/
+			// import context prepended. Strip it before summarizing so repeated
+			// migrations or handoffs cannot carry old summaries recursively.
+			userStr := stripDisplayContext(extractUserBlocksText(ev["blocks"]))
 			agentName, _ := ev["agentName"].(string)
 			cur = &handoffTurn{
 				user:      userStr,

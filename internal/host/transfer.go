@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // A conversation transfer package is a zip file. The manifest only carries the
@@ -513,6 +514,9 @@ func (m *transferManager) beginUpload(name string, size int64) (string, error) {
 }
 
 func (m *transferManager) writeUpload(id string, offset int64, data string) error {
+	if len(data) > base64.StdEncoding.EncodedLen(transferChunkBytes) {
+		return fmt.Errorf("上传分片大小必须在 1 字节到 %d 字节之间", transferChunkBytes)
+	}
 	raw, err := base64.StdEncoding.DecodeString(data)
 	if err != nil {
 		return errors.New("上传内容不是有效的文件数据")
@@ -601,7 +605,7 @@ func (a *API) TransferFeatures() TransferFeatures {
 }
 
 // ListTransferCandidates returns sidebar metadata for every persistent chat.
-// Space sessions and ephemeral btw threads are intentionally not part of v1.
+// Space sessions are intentionally not part of v1.
 func (a *API) ListTransferCandidates() ([]TransferCandidate, error) {
 	h := a.h
 	if h.store == nil {
@@ -628,7 +632,7 @@ func (a *API) ListTransferCandidates() ([]TransferCandidate, error) {
 		if strings.TrimSpace(c.Title) == "" {
 			c.Title = "未命名对话"
 		}
-		if h.liveState(m.ID).Status == "running" {
+		if h.transferConversationBusy(m.ID) {
 			c.Exportable = false
 			c.Reason = "当前回合仍在运行，请先结束或停止"
 		}
@@ -646,6 +650,22 @@ func (h *Host) transferAgentAvailability() map[string]bool {
 		out[a.ID] = a.Available
 	}
 	return out
+}
+
+// transferConversationBusy reports whether a turn is running or has been
+// accepted but has not reached the live running state yet. Export takes a
+// point-in-time snapshot, so it must not race with a send that is about to
+// append a user_message and collect its reply.
+func (h *Host) transferConversationBusy(id string) bool {
+	h.liveMu.Lock()
+	defer h.liveMu.Unlock()
+	if h.sending[id] {
+		return true
+	}
+	if l := h.lives[id]; l != nil && l.state.Status == "running" {
+		return true
+	}
+	return false
 }
 
 func (a *API) PickTransferFile(ctx context.Context) (TransferInspection, error) {
@@ -813,7 +833,7 @@ func (a *API) StartTransferExport(req TransferExportRequest) (TransferJob, error
 		if !ok {
 			return TransferJob{}, fmt.Errorf("对话不存在：%s", id)
 		}
-		if h.liveState(id).Status == "running" {
+		if h.transferConversationBusy(id) {
 			return TransferJob{}, fmt.Errorf("“%s”当前回合仍在运行，请先结束或停止后再导出", m.Title)
 		}
 	}
@@ -880,6 +900,12 @@ func (h *Host) runTransferImport(ctx context.Context, jobID, sourcePath string, 
 				meta.PendingImport = false
 			}
 			h.store.createWithEvents(meta, conv.Events)
+			// Flush each imported conversation before moving to the next one.
+			// createWithEvents marks its transcript dirty; dirty transcripts
+			// cannot be evicted by the store's LRU, so a large multi-select
+			// would otherwise pin every imported transcript in memory until the
+			// final flush of the batch.
+			h.store.flush()
 			h.pushMeta(meta)
 			importedIDs = append(importedIDs, meta.ID)
 			importedTitles = append(importedTitles, meta.Title)
@@ -897,16 +923,28 @@ func (h *Host) runTransferImport(ctx context.Context, jobID, sourcePath string, 
 		tm.finishCancelled(jobID, fmt.Sprintf("已取消，已导入的 %d 条会话仍然保留", len(importedIDs)))
 		return
 	}
+	status := "done"
 	statusMsg := fmt.Sprintf("已导入 %d 条对话", len(importedIDs))
 	if len(failures) > 0 {
 		statusMsg += fmt.Sprintf("，%d 条失败", len(failures))
 	}
+	if len(importedIDs) == 0 && len(failures) > 0 {
+		// A job that wrote nothing must not look like a green success in the
+		// picker. Partial success remains "done" with the failure list attached.
+		status = "error"
+		statusMsg = fmt.Sprintf("没有导入任何对话，%d 条失败", len(failures))
+	}
 	tm.updateJob(jobID, func(j *TransferJob) {
-		j.Status = "done"
+		j.Status = status
 		j.Completed = len(ids)
 		j.Percent = 100
 		j.Current = ""
 		j.Message = statusMsg
+		if status == "error" {
+			j.Error = statusMsg
+		} else {
+			j.Error = ""
+		}
 		j.ImportedIDs = append([]string(nil), importedIDs...)
 		j.ImportedTitles = append([]string(nil), importedTitles...)
 		j.Failures = append([]TransferFailure(nil), failures...)
@@ -914,7 +952,10 @@ func (h *Host) runTransferImport(ctx context.Context, jobID, sourcePath string, 
 }
 
 func (h *Host) importTransferMeta(src Meta, entry transferManifestEntry, req TransferImportRequest, at int64) (Meta, error) {
-	sourceCwd := strings.TrimSpace(src.Cwd)
+	// Use the validated manifest row for portable metadata. The payload's own
+	// Meta is inside the same user-selected archive and could disagree with the
+	// index; only bools such as TitleLocked need to be carried from there.
+	sourceCwd := strings.TrimSpace(entry.Cwd)
 	resolvedCwd := sourceCwd
 	if mapped, ok := req.CwdMap[sourceCwd]; ok && strings.TrimSpace(mapped) != "" {
 		cwd, err := canonicalDir(mapped)
@@ -928,42 +969,29 @@ func (h *Host) importTransferMeta(src Meta, entry transferManifestEntry, req Tra
 	if req.Continue && sourceCwd != "" && resolvedCwd == "" {
 		return Meta{}, errors.New("原工作目录在本机不存在，请为它选择目录，或改用“仅保存历史”")
 	}
-	title := strings.TrimSpace(src.Title)
-	if title == "" {
-		title = strings.TrimSpace(entry.Title)
-	}
+	title := cleanTitle(entry.Title, 300)
 	if title == "" {
 		title = "导入的对话"
 	}
-	agentName := strings.TrimSpace(src.AgentName)
+	agentName := cleanTitle(entry.AgentName, 120)
 	if agentName == "" {
-		agentName = strings.TrimSpace(entry.AgentName)
+		agentName = cleanTitle(entry.AgentID, 120)
 	}
 	return Meta{
 		ID:            newID(),
 		Title:         title,
-		TitleLocked:   src.TitleLocked,
-		AgentID:       entry.AgentID,
+		TitleLocked:   src.TitleLocked && strings.TrimSpace(entry.Title) != "",
+		AgentID:       cleanTitle(entry.AgentID, 128),
 		AgentName:     agentName,
 		Cwd:           resolvedCwd,
-		CreatedAt:     src.CreatedAt,
+		CreatedAt:     entry.CreatedAt,
 		UpdatedAt:     at,
 		ImportedAt:    at,
 		ImportedFrom:  entry.ID,
 		ImportedCwd:   sourceCwd,
 		PendingImport: req.Continue,
-		Preview:       forkPreviewFromEvents(src, entry),
+		Preview:       oneLine(stripDisplayContext(entry.Preview), 300),
 	}, nil
-}
-
-// forkPreviewFromEvents picks a portable preview using the source metadata
-// first and the transcript's last user turn as a fallback. The importer has the
-// events available separately, so this helper only needs the metadata.
-func forkPreviewFromEvents(src Meta, entry transferManifestEntry) string {
-	if p := strings.TrimSpace(src.Preview); p != "" {
-		return p
-	}
-	return strings.TrimSpace(entry.Preview)
 }
 
 func (h *Host) runTransferExport(ctx context.Context, jobID string, ids []string) {
@@ -1013,13 +1041,13 @@ func (h *Host) runTransferExport(ctx context.Context, jobID string, ids []string
 			j.Current = title
 			j.Message = "正在打包"
 		}, true)
-		if h.liveState(id).Status == "running" {
+		if h.transferConversationBusy(id) {
 			failures = append(failures, TransferFailure{ID: id, Title: title, Error: "当前回合仍在运行，未能导出"})
 		} else if !transferSafeID.MatchString(m.ID) {
 			failures = append(failures, TransferFailure{ID: id, Title: title, Error: "对话 ID 不适合写入迁移包"})
 		} else {
 			events, _ := h.store.transcriptSnapshot(id)
-			if h.liveState(id).Status == "running" {
+			if h.transferConversationBusy(id) {
 				failures = append(failures, TransferFailure{ID: id, Title: title, Error: "导出过程中对话开始运行，请重新导出"})
 			} else {
 				portable := transferPortableMeta(m)
@@ -1214,6 +1242,9 @@ func readTransferManifest(zr *zip.ReadCloser) (transferManifest, error) {
 	seen := map[string]bool{}
 	names := map[string]bool{}
 	for _, f := range zr.File {
+		if names[f.Name] {
+			return zero, fmt.Errorf("迁移包包含重复的文件：%s", f.Name)
+		}
 		names[f.Name] = true
 	}
 	for _, entry := range manifest.Conversations {
@@ -1238,6 +1269,16 @@ func readTransferManifest(zr *zip.ReadCloser) (transferManifest, error) {
 		}
 		if !names[entry.Path] {
 			return zero, fmt.Errorf("迁移包不完整：缺少 %s", entry.Path)
+		}
+		// The manifest comes from a file the user selected, not from x-chat's
+		// own store. Bound the strings that end up in Meta/UI and reject
+		// impossible counters before they can create an unusable conversation.
+		if utf8.RuneCountInString(entry.Title) > 300 || utf8.RuneCountInString(entry.AgentName) > 120 ||
+			len(entry.AgentID) > 128 || len(entry.Cwd) > 32768 || utf8.RuneCountInString(entry.Preview) > 300 {
+			return zero, errors.New("迁移包里的对话摘要字段超出限制")
+		}
+		if entry.CreatedAt < 0 || entry.UpdatedAt < 0 || entry.EventCount < 0 || entry.TurnCount < 0 {
+			return zero, errors.New("迁移包里的对话统计或时间字段不正确")
 		}
 	}
 	return manifest, nil
@@ -1527,7 +1568,8 @@ func (a *API) SaveTransferArchive(ctx context.Context, token string) (string, er
 	}
 	dest = strings.TrimSpace(dest)
 	if dest == "" {
-		return "", errors.New("没有选择保存位置")
+		// Cancel in the native save dialog is a no-op, not a save failure.
+		return "", nil
 	}
 	if err := saveTransferFileAtomically(ar.path, dest); err != nil {
 		return "", err

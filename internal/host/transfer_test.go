@@ -292,7 +292,7 @@ func TestTransferImportRequiresUsableCwdWhenContinuing(t *testing.T) {
 		t.Fatal(err)
 	}
 	job = waitTransferJob(t, api, job.ID)
-	if job.Status != "done" || len(job.ImportedIDs) != 0 || len(job.Failures) != 1 || !strings.Contains(job.Failures[0].Error, "工作目录") {
+	if job.Status != "error" || len(job.ImportedIDs) != 0 || len(job.Failures) != 1 || !strings.Contains(job.Failures[0].Error, "工作目录") {
 		t.Fatalf("unmapped continue job = %+v", job)
 	}
 	if len(h.store.list()) != 1 {
@@ -379,6 +379,14 @@ func TestTransferArchiveChunksAndNativeSave(t *testing.T) {
 	}
 	if !bytes.Equal(got, want) {
 		t.Fatalf("downloaded chunks differ: got %d bytes, want %d", len(got), len(want))
+	}
+
+	h.opts.SaveFile = func(_ context.Context, _, _ string, _ []string) (string, error) { return "", nil }
+	if path, err := api.SaveTransferArchive(context.Background(), job.DownloadToken); err != nil || path != "" {
+		t.Fatalf("cancelled save = %q, %v; want empty no-op", path, err)
+	}
+	if _, err := os.Stat(archive.path); err != nil {
+		t.Fatalf("cancelled save removed the archive: %v", err)
 	}
 
 	var savedTo string
@@ -496,6 +504,25 @@ func TestTransferRejectsRunningAndBrokenPackages(t *testing.T) {
 	}
 	delete(h.lives, m.ID)
 
+	// send() marks sending before the live state flips to running; export must
+	// honor that window too or it can snapshot a half-started turn.
+	h.liveMu.Lock()
+	h.sending = map[string]bool{m.ID: true}
+	h.liveMu.Unlock()
+	candidates, err = api.ListTransferCandidates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if candidates[0].Exportable {
+		t.Fatal("conversation with an accepted send was allowed to export")
+	}
+	if _, err := api.StartTransferExport(TransferExportRequest{IDs: []string{m.ID}}); err == nil {
+		t.Fatal("accepted-send conversation was allowed to export")
+	}
+	h.liveMu.Lock()
+	delete(h.sending, m.ID)
+	h.liveMu.Unlock()
+
 	job, err := api.StartTransferExport(TransferExportRequest{IDs: []string{m.ID}})
 	if err != nil {
 		t.Fatal(err)
@@ -593,7 +620,7 @@ func TestTransferRejectsRunningAndBrokenPackages(t *testing.T) {
 		t.Fatal(err)
 	}
 	badJob = waitTransferJob(t, api, badJob.ID)
-	if badJob.Status != "done" || len(badJob.ImportedIDs) != 0 || len(badJob.Failures) != 1 {
+	if badJob.Status != "error" || len(badJob.ImportedIDs) != 0 || len(badJob.Failures) != 1 {
 		t.Fatalf("corrupt import job = %+v", badJob)
 	}
 }
@@ -628,5 +655,84 @@ func TestTransferManifestValidationRejectsUnsafePaths(t *testing.T) {
 	defer zr.Close()
 	if _, err := readTransferManifest(zr); err == nil {
 		t.Fatal("unsafe manifest path was accepted")
+	}
+}
+
+func TestForkOfImportedConversationDropsPendingImport(t *testing.T) {
+	h := newTransferTestHost(t)
+	parent := Meta{
+		ID: "imported-parent", Title: "已导入待继续", AgentID: "codex", AgentName: "Codex",
+		Cwd: t.TempDir(), CreatedAt: 1, UpdatedAt: 2,
+		ImportedAt: 100, ImportedFrom: "remote-id", ImportedCwd: "/remote/dir", PendingImport: true,
+	}
+	seedTransferConversation(t, h, parent)
+	child, err := h.forkConversation(parent.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !child.PendingFork {
+		t.Fatal("fork child should carry fork context")
+	}
+	if child.PendingImport || child.ImportedAt != 0 || child.ImportedFrom != "" || child.ImportedCwd != "" {
+		t.Fatalf("fork child inherited import state: %+v", child)
+	}
+}
+
+func TestContextSummaryStripsPreviousInjectionWrappers(t *testing.T) {
+	wrapped := "<bot-context>old bot</bot-context>\n\n" +
+		"<handoff-context>older handoff</handoff-context>\n\n" +
+		"<fork-context>older fork</fork-context>\n\n" +
+		"<import-context>older import</import-context>\n\n真正的用户问题"
+	events := []Event{
+		{"type": "user_message", "id": "u1", "agentName": "Codex", "blocks": []Block{{"type": "text", "text": wrapped}}},
+		{"type": "message_delta", "text": "这是回复"},
+		{"type": "turn_end", "stopReason": "end_turn"},
+	}
+	got := buildImportContext(events)
+	if !strings.Contains(got, "真正的用户问题") || !strings.Contains(got, "这是回复") {
+		t.Fatalf("summary dropped the real turn:\n%s", got)
+	}
+	for _, old := range []string{"old bot", "older handoff", "older fork", "older import", "<import-context>", "<fork-context>", "<handoff-context>"} {
+		if strings.Contains(got, old) {
+			t.Fatalf("summary recursively kept %q:\n%s", old, got)
+		}
+	}
+	blocks := []Block{{"type": "text", "text": "<import-context>old</import-context>\n\n<fork-context>old</fork-context>\n\n真实输入"}}
+	cleaned := stripInjectedBlocks(blocks)
+	if len(cleaned) != 1 || cleaned[0]["text"] != "真实输入" {
+		t.Fatalf("nested injected blocks = %#v", cleaned)
+	}
+}
+
+func TestTransferRejectsOversizedManifestSummary(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "huge-title.xchat")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	manifest := transferManifest{
+		Format:  transferFormat,
+		Version: transferFormatVersion,
+		Conversations: []transferManifestEntry{{
+			ID: "id", Path: "conversations/id.json", SHA256: strings.Repeat("0", 64),
+			Title: strings.Repeat("标题", 400), AgentID: "codex",
+		}},
+	}
+	body, _ := json.Marshal(manifest)
+	w, _ := zw.Create("conversations/id.json")
+	_, _ = w.Write([]byte(`{"meta":{"id":"id"},"events":[]}`))
+	w, _ = zw.Create("manifest.json")
+	_, _ = w.Write(body)
+	_ = zw.Close()
+	_ = f.Close()
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	if _, err := readTransferManifest(zr); err == nil {
+		t.Fatal("oversized manifest string was accepted")
 	}
 }

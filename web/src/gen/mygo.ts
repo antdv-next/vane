@@ -1376,7 +1376,7 @@ export const Host = {
   listSkills: bind<[string], SkillInfo[]>("Host.ListSkills", (cwd: string) => [cwd]),
   /**
    * ListTransferCandidates returns sidebar metadata for every persistent chat.
-   * Space sessions and ephemeral btw threads are intentionally not part of v1.
+   * Space sessions are intentionally not part of v1.
    */
   listTransferCandidates: bind<[], TransferCandidate[]>("Host.ListTransferCandidates", () => []),
   listTransferJobs: bind<[], TransferJob[]>("Host.ListTransferJobs", () => []),

@@ -187,16 +187,19 @@ const existingCwdCount = computed(
   () => selectedImportItems.value.filter((item) => item.cwd && item.cwdAvailable !== false).length,
 );
 
+const jobHasFailures = computed(() => Boolean(activeJob.value?.failures?.length));
 const jobTitle = computed(() => {
   const j = activeJob.value;
   if (!j) return "";
   if (j.kind === "import") {
     if (j.status === "running") return "正在导入对话";
+    if (j.status === "done" && jobHasFailures.value) return "部分导入完成";
     if (j.status === "done") return "导入完成";
     if (j.status === "cancelled") return "已取消导入";
     return "导入失败";
   }
   if (j.status === "running") return "正在生成迁移包";
+  if (j.status === "done" && jobHasFailures.value) return "部分导出完成";
   if (j.status === "done") return "导出完成";
   if (j.status === "cancelled") return "已取消导出";
   return "导出失败";
@@ -572,6 +575,7 @@ async function saveExportArchive() {
   try {
     if (nativeFiles.value) {
       const path = await api.saveTransferArchive(job.downloadToken);
+      if (!path) return; // Cancelled in the native save dialog.
       savedPath.value = path;
       message.success("迁移包已保存");
     } else {
@@ -1236,7 +1240,7 @@ onBeforeUnmount(() => {
             <span
               class="w-9 h-9 rounded-[10px] border border-solid inline-grid place-items-center flex-none bg-modal"
               :class="
-                activeJob.status === 'done'
+                activeJob.status === 'done' && !jobHasFailures
                   ? 'border-ok text-ok'
                   : activeJob.status === 'running'
                     ? 'border-line text-ink-2'
@@ -1244,7 +1248,7 @@ onBeforeUnmount(() => {
               "
             >
               <Spin v-if="activeJob.status === 'running'" size="small" />
-              <CheckCircleOutlined v-else-if="activeJob.status === 'done'" class="text-[17px]" />
+              <CheckCircleOutlined v-else-if="activeJob.status === 'done' && !jobHasFailures" class="text-[17px]" />
               <WarningOutlined v-else class="text-[16px]" />
             </span>
             <div class="min-w-0 flex-1">
