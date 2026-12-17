@@ -16,7 +16,7 @@ import {
 } from "@antdv-next/icons";
 import { Button, Dropdown, Input, Modal, Select, Skeleton, Slider, Switch, Tag, Tooltip, message } from "antdv-next";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { api } from "../api";
+import { api, inApp } from "../api";
 import { creditOf, flattenModels, isFreeCredit, resolveModelLabel } from "../modelOptions";
 import { sendTestNotification } from "../notify";
 import { SEND_KEY_MODES, normalizeSendKey, sendKeyOptionLabel } from "../sendKey";
@@ -154,6 +154,8 @@ const MANAGED_AGENT_SPECS = [
 
 const agents = computed(() => store.agents);
 const appLogo = `${import.meta.env.BASE_URL}favicon.svg`;
+const REPO_URL = "https://github.com/antdv-next/x-chat";
+const ISSUES_URL = `${REPO_URL}/issues`;
 const managedRows = computed(() =>
   MANAGED_AGENT_SPECS.map((spec) => {
     const known = store.agents.find((a) => a.id === spec.id);
@@ -724,6 +726,18 @@ function channelText(ch?: AgentUpdateResult["channel"]): string {
 async function checkUpdates() {
   try {
     await api.checkUpdates();
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  }
+}
+
+async function openExternalUrl(url: string) {
+  if (!inApp) {
+    window.open(url, "_blank", "noopener");
+    return;
+  }
+  try {
+    await api.openLink(url, "");
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e));
   }
@@ -1859,6 +1873,22 @@ const activeNav = computed(() => {
                 <div class="text-[11.5px] text-ink-3 mt-[1px]">每日自动检查一次，发现新版本会弹窗提示</div>
               </div>
               <Button size="small" @click="checkUpdates">检查更新</Button>
+            </section>
+
+            <section class="flex items-center gap-[14px] py-[10px] border-0 border-b border-solid border-line last-of-type:border-b-0">
+              <div class="flex-1 min-w-0">
+                <div class="text-[13px] fw-530">官方地址</div>
+                <div class="text-[11.5px] text-ink-3 mt-[1px] font-mono">{{ REPO_URL }}</div>
+              </div>
+              <Button size="small" @click="openExternalUrl(REPO_URL)">打开仓库</Button>
+            </section>
+
+            <section class="flex items-center gap-[14px] py-[10px] border-0 border-b border-solid border-line last-of-type:border-b-0">
+              <div class="flex-1 min-w-0">
+                <div class="text-[13px] fw-530">问题反馈</div>
+                <div class="text-[11.5px] text-ink-3 mt-[1px] font-mono">{{ ISSUES_URL }}</div>
+              </div>
+              <Button size="small" @click="openExternalUrl(ISSUES_URL)">提交问题</Button>
             </section>
 
             <section class="flex items-center gap-[14px] py-[10px]">

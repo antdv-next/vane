@@ -43,7 +43,6 @@ import type {
   ScheduledJobInput,
   ScheduleMisfirePolicy,
   ScheduleNotifyPolicy,
-  SchedulePermissionPolicy,
   ScheduleSessionPolicy,
 } from "../types";
 import BotAvatar from "./BotAvatar.vue";
@@ -836,7 +835,6 @@ const taskModal = ref<{
   titleFormat: string;
   enabled: boolean;
   sessionPolicy: ScheduleSessionPolicy;
-  permissionPolicy: SchedulePermissionPolicy;
   misfirePolicy: ScheduleMisfirePolicy;
   notifyPolicy: ScheduleNotifyPolicy;
   timeoutSec: number;
@@ -852,9 +850,8 @@ const taskModal = ref<{
   titleFormat: DEFAULT_TITLE_FORMAT,
   enabled: true,
   sessionPolicy: "new_session",
-  permissionPolicy: "deny_and_abort",
   misfirePolicy: "skip",
-  notifyPolicy: "on_error",
+  notifyPolicy: "always",
   timeoutSec: 600,
   maxConsecutiveFailures: 3,
   showAdvanced: false,
@@ -871,9 +868,8 @@ function openCreateTaskModal() {
     titleFormat: DEFAULT_TITLE_FORMAT,
     enabled: true,
     sessionPolicy: "new_session",
-    permissionPolicy: "deny_and_abort",
     misfirePolicy: "skip",
-    notifyPolicy: "on_error",
+    notifyPolicy: "always",
     timeoutSec: 600,
     maxConsecutiveFailures: 3,
     showAdvanced: false,
@@ -891,9 +887,8 @@ function openEditTaskModal(job: ScheduledJob) {
     titleFormat: job.titleFormat || DEFAULT_TITLE_FORMAT,
     enabled: job.enabled,
     sessionPolicy: job.sessionPolicy || "new_session",
-    permissionPolicy: job.permissionPolicy || "deny_and_abort",
     misfirePolicy: job.misfirePolicy || "skip",
-    notifyPolicy: job.notifyPolicy || "on_error",
+    notifyPolicy: job.notifyPolicy || "always",
     timeoutSec: job.timeoutSec ?? 600,
     maxConsecutiveFailures: job.maxConsecutiveFailures || 3,
     showAdvanced: false,
@@ -941,7 +936,6 @@ async function submitTaskModal() {
       titleFormat: taskModal.value.titleFormat.trim() || DEFAULT_TITLE_FORMAT,
       enabled: taskModal.value.enabled,
       sessionPolicy: taskModal.value.sessionPolicy,
-      permissionPolicy: taskModal.value.permissionPolicy,
       misfirePolicy: taskModal.value.misfirePolicy,
       notifyPolicy: taskModal.value.notifyPolicy,
       timeoutSec: Number(taskModal.value.timeoutSec) || 600,
@@ -1903,7 +1897,7 @@ const PERMISSION_SEGMENTS: { key: AutoAllowChoice; label: string; icon: string }
               class="w-full flex items-center justify-between border-0 bg-transparent p-0 text-[11.5px] fw-560 text-ink-2 cursor-pointer hover:text-ink"
               @click="taskModal.showAdvanced = !taskModal.showAdvanced"
             >
-              <span>高级策略（会话、权限、超时与补偿）</span>
+              <span>高级策略（会话、超时与补偿）</span>
               <Icon
                 icon="lucide:chevron-down"
                 :width="12.5"
@@ -1926,17 +1920,6 @@ const PERMISSION_SEGMENTS: { key: AutoAllowChoice; label: string; icon: string }
                 />
               </div>
               <div class="flex flex-col gap-1">
-                <span class="text-[11px] text-ink-3">无人值守权限</span>
-                <Select
-                  size="small"
-                  v-model:value="taskModal.permissionPolicy"
-                  :options="[
-                    { value: 'deny_and_abort', label: '拒绝并中止（安全）' },
-                    { value: 'inherit', label: '继承 Bot 策略' },
-                  ]"
-                />
-              </div>
-              <div class="flex flex-col gap-1">
                 <span class="text-[11px] text-ink-3">错过触发补偿</span>
                 <Select
                   size="small"
@@ -1953,8 +1936,8 @@ const PERMISSION_SEGMENTS: { key: AutoAllowChoice; label: string; icon: string }
                   size="small"
                   v-model:value="taskModal.notifyPolicy"
                   :options="[
-                    { value: 'on_error', label: '仅出错时通知' },
                     { value: 'always', label: '每次都通知' },
+                    { value: 'on_error', label: '仅出错时通知' },
                     { value: 'never', label: '静默' },
                   ]"
                 />

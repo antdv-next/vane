@@ -511,7 +511,7 @@ func newFakeSidecarHost(t *testing.T, botAutoAllow bool, onCall func(h *Host, me
 	return h, &calls, &callsMu
 }
 
-func TestSchedulerInheritsBotPermissionAndPendingSnapshot(t *testing.T) {
+func TestSchedulerRespectsBotPermissionAndPendingSnapshot(t *testing.T) {
 	permArrived := make(chan struct{})
 	var notifiedConv atomic.Value
 	h, calls, callsMu := newFakeSidecarHost(t, false, func(h *Host, method string, params map[string]any) any {
@@ -546,21 +546,17 @@ func TestSchedulerInheritsBotPermissionAndPendingSnapshot(t *testing.T) {
 		return nil
 	}
 
-	// Legacy "auto_allow" input must normalize to "inherit" and never escalate past Bot.AutoAllow=false.
+	// Scheduled tasks follow the Bot's permission mode and never escalate past Bot.AutoAllow=false.
 	job, err := h.scheduler.saveJob(ScheduledJobInput{
-		BotID:            "bot-perm",
-		Name:             "Inherit Bot Permission",
-		Enabled:          true,
-		Schedule:         "every 10m",
-		SessionPolicy:    scheduleSessionNew,
-		PermissionPolicy: "auto_allow",
-		NotifyPolicy:     scheduleNotifyNever,
+		BotID:         "bot-perm",
+		Name:          "Inherit Bot Permission",
+		Enabled:       true,
+		Schedule:      "every 10m",
+		SessionPolicy: scheduleSessionNew,
+		NotifyPolicy:  scheduleNotifyNever,
 	})
 	if err != nil {
 		t.Fatalf("saveJob: %v", err)
-	}
-	if job.PermissionPolicy != schedulePermInherit {
-		t.Fatalf("expected legacy auto_allow to normalize to inherit, got %q", job.PermissionPolicy)
 	}
 	if _, err := h.scheduler.runNow(job.ID); err != nil {
 		t.Fatalf("runNow: %v", err)
@@ -602,72 +598,4 @@ func TestSchedulerInheritsBotPermissionAndPendingSnapshot(t *testing.T) {
 	}
 }
 
-func TestSchedulerDenyAndAbortDeterministicError(t *testing.T) {
-	cancelHandled := make(chan struct{})
-	var cancelOnce sync.Once
-	h, calls, callsMu := newFakeSidecarHost(t, false, func(h *Host, method string, params map[string]any) any {
-		switch method {
-		case "open":
-			return map[string]any{"sessionId": "acp-2", "resumed": false}
-		case "prompt":
-			key, _ := params["key"].(string)
-			go h.agentEvents(key, []Event{
-				{"type": "permission_request", "requestId": "req-1", "toolCall": map[string]any{"title": "bash"}},
-			})
-			return map[string]any{}
-		case "cancel":
-			key, _ := params["key"].(string)
-			// Immediately emit turn_end{cancelled} to exercise the race with abortActiveConversation.
-			h.agentEvents(key, []Event{{"type": "turn_end", "stopReason": "cancelled"}})
-			cancelOnce.Do(func() { close(cancelHandled) })
-			return map[string]any{}
-		default:
-			return map[string]any{}
-		}
-	})
 
-	job, err := h.scheduler.saveJob(ScheduledJobInput{
-		BotID:            "bot-perm",
-		Name:             "DenyAndAbort Job",
-		Enabled:          true,
-		Schedule:         "every 10m",
-		SessionPolicy:    scheduleSessionNew,
-		PermissionPolicy: schedulePermDenyAndAbort,
-		NotifyPolicy:     scheduleNotifyNever,
-	})
-	if err != nil {
-		t.Fatalf("saveJob: %v", err)
-	}
-	if _, err := h.scheduler.runNow(job.ID); err != nil {
-		t.Fatalf("runNow: %v", err)
-	}
-	h.scheduler.wg.Wait()
-	select {
-	case <-cancelHandled:
-	case <-time.After(3 * time.Second):
-		t.Fatalf("timed out waiting for cancel RPC")
-	}
-
-	afterJob, ok := h.scheduler.store.get(job.ID)
-	if !ok {
-		t.Fatalf("job missing")
-	}
-	if afterJob.LastStatus != "error" || !strings.Contains(afterJob.LastError, "已按策略中止") || afterJob.ConsecutiveFailures != 1 {
-		t.Fatalf("expected deterministic error + failure increment on deny_and_abort, got %+v", afterJob)
-	}
-
-	callsMu.Lock()
-	defer callsMu.Unlock()
-	var sawDismiss, sawCancel bool
-	for _, c := range *calls {
-		if c.Method == "permission" && c.Params["requestId"] == "req-1" {
-			sawDismiss = true
-		}
-		if c.Method == "cancel" {
-			sawCancel = true
-		}
-	}
-	if !sawDismiss || !sawCancel {
-		t.Fatalf("expected both permission dismiss and cancel RPCs, calls=%+v", *calls)
-	}
-}

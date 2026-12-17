@@ -504,9 +504,6 @@ func (h *Host) effectiveAutoAllow(m Meta) bool {
 	if isPiAgentID(m.AgentID) {
 		return true
 	}
-	if h.scheduler != nil && h.scheduler.permissionPolicyForConversation(m.ID) == schedulePermDenyAndAbort {
-		return false
-	}
 	if m.BotID != "" {
 		if bot, ok := h.botByID(m.BotID); ok && bot.AutoAllow != nil {
 			return *bot.AutoAllow

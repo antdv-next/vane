@@ -169,8 +169,7 @@ type ScheduledJob struct {
 	TitleFormat            string `json:"titleFormat,omitempty"`      // e.g. "{YYYY-MM-DD HH:mm:ss} {task}"
 	SessionPolicy          string `json:"sessionPolicy,omitempty"`    // "new_session" | "reuse_session"
 	MisfirePolicy          string `json:"misfirePolicy,omitempty"`    // "skip" | "run_once"
-	NotifyPolicy           string `json:"notifyPolicy,omitempty"`     // "on_error" | "always" | "never"
-	PermissionPolicy       string `json:"permissionPolicy,omitempty"` // "inherit" | "deny_and_abort"
+	NotifyPolicy           string `json:"notifyPolicy,omitempty"`     // "always" | "on_error" | "never"
 	TimeoutSec             int    `json:"timeoutSec,omitempty"`       // default 600s
 	MaxConsecutiveFailures int    `json:"maxConsecutiveFailures"`     // default 3; 0 = no auto-pause
 	NextRunAt              int64  `json:"nextRunAt,omitempty"`        // Unix ms; 0 when disabled or finished
@@ -199,7 +198,6 @@ type ScheduledJobInput struct {
 	SessionPolicy          string `json:"sessionPolicy,omitempty"`
 	MisfirePolicy          string `json:"misfirePolicy,omitempty"`
 	NotifyPolicy           string `json:"notifyPolicy,omitempty"`
-	PermissionPolicy       string `json:"permissionPolicy,omitempty"`
 	TimeoutSec             int    `json:"timeoutSec,omitempty"`
 	MaxConsecutiveFailures *int   `json:"maxConsecutiveFailures,omitempty"`
 }

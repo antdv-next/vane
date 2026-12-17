@@ -1476,27 +1476,10 @@ func (h *Host) agentEvents(id string, events []Event) {
 				}
 			}
 		}
-		denyScheduled := h.scheduler != nil && h.scheduler.permissionPolicyForConversation(id) == schedulePermDenyAndAbort
 		for _, ev := range keep {
 			if t, _ := ev["type"].(string); t == "permission_request" {
 				rid, _ := ev["requestId"].(string)
 				if resolved, _ := ev["resolved"].(bool); !resolved && !settled[rid] {
-					if denyScheduled {
-						if h.scheduler != nil {
-							h.scheduler.abortActiveConversation(id, "触发高危权限请求，已按策略中止")
-						}
-						go func(convID, reqID string) {
-							if sc, err := h.sidecar(); err == nil && sc != nil && sc.alive() {
-								ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-								if reqID != "" {
-									_ = sc.call(ctx, "permission", map[string]any{"key": convID, "requestId": reqID}, nil)
-								}
-								_ = sc.call(ctx, "cancel", map[string]any{"key": convID}, nil)
-								cancel()
-							}
-						}(id, rid)
-						continue
-					}
 					detail := ""
 					if tc, ok := ev["toolCall"].(map[string]any); ok {
 						if title, _ := tc["title"].(string); title != "" {

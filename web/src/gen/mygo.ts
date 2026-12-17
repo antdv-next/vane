@@ -509,10 +509,8 @@ export interface ScheduledJob {
   sessionPolicy?: string;
   /** "skip" | "run_once" */
   misfirePolicy?: string;
-  /** "on_error" | "always" | "never" */
+  /** "always" | "on_error" | "never" */
   notifyPolicy?: string;
-  /** "inherit" | "deny_and_abort" */
-  permissionPolicy?: string;
   /** default 600s */
   timeoutSec?: number;
   /** default 3; 0 = no auto-pause */
@@ -545,7 +543,6 @@ export interface ScheduledJobInput {
   sessionPolicy?: string;
   misfirePolicy?: string;
   notifyPolicy?: string;
-  permissionPolicy?: string;
   timeoutSec?: number;
   maxConsecutiveFailures?: number;
 }

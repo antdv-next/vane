@@ -36,7 +36,6 @@ export interface Bot {
 export type ScheduleSessionPolicy = "new_session" | "reuse_session";
 export type ScheduleMisfirePolicy = "skip" | "run_once";
 export type ScheduleNotifyPolicy = "on_error" | "always" | "never";
-export type SchedulePermissionPolicy = "inherit" | "deny_and_abort";
 export type ScheduleRunStatus = "" | "running" | "ok" | "error" | "timeout" | "skipped_overlap" | "cancelled";
 
 export interface ScheduledJob {
@@ -52,7 +51,6 @@ export interface ScheduledJob {
   sessionPolicy?: ScheduleSessionPolicy;
   misfirePolicy?: ScheduleMisfirePolicy;
   notifyPolicy?: ScheduleNotifyPolicy;
-  permissionPolicy?: SchedulePermissionPolicy;
   timeoutSec?: number;
   maxConsecutiveFailures: number;
   nextRunAt?: number;
@@ -80,7 +78,6 @@ export interface ScheduledJobInput {
   sessionPolicy?: ScheduleSessionPolicy;
   misfirePolicy?: ScheduleMisfirePolicy;
   notifyPolicy?: ScheduleNotifyPolicy;
-  permissionPolicy?: SchedulePermissionPolicy;
   timeoutSec?: number;
   maxConsecutiveFailures?: number;
 }

@@ -24,8 +24,6 @@ const (
 	scheduleNotifyOnError      = "on_error"
 	scheduleNotifyAlways       = "always"
 	scheduleNotifyNever        = "never"
-	schedulePermInherit        = "inherit"
-	schedulePermDenyAndAbort   = "deny_and_abort"
 )
 
 type parsedScheduleKind int
@@ -228,12 +226,11 @@ func computeNextRunMs(spec, tz string, from time.Time) (int64, parsedScheduleKin
 }
 
 type activeScheduleRun struct {
-	jobID            string
-	runID            string
-	convID           string
-	permissionPolicy string
-	doneCh           chan scheduleTurnOutcome
-	once             sync.Once
+	jobID  string
+	runID  string
+	convID string
+	doneCh chan scheduleTurnOutcome
+	once   sync.Once
 }
 
 type scheduleTurnOutcome struct {
@@ -366,8 +363,7 @@ func (s *botScheduler) migrateLegacyBotSchedules() {
 			Prompt:                 strings.TrimSpace(b.Prompt),
 			SessionPolicy:          scheduleSessionNew,
 			MisfirePolicy:          scheduleMisfireSkip,
-			NotifyPolicy:           scheduleNotifyOnError,
-			PermissionPolicy:       schedulePermInherit,
+			NotifyPolicy:           scheduleNotifyAlways,
 			TimeoutSec:             defaultScheduleTimeoutSec,
 			MaxConsecutiveFailures: defaultScheduleMaxFailures,
 			CreatedAt:              nowMs,
@@ -714,7 +710,7 @@ func (s *botScheduler) notifyCompletion(job ScheduledJob, run ScheduleRun, autoP
 	}
 	policy := job.NotifyPolicy
 	if policy == "" {
-		policy = scheduleNotifyOnError
+		policy = scheduleNotifyAlways
 	}
 	if policy == scheduleNotifyNever {
 		return
@@ -806,11 +802,10 @@ func (s *botScheduler) executeBotJob(ctx context.Context, job ScheduledJob, run 
 	_ = s.store.upsertRun(*run)
 
 	active := &activeScheduleRun{
-		jobID:            job.ID,
-		runID:            run.ID,
-		convID:           convMeta.ID,
-		permissionPolicy: job.PermissionPolicy,
-		doneCh:           make(chan scheduleTurnOutcome, 1),
+		jobID:  job.ID,
+		runID:  run.ID,
+		convID: convMeta.ID,
+		doneCh: make(chan scheduleTurnOutcome, 1),
 	}
 	s.mu.Lock()
 	s.activeConvs[convMeta.ID] = active
@@ -926,19 +921,6 @@ func (s *botScheduler) onTurnFinished(convID string, ev Event) {
 	active.finish(scheduleTurnOutcome{status: "ok"})
 }
 
-func (s *botScheduler) abortActiveConversation(convID, errMsg string) {
-	if s == nil || convID == "" {
-		return
-	}
-	s.mu.Lock()
-	active := s.activeConvs[convID]
-	s.mu.Unlock()
-	if active == nil {
-		return
-	}
-	active.finish(scheduleTurnOutcome{status: "error", errMsg: errMsg})
-}
-
 func (s *botScheduler) hasActiveScheduledRun(convID string) bool {
 	if s == nil || convID == "" {
 		return false
@@ -964,19 +946,6 @@ func (s *botScheduler) onSessionClosed(convID, reason string) {
 		msg += "：" + reason
 	}
 	active.finish(scheduleTurnOutcome{status: "error", errMsg: msg})
-}
-
-func (s *botScheduler) permissionPolicyForConversation(convID string) string {
-	if s == nil || convID == "" {
-		return ""
-	}
-	s.mu.Lock()
-	active := s.activeConvs[convID]
-	s.mu.Unlock()
-	if active == nil {
-		return ""
-	}
-	return active.permissionPolicy
 }
 
 func (s *botScheduler) pushJob(job ScheduledJob) {
@@ -1041,13 +1010,9 @@ func (s *botScheduler) saveJob(in ScheduledJobInput) (ScheduledJob, error) {
 	}
 	notifyPolicy := strings.TrimSpace(in.NotifyPolicy)
 	switch notifyPolicy {
-	case scheduleNotifyAlways, scheduleNotifyNever:
+	case scheduleNotifyOnError, scheduleNotifyNever:
 	default:
-		notifyPolicy = scheduleNotifyOnError
-	}
-	permPolicy := strings.TrimSpace(in.PermissionPolicy)
-	if permPolicy != schedulePermDenyAndAbort {
-		permPolicy = schedulePermInherit
+		notifyPolicy = scheduleNotifyAlways
 	}
 	timeoutSec := in.TimeoutSec
 	if timeoutSec <= 0 {
@@ -1081,7 +1046,6 @@ func (s *botScheduler) saveJob(in ScheduledJobInput) (ScheduledJob, error) {
 		job.SessionPolicy = sessionPolicy
 		job.MisfirePolicy = misfirePolicy
 		job.NotifyPolicy = notifyPolicy
-		job.PermissionPolicy = permPolicy
 		job.TimeoutSec = timeoutSec
 		job.MaxConsecutiveFailures = maxFailures
 		job.UpdatedAt = nowMs
