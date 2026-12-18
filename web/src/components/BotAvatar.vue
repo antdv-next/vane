@@ -6,8 +6,10 @@ import {
   fittedAvatarViewBox,
   getAvatarHalo,
   getAvatarInkStyle,
+  nextPokeReaction,
   renderAoraAvatarDataUri,
   resolveBotAvatar,
+  subscribePointerPosition,
   type AvatarFeedback,
   type BotAvatarSpec,
 } from "../botAvatar";
@@ -32,16 +34,20 @@ const props = withDefaults(
     state: "idle",
     animated: false,
     emphasis: false,
-    antics: false,
-    interactive: false,
+    antics: true,
+    interactive: true,
     halo: true,
   },
 );
+
+const POKE_REACTION_MS = 1000;
 
 const resolved = computed(() => resolveBotAvatar(props.avatar, props.name || "Bot"));
 const aoraSpec = computed<BotAvatarSpec | null>(() =>
   resolved.value.kind === "aora" ? resolved.value.spec : null,
 );
+const reactionState = ref<CharacterState | null>(null);
+const effectiveState = computed<CharacterState>(() => reactionState.value ?? props.state);
 
 const liveHostRef = ref<HTMLElement | null>(null);
 const hoverLive = ref(false);
@@ -52,6 +58,8 @@ let controller: CharacterController | null = null;
 let leaveTimer: ReturnType<typeof setTimeout> | null = null;
 let tempLiveTimer: ReturnType<typeof setTimeout> | null = null;
 let feedbackTimer: ReturnType<typeof setTimeout> | null = null;
+let reactionTimer: ReturnType<typeof setTimeout> | null = null;
+let unsubscribePointer: (() => void) | null = null;
 let feedbackSeq = 0;
 let pointerInside = false;
 let pendingEffect: AvatarFeedback | null = null;
@@ -108,6 +116,14 @@ function clearFeedbackTimer() {
     clearTimeout(feedbackTimer);
     feedbackTimer = null;
   }
+}
+
+function clearReaction() {
+  if (reactionTimer !== null) {
+    clearTimeout(reactionTimer);
+    reactionTimer = null;
+  }
+  reactionState.value = null;
 }
 
 function destroyController() {
@@ -175,7 +191,7 @@ function buildCharacterOptions(spec: BotAvatarSpec) {
     face: spec.face,
     nose: spec.face === "line" ? (spec.nose ?? undefined) : undefined,
     variant: spec.variant,
-    state: props.state,
+    state: effectiveState.value,
     seed: spec.seed,
     emphasis: props.emphasis || hoverEmphasis.value,
     antics: props.antics,
@@ -216,12 +232,32 @@ watch(
 );
 
 watch(
+  [useLive, () => props.interactive],
+  ([live, interactive]) => {
+    if (live && interactive) {
+      if (!unsubscribePointer) {
+        unsubscribePointer = subscribePointerPosition((position) => {
+          followTarget.value = { x: position.x, y: position.y };
+        });
+      }
+      return;
+    }
+    if (unsubscribePointer) {
+      unsubscribePointer();
+      unsubscribePointer = null;
+    }
+    if (!live) followTarget.value = null;
+  },
+  { immediate: true },
+);
+
+watch(
   () => [
     aoraSpec.value?.shape,
     aoraSpec.value?.face,
     aoraSpec.value?.nose,
     aoraSpec.value?.variant,
-    props.state,
+    effectiveState.value,
     props.emphasis,
     props.antics,
     hoverEmphasis.value,
@@ -239,6 +275,7 @@ watch(
   () => props.state,
   (next, prev) => {
     if (!prev || prev === next) return;
+    clearReaction();
     const effect = avatarFeedbackForState(next);
     if (!effect) return;
     if (controller) {
@@ -259,6 +296,11 @@ onBeforeUnmount(() => {
   clearLeaveTimer();
   clearTempLiveTimer();
   clearFeedbackTimer();
+  clearReaction();
+  if (unsubscribePointer) {
+    unsubscribePointer();
+    unsubscribePointer = null;
+  }
   destroyController();
 });
 
@@ -277,16 +319,10 @@ function onMouseEnter(e: MouseEvent) {
   }
 }
 
-function onMouseMove(e: MouseEvent) {
-  if (!props.interactive || !aoraSpec.value) return;
-  followTarget.value = { x: e.clientX, y: e.clientY };
-}
-
 function onMouseLeave() {
   if (!props.interactive) return;
   pointerInside = false;
   hoverEmphasis.value = false;
-  followTarget.value = null;
   clearTempLiveTimer();
   if (!props.animated && hoverLive.value) {
     clearLeaveTimer();
@@ -300,6 +336,12 @@ function onMouseLeave() {
 function onClick() {
   if (!props.interactive || !aoraSpec.value) return;
   clearLeaveTimer();
+  reactionState.value = nextPokeReaction(reactionState.value);
+  if (reactionTimer !== null) clearTimeout(reactionTimer);
+  reactionTimer = setTimeout(() => {
+    reactionTimer = null;
+    reactionState.value = null;
+  }, POKE_REACTION_MS);
   triggerTempLiveEffect({ bounce: 0.85, burst: 6 });
 }
 
@@ -327,7 +369,6 @@ defineExpose({
     :style="containerStyle"
     :title="name"
     @mouseenter="onMouseEnter"
-    @mousemove="onMouseMove"
     @mouseleave="onMouseLeave"
     @click="onClick"
   >

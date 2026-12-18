@@ -427,6 +427,75 @@ export function avatarFeedbackForState(state?: CharacterState): AvatarFeedback |
   return AVATAR_STATE_FEEDBACK[state] ?? null;
 }
 
+/** States a click/poke flashes into before returning to the app-driven state. */
+export const POKE_REACTION_STATES: readonly CharacterState[] = [
+  "happy",
+  "playful",
+  "laughing",
+  "bouncing",
+  "shy",
+  "surprised",
+];
+
+export function nextPokeReaction(previous?: CharacterState | null): CharacterState {
+  const pool = previous
+    ? POKE_REACTION_STATES.filter((state) => state !== previous)
+    : POKE_REACTION_STATES;
+  return pool[Math.floor(Math.random() * pool.length)] ?? "happy";
+}
+
+export interface PointerPosition {
+  x: number;
+  y: number;
+}
+
+type PointerListener = (position: PointerPosition) => void;
+
+const pointerListeners = new Set<PointerListener>();
+let pointerPosition: PointerPosition | null = null;
+let pointerFrame: number | null = null;
+
+function flushPointerListeners() {
+  pointerFrame = null;
+  if (!pointerPosition) return;
+  const position = pointerPosition;
+  for (const listener of pointerListeners) listener(position);
+}
+
+function handleWindowPointerMove(event: PointerEvent) {
+  pointerPosition = { x: event.clientX, y: event.clientY };
+  if (pointerFrame !== null) return;
+  if (typeof requestAnimationFrame !== "function") {
+    flushPointerListeners();
+    return;
+  }
+  pointerFrame = requestAnimationFrame(flushPointerListeners);
+}
+
+/**
+ * Subscribe to viewport pointer moves for gaze tracking, coalesced to one
+ * update per frame. The window listener exists only while someone is subscribed.
+ */
+export function subscribePointerPosition(listener: PointerListener): () => void {
+  pointerListeners.add(listener);
+  if (pointerListeners.size === 1 && typeof window !== "undefined") {
+    window.addEventListener("pointermove", handleWindowPointerMove, { passive: true });
+  }
+  if (pointerPosition) listener(pointerPosition);
+  return () => {
+    pointerListeners.delete(listener);
+    if (pointerListeners.size > 0) return;
+    if (typeof window !== "undefined") {
+      window.removeEventListener("pointermove", handleWindowPointerMove);
+    }
+    if (pointerFrame !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(pointerFrame);
+    }
+    pointerFrame = null;
+    pointerPosition = null;
+  };
+}
+
 export function stateForLiveStatus(status?: string, hasPendingPerm = false): CharacterState {
   if (hasPendingPerm) return "notifying";
   if (!status) return "idle";

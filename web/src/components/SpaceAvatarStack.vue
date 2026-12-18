@@ -22,14 +22,14 @@ const props = withDefaults(
     state?: CharacterState;
     /** Enable ambient animation on avatars (recommended for large hero tiles). */
     animated?: boolean;
-    /** Enable pointer interaction on avatars (recommended for large hero tiles). */
+    /** Enable pointer interaction on avatars; opt out for decorative stacks. */
     interactive?: boolean;
   }>(),
   {
     max: 4,
     size: 30,
     animated: false,
-    interactive: false,
+    interactive: true,
   },
 );
 
