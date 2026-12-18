@@ -29,6 +29,9 @@ func newPushLog(capacity int) *pushLog {
 }
 
 func (l *pushLog) cursor() (seq uint64, epoch string) {
+	if l == nil {
+		return 0, ""
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.nextSeq, l.epoch
@@ -37,6 +40,9 @@ func (l *pushLog) cursor() (seq uint64, epoch string) {
 // record stamps a monotonic global Seq and PushEpoch on p (if not already
 // stamped by an upstream Host pushLog) and appends it to the replay buffer.
 func (l *pushLog) record(p Push) Push {
+	if l == nil {
+		return p
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if p.PushEpoch != "" && p.Seq > 0 {
@@ -66,6 +72,9 @@ func (l *pushLog) record(p Push) Push {
 // Truncated is true when pushEpoch mismatches or afterSeq fell behind the
 // oldest retained push, signaling the client to fall back to snapshot reload.
 func (l *pushLog) replay(afterSeq uint64, pushEpoch string) PushReplayResult {
+	if l == nil {
+		return PushReplayResult{Truncated: true, Pushes: []Push{}}
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	res := PushReplayResult{
