@@ -135,7 +135,8 @@ type Sidebar = {
   onRestoreSpaceSession: (spaceId: string, sessionId: string) => void;
   toggleSpaceShowAll: (id: string) => void;
   renderConvRow: (item: ConversationItemType) => any;
-  renderProjectGroupLabel: (group: string, info: { groupInfo: { data: unknown[] } }) => any;
+  renderProjectGroupLabel: (group: string, info?: { groupInfo: { data: unknown[] } }) => any;
+  projectCompletedCount: (group: string) => number;
   projectMenuFor: (group: string, displayName: string) => { items: { key?: string }[]; onClick: (info: { key: string }) => void };
   toggleProjectPin: (group: string, displayName: string) => Promise<void>;
   removeProjectFolder: (group: string, displayName: string) => Promise<void>;
@@ -394,10 +395,10 @@ describe("sidebar polish", () => {
   it("renders project folders without a chevron, open only once they hold chats", () => {
     const vm = mountSidebar();
     const empty = vm.renderProjectGroupLabel("/project", { groupInfo: { data: [] } });
-    expect(empty.children[0].props.icon).toBe("lucide:folder");
+    expect(empty.children[0].children[0].props.icon).toBe("lucide:folder");
     store.metas["chat"] = meta("chat", { cwd: "/project" });
     const filled = vm.renderProjectGroupLabel("/project", { groupInfo: { data: [] } });
-    expect(filled.children[0].props.icon).toBe("lucide:folder-open");
+    expect(filled.children[0].children[0].props.icon).toBe("lucide:folder-open");
   });
 
   it("assigns distinct keys to status badge variants so Vue unmounts pills on transition", () => {
@@ -993,5 +994,32 @@ describe("stacked sticky project folders and sections", () => {
     vm.onProjectFolderClick("/project");
     await nextTick();
     expect(vm.isProjectFolderExpanded("/project")).toBe(true);
+  });
+
+  it("renders a green completion dot on the folder icon when the folder has unseen completed chats", async () => {
+    store.navMode = "chat";
+    store.metas = {
+      done1: meta("done1", { cwd: "/alpha", updatedAt: 30 }),
+      running1: meta("running1", { cwd: "/alpha", updatedAt: 20, status: "running" }),
+      idle1: meta("idle1", { cwd: "/beta", updatedAt: 10 }),
+    };
+    store.turnOutcome = { done1: "unseen", running1: "unseen" };
+    const vm = mountSidebar();
+
+    expect(vm.projectCompletedCount("/alpha")).toBe(1);
+    expect(vm.projectCompletedCount("/beta")).toBe(0);
+
+    const alphaVnode = vm.renderProjectGroupLabel("/alpha");
+    const alphaWrap = alphaVnode.children[0];
+    expect(alphaWrap.props.class).toBe("xc-folder-ic-wrap");
+    expect(alphaWrap.children[1]?.props?.class).toBe("xc-folder-done-dot");
+
+    const betaVnode = vm.renderProjectGroupLabel("/beta");
+    expect(betaVnode.children[0].children[1]).toBeNull();
+
+    delete store.turnOutcome.done1;
+    await nextTick();
+    expect(vm.projectCompletedCount("/alpha")).toBe(0);
+    expect(vm.renderProjectGroupLabel("/alpha").children[0].children[1]).toBeNull();
   });
 });

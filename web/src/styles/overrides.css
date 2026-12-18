@@ -1248,6 +1248,26 @@
 .xc-convs.xc-chat-convs .antd-conversations-group-title:not(.is-stuck):focus-within .xc-folder-head {
   background: var(--hover);
 }
+.xc-folder-ic-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.xc-folder-done-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ok);
+  box-shadow: 0 0 0 1.5px var(--bg-sidebar);
+  pointer-events: none;
+}
 .xc-folder-ic {
   flex: none;
   color: var(--text-3);
@@ -2206,16 +2226,26 @@
   min-height: 24px !important;
   overflow: visible !important;
 }
-/* @ 提及 tag（Sender slot 模式渲染的成员标签，对齐 Chat 风格并在明暗主题下清晰高亮） */
+/* @ 提及 tag（Sender slot 模式渲染的成员标签，严格锁定 24px 行盒防抖，明暗主题清晰高亮） */
+.xc-sender .antd-sender-slot:has(.antd-sender-slot-tag) {
+  display: inline-flex !important;
+  align-items: center !important;
+  vertical-align: top !important;
+  height: 22px !important;
+  line-height: 22px !important;
+  margin: 1px 3px 1px 1px !important;
+}
+.xc-sender .antd-sender-slot:has(.antd-sender-slot-tag):first-child {
+  margin-left: 0 !important;
+}
 .xc-sender .antd-sender-slot-tag {
   display: inline-flex !important;
   align-items: center !important;
   gap: 3px !important;
-  vertical-align: middle !important;
-  transform: translateY(-1px);
+  vertical-align: top !important;
   height: 22px !important;
   padding: 0 8px !important;
-  margin: 0 3px 0 1px !important;
+  margin: 0 !important;
   border-radius: 6px !important;
   background: color-mix(in srgb, #6366f1 11%, var(--surface-2)) !important;
   border: 1px solid color-mix(in srgb, #6366f1 24%, var(--border-strong)) !important;
@@ -2252,6 +2282,17 @@
   padding: 4px 12px 10px 10px !important;
   border-top: none !important;
 }
+.xc-btw-sender .antd-sender-content {
+  padding: 10px 12px 4px 12px !important;
+}
+.xc-btw-sender textarea,
+.xc-btw-sender .ant-input {
+  font-size: 13px !important;
+  line-height: 1.55 !important;
+}
+.xc-btw-sender .antd-sender-footer {
+  padding: 4px 8px 8px 12px !important;
+}
 .xc-sender .antd-sender-input {
   background: transparent !important;
   border: none !important;
@@ -2260,93 +2301,182 @@
 .xc-sender .antd-sender-skill {
   display: inline-flex !important;
   align-items: center !important;
-  height: 21px !important;
-  line-height: 21px !important;
+  height: 24px !important;
+  line-height: 24px !important;
   margin: 0 !important;
-  vertical-align: middle !important;
-  transform: translateY(-1px);
+  padding: 0 !important;
+  vertical-align: top !important;
+}
+.xc-sender .antd-sender-skill.antd-sender-skill-empty::after {
+  color: var(--text-3) !important;
+  font-size: 14.5px !important;
+  line-height: 24px !important;
+  font-weight: 400 !important;
 }
 .xc-sender .antd-sender-skill-wrapper {
   display: inline-flex !important;
   align-items: center !important;
-  height: 21px !important;
+  height: 24px !important;
 }
 .xc-sender .antd-sender-skill-holder {
-  width: 6px !important;
-  height: 21px !important;
+  width: 8px !important;
+  height: 24px !important;
 }
-.xc-sender .antd-sender-skill-tag {
+.xc-sender .antd-sender-slot:has(.xc-inline-skill-tag) {
   display: inline-flex !important;
   align-items: center !important;
-  gap: 4px !important;
-  height: 21px !important;
-  padding: 0 4px 0 7px !important;
-  box-sizing: border-box !important;
-  border-radius: 6px !important;
-  background: color-mix(in srgb, #6366f1 10%, var(--surface-2)) !important;
-  border: 1px solid color-mix(in srgb, #6366f1 22%, var(--border-strong)) !important;
-  color: var(--text) !important;
-  font-size: 12px !important;
-  font-weight: 530 !important;
-  line-height: 1 !important;
-  box-shadow: none !important;
-  transition: background 0.15s var(--ease), border-color 0.15s var(--ease) !important;
+  vertical-align: top !important;
+  height: 22px !important;
+  line-height: 22px !important;
+  margin: 1px 4px 1px 2px !important;
 }
-.xc-sender .antd-sender-skill-tag:hover {
-  background: color-mix(in srgb, #6366f1 15%, var(--surface-2)) !important;
-  border-color: color-mix(in srgb, #6366f1 34%, var(--border-strong)) !important;
+.xc-sender .antd-sender-slot:has(.xc-inline-skill-tag):first-child {
+  margin-left: 0 !important;
+}
+.xc-sender .antd-sender-skill-tag,
+.xc-sender .xc-inline-skill-tag {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 5px !important;
+  height: 22px !important;
+  padding: 0 3.5px !important;
+  box-sizing: border-box !important;
+  border-radius: 6.5px !important;
+  background: var(--skill-bg) !important;
+  border: 1px solid var(--skill-border) !important;
+  color: var(--skill-text) !important;
+  font-size: 12px !important;
+  font-weight: 560 !important;
+  line-height: 1 !important;
+  box-shadow: var(--skill-shadow) !important;
+  cursor: default !important;
+  user-select: none !important;
+  transition: background 0.16s var(--ease), border-color 0.16s var(--ease), box-shadow 0.16s var(--ease) !important;
+}
+.xc-sender .antd-sender-skill-tag:hover,
+.xc-sender .xc-inline-skill-tag:hover {
+  background: var(--skill-bg-hover) !important;
+  border-color: var(--skill-border-hover) !important;
+}
+.xc-sender .antd-sender-skill-tag:focus-visible,
+.xc-sender .xc-inline-skill-tag:focus-visible {
+  outline: 2px solid var(--skill-accent) !important;
+  outline-offset: 1px !important;
 }
 .xc-sender .antd-sender-skill-tag-text {
   display: inline-flex !important;
   align-items: center !important;
   line-height: 1 !important;
+  min-width: 0 !important;
 }
 .xc-skill-label {
   display: inline-flex;
   align-items: center;
-  gap: 1px;
+  gap: 5px;
   font-size: 12px;
+  line-height: 1;
+}
+.xc-skill-slash-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border-radius: 4px;
+  background: var(--skill-slash-bg);
+  color: var(--skill-accent);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
 }
 .xc-skill-chip {
   display: inline-flex;
   align-items: center;
-  vertical-align: baseline;
-  height: 21px;
+  vertical-align: middle;
+  transform: translateY(-1px);
+  height: 22px;
   padding: 0 7px;
-  border-radius: 6px;
-  background: color-mix(in srgb, #6366f1 10%, var(--surface-2));
-  border: 1px solid color-mix(in srgb, #6366f1 22%, var(--border-strong));
-  color: var(--text);
-  font-weight: 530;
+  border-radius: 7px;
+  background: var(--skill-bg);
+  border: 1px solid var(--skill-border);
+  box-shadow: var(--skill-shadow);
+  color: var(--skill-text);
+  font-weight: 560;
   line-height: 1;
+}
+.xc-skill-chip .xc-skill-label {
+  gap: 2px;
 }
 .xc-skill-slash,
 .xc-skill-tag-project {
-  color: #6366f1;
+  color: var(--skill-accent);
 }
-:root[data-theme="dark"] .xc-skill-slash,
-:root[data-theme="dark"] .xc-skill-tag-project {
-  color: #818cf8;
+.xc-skill-tag-project {
+  background: var(--skill-slash-bg);
 }
 .xc-skill-name {
-  letter-spacing: -0.01em;
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: -0.015em;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.xc-sender .antd-sender-skill-close {
+.xc-sender .antd-sender-skill-close,
+.xc-sender .xc-inline-skill-close {
   display: inline-grid !important;
   place-items: center !important;
-  width: 14px !important;
-  height: 14px !important;
-  border-radius: 4px !important;
-  color: var(--text-3) !important;
-  font-size: 9px !important;
-  opacity: 0.72;
+  width: 15px !important;
+  height: 15px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  border-radius: 5px !important;
+  color: var(--skill-accent) !important;
+  opacity: 0.65;
   cursor: pointer;
-  transition: background 0.12s, color 0.12s, opacity 0.12s !important;
+  flex: none;
+  transition: background 0.14s var(--ease), color 0.14s var(--ease), opacity 0.14s var(--ease), transform 0.12s var(--ease) !important;
 }
-.xc-sender .antd-sender-skill-close:hover {
+.xc-sender .antd-sender-skill-tag:hover .antd-sender-skill-close,
+.xc-sender .xc-inline-skill-tag:hover .xc-inline-skill-close {
+  opacity: 0.85;
+}
+.xc-sender .antd-sender-skill-close:hover,
+.xc-sender .xc-inline-skill-close:hover {
+  opacity: 1 !important;
+  background: var(--skill-close-hover) !important;
+  color: var(--skill-text) !important;
+}
+.xc-sender .antd-sender-skill-close:active,
+.xc-sender .xc-inline-skill-close:active {
+  transform: scale(0.9);
+}
+.xc-sender .antd-sender-skill-close:focus-visible,
+.xc-sender .xc-inline-skill-close:focus-visible {
+  outline: 1.5px solid var(--skill-accent) !important;
+  outline-offset: 0 !important;
   opacity: 1;
-  background: color-mix(in srgb, var(--ink) 12%, transparent) !important;
-  color: var(--text) !important;
+}
+.xc-sender .antd-sender-skill-close svg,
+.xc-sender .xc-inline-skill-close svg {
+  display: block;
+}
+@media (forced-colors: active) {
+  .xc-sender .antd-sender-skill-tag,
+  .xc-sender .xc-inline-skill-tag,
+  .xc-skill-chip {
+    background: Canvas !important;
+    border: 1px solid ButtonBorder !important;
+    color: CanvasText !important;
+    box-shadow: none !important;
+  }
+  .xc-skill-slash-badge {
+    border: 1px solid ButtonBorder;
+    color: CanvasText;
+  }
 }
 
 /* Composer Dropdown menu items (rendered via VNodes inside Antdv Dropdown) */

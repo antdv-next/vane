@@ -19,6 +19,8 @@ const emit = defineEmits<{ select: [botId: string] }>();
 
 type SpriteKind = "aora" | "image" | "text";
 
+type ParsedAoraSpec = NonNullable<ReturnType<typeof parseAoraAvatar>>;
+
 interface Body {
   x: number;
   y: number;
@@ -34,9 +36,13 @@ interface Body {
   src: string;
   text: string;
   img: HTMLImageElement | null;
+  pendingImg: HTMLImageElement | null;
   ready: boolean;
   label: string;
   botId?: string;
+  aoraSpec?: ParsedAoraSpec;
+  aoraState?: CharacterState;
+  aoraSizePx?: number;
   dragged: boolean;
 }
 
@@ -122,7 +128,9 @@ function sampleAvatarValue(index: number): string {
 }
 
 function attachImage(body: Body): void {
+  body.pendingImg = null;
   if (!body.src || body.kind === "text") {
+    body.img = null;
     body.ready = true;
     return;
   }
@@ -131,21 +139,57 @@ function attachImage(body: Body): void {
   img.onload = () => {
     if (destroyed || body.img !== img || !bodies.includes(body)) return;
     body.ready = true;
-    wake();
+    if (raf || restFrames < SLEEP_FRAMES || drag) wake();
+    else draw();
   };
   img.onerror = () => {
     if (destroyed || body.img !== img || !bodies.includes(body)) return;
     body.kind = "text";
     body.text = (body.label || "?").trim().slice(0, 1) || "?";
+    body.img = null;
     body.ready = true;
-    wake();
+    draw();
   };
   body.img = img;
   body.ready = false;
   img.src = body.src;
 }
 
-function makeBody(init: Omit<Body, "x" | "y" | "vx" | "vy" | "mass" | "invMass" | "angle" | "spin" | "img" | "ready" | "dragged">): Body {
+/** Preload a replacement sprite while keeping the current frame visible to avoid flicker or physics resets. */
+function swapBodyImage(body: Body, nextSrc: string): void {
+  body.src = nextSrc;
+  if (!nextSrc || body.kind === "text") {
+    body.pendingImg = null;
+    body.img = null;
+    body.ready = true;
+    draw();
+    return;
+  }
+  const img = new Image();
+  img.decoding = "async";
+  body.pendingImg = img;
+  img.onload = () => {
+    if (destroyed || body.pendingImg !== img || !bodies.includes(body)) return;
+    body.pendingImg = null;
+    body.img = img;
+    body.ready = true;
+    draw();
+  };
+  img.onerror = () => {
+    if (destroyed || body.pendingImg !== img || !bodies.includes(body)) return;
+    body.pendingImg = null;
+    body.kind = "text";
+    body.text = (body.label || "?").trim().slice(0, 1) || "?";
+    body.img = null;
+    body.ready = true;
+    draw();
+  };
+  img.src = nextSrc;
+}
+
+function makeBody(
+  init: Omit<Body, "x" | "y" | "vx" | "vy" | "mass" | "invMass" | "angle" | "spin" | "img" | "pendingImg" | "ready" | "dragged">,
+): Body {
   return {
     ...init,
     x: 0,
@@ -157,6 +201,7 @@ function makeBody(init: Omit<Body, "x" | "y" | "vx" | "vy" | "mass" | "invMass" 
     angle: 0,
     spin: 0,
     img: null,
+    pendingImg: null,
     ready: false,
     dragged: false,
   };
@@ -185,6 +230,9 @@ function buildBodies(): Body[] {
         src: renderAoraAvatarDataUri(spec, { state, dark: isDark.value, sizePx: 128 }),
         text: "",
         label: "Bot",
+        aoraSpec: spec,
+        aoraState: state,
+        aoraSizePx: 128,
       }),
     );
   }
@@ -209,6 +257,9 @@ function buildBodies(): Body[] {
         text: resolved.kind === "text" ? resolved.text : "",
         label: bot.name || "Bot",
         botId: bot.id,
+        aoraSpec: resolved.kind === "aora" ? resolved.spec : undefined,
+        aoraState: resolved.kind === "aora" ? "happy" : undefined,
+        aoraSizePx: resolved.kind === "aora" ? 160 : undefined,
       }),
     );
   }
@@ -659,10 +710,71 @@ function resize(): void {
   wake();
 }
 
+function refreshThemeSprites(): void {
+  if (!ctx || width <= 0 || !bodies.length) return;
+  refreshPalette();
+  const dark = isDark.value;
+  for (const body of bodies) {
+    if (body.kind === "aora" && body.aoraSpec) {
+      const nextSrc = renderAoraAvatarDataUri(body.aoraSpec, {
+        state: body.aoraState ?? "happy",
+        dark,
+        sizePx: body.aoraSizePx ?? 128,
+      });
+      if (nextSrc !== body.src) {
+        swapBodyImage(body, nextSrc);
+      }
+    }
+  }
+  draw();
+}
+
 function onBotsChanged(): void {
   if (!ctx || width <= 0) return;
   refreshPalette();
-  resetField();
+  const count = width < 360 ? 14 : width < 460 ? 20 : 27;
+  const actual = props.bots.slice(0, count);
+  const existingBotBodies = new Map<string, Body>();
+  for (const body of bodies) {
+    if (body.botId) existingBotBodies.set(body.botId, body);
+  }
+  const sameBotSet =
+    bodies.length > 0 &&
+    existingBotBodies.size === actual.length &&
+    actual.every((b) => existingBotBodies.has(b.id));
+
+  if (!sameBotSet) {
+    resetField();
+    return;
+  }
+
+  // Only metadata (name/avatar) changed — update sprites in place without re-dropping the pile.
+  const dark = isDark.value;
+  for (const bot of actual) {
+    const body = existingBotBodies.get(bot.id)!;
+    const resolved = resolveBotAvatar(bot.avatar, bot.name || "Bot");
+    const nextKind: SpriteKind = resolved.kind;
+    const nextSrc =
+      resolved.kind === "aora"
+        ? renderAoraAvatarDataUri(resolved.spec, { state: "happy", dark, sizePx: 160 })
+        : resolved.kind === "image"
+          ? resolved.src
+          : "";
+    const nextText = resolved.kind === "text" ? resolved.text : "";
+    body.label = bot.name || "Bot";
+    body.r = body.size * (nextKind === "image" ? 0.45 : 0.43);
+    body.kind = nextKind;
+    body.text = nextText;
+    body.aoraSpec = resolved.kind === "aora" ? resolved.spec : undefined;
+    body.aoraState = resolved.kind === "aora" ? "happy" : undefined;
+    body.aoraSizePx = resolved.kind === "aora" ? 160 : undefined;
+    if (nextKind === "text") {
+      swapBodyImage(body, "");
+    } else if (nextSrc !== body.src) {
+      swapBodyImage(body, nextSrc);
+    }
+  }
+  draw();
 }
 
 onMounted(() => {
@@ -679,8 +791,12 @@ onMounted(() => {
   if (!bodies.length) resetField();
 });
 
+// Watch scalar signatures separately so unrelated settings changes (sending key,
+// notifications, etc.) never reset the playground, and theme switches swap sprites in place.
+watch(isDark, refreshThemeSprites, { flush: "post" });
+
 watch(
-  () => [props.bots.map((b) => `${b.id}\u0000${b.name}\u0000${b.avatar ?? ""}`).join("\u0001"), isDark.value],
+  () => props.bots.map((b) => `${b.id}\u0000${b.name}\u0000${b.avatar ?? ""}`).join("\u0001"),
   onBotsChanged,
   { flush: "post" },
 );

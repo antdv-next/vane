@@ -39,11 +39,31 @@ export function shouldCustomSubmitOnKeydown(
   return normalizeSendKey(raw) === "cmdEnter" && isCmdEnterEvent(e, isMac);
 }
 
+/**
+ * Matches the configured sendKey mode for plain `<textarea>` inputs (e.g. BtwPanel)
+ * that do not delegate Enter/Shift+Enter handling to `@antdv-next/x` Sender.
+ */
+export function shouldSubmitOnKeydown(
+  raw: string | null | undefined,
+  e: SendKeyEventLike,
+  isMac: boolean,
+): boolean {
+  if (e.key !== "Enter" || e.altKey) return false;
+  const mode = normalizeSendKey(raw);
+  if (mode === "enter") return !e.shiftKey && !e.metaKey && !e.ctrlKey;
+  if (mode === "cmdEnter") return isCmdEnterEvent(e, isMac);
+  return e.shiftKey && !e.metaKey && !e.ctrlKey;
+}
+
 export function sendKeyShortcutLabel(raw: string | null | undefined, isMac: boolean): string {
   const mode = normalizeSendKey(raw);
   if (mode === "enter") return "Enter";
   if (mode === "cmdEnter") return isMac ? "⌘+Enter" : "Ctrl+Enter";
   return "Shift+Enter";
+}
+
+export function sendKeyNewlineLabel(raw: string | null | undefined): string {
+  return normalizeSendKey(raw) === "enter" ? "Shift+Enter" : "Enter";
 }
 
 export function sendKeyOptionLabel(mode: SendKeyMode, isMac: boolean): string {

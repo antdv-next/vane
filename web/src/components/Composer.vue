@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { Sender } from "@antdv-next/x";
 import type { SenderPasteInfo, SenderProps, SenderRef } from "@antdv-next/x";
-type SkillType = NonNullable<SenderProps["skill"]>;
 type SlotConfigType = NonNullable<SenderProps["slotConfig"]>[number];
 import { CopyOutlined, DeleteOutlined } from "@antdv-next/icons";
 import { Checkbox, Dropdown, Input, Modal, Popover, Select, Tooltip, message } from "antdv-next";
-import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch, type VNode } from "vue";
+import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type VNode } from "vue";
 import { api } from "../api";
 import { effortTierOf, findThoughtOption, flattenThoughtOptions, resolveThoughtOption, type EffortKey } from "../modelOptions";
 import { sendKeyShortcutLabel, senderSubmitTypeFor, shouldCustomSubmitOnKeydown } from "../sendKey";
@@ -24,7 +23,7 @@ import {
 import { userText } from "../transcript";
 import type { Block, ConfigOption, GitInfo, LiveState, PermissionOption, SkillInfo } from "../types";
 import ProviderPicker from "./ProviderPicker.vue";
-type DeckKind = "permission" | "queue" | "files" | "skills";
+type DeckKind = "permission" | "queue" | "files";
 
 export interface PendingPermission {
   turnId: string;
@@ -133,6 +132,7 @@ function onCompositionStart() {
 function onCompositionEnd() {
   composing.value = false;
   lastCompositionEndAt = performance.now();
+  updateSlashTrigger(props.value);
 }
 
 function isImeComposing(e: KeyboardEvent) {
@@ -143,11 +143,6 @@ function isImeComposing(e: KeyboardEvent) {
     performance.now() - lastCompositionEndAt < 100
   );
 }
-
-const draft = computed({
-  get: () => props.value,
-  set: (v: string) => emit("update:value", v),
-});
 
 const running = computed(() => props.live.status === "running");
 const senderSubmitType = computed(() => senderSubmitTypeFor(store.settings?.sendKey));
@@ -476,7 +471,6 @@ async function switchBranch(branch: string) {
 const senderRef = ref<SenderRef | null>(null);
 const localSkills = ref<SkillInfo[]>([]);
 const refreshingSkills = ref(false);
-const selectedSkill = ref<SkillEntry | null>(null);
 const skillFilter = ref<"all" | "project" | "user" | "command">("all");
 let skillsRefreshSeq = 0;
 
@@ -531,10 +525,14 @@ watch(
   () => props.conversationId,
   () => {
     slashDismissed.value = false;
-    selectedSkill.value = null;
+    slashQuery.value = null;
     skillFilter.value = "all";
     dragging.value = false;
     dragDepth = 0;
+    lastEditorValue = null;
+    const next = tokenizeSkills(props.value);
+    draftSlots.value = next;
+    liveSlots.value = next;
   },
 );
 
@@ -591,20 +589,8 @@ const skillFilterTabs = computed(() => {
   return tabs;
 });
 
-const slashMatch = computed<{ start: number; end: number; query: string } | null>(() => {
-  const val = props.value;
-  const m = /(?:^|[\s\u3000])\/([^\s/]*)$/.exec(val);
-  if (!m) return null;
-  const query = m[1] ?? "";
-  const start = val.length - query.length - 1;
-  return { start, end: val.length, query };
-});
-const slashQuery = computed(() => (slashMatch.value ? slashMatch.value.query : null));
+const slashQuery = ref<string | null>(null);
 const slashDismissed = ref(false);
-watch(
-  () => props.value,
-  () => (slashDismissed.value = false),
-);
 const slashOpen = computed(() => slashQuery.value != null && !slashDismissed.value);
 
 const slashItems = computed<SkillEntry[]>(() => {
@@ -630,55 +616,249 @@ watch(slashIndex, (idx) => {
 watch(slashOpen, (open) => {
   if (open) {
     skillFilter.value = "all";
-    activeDeck.value = "skills";
     void refreshSkills(props.cwd);
   }
 });
 
-function clearSkill(refocus = false) {
-  if (!selectedSkill.value) return;
-  const currentText = senderRef.value?.getValue?.().value ?? props.value;
-  selectedSkill.value = null;
-  emit("update:value", currentText);
-  if (refocus) {
-    void nextTick(() => senderRef.value?.focus({ cursor: "end" }));
-  }
+// Inline skill chips in Sender via ProseMirror slot mode so /skill renders consistently at any position.
+// Keep controlled input (`draftSlots`) separate from live editor snapshots (`liveSlots`) so normal typing
+// never feeds new array identities back into Sender and triggers redundant NodeView refreshes/jitter.
+const draftSlots = shallowRef<SlotConfigType[]>([]);
+const liveSlots = shallowRef<SlotConfigType[]>([]);
+let lastEditorValue: string | null = null;
+let skillSlotSeq = 0;
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-const senderSkill = computed<SkillType | undefined>(() => {
-  const s = selectedSkill.value;
-  if (!s) return undefined;
-  return {
-    value: s.name,
-    title: h("span", { class: "xc-skill-label mono" }, [
-      h("span", { class: "xc-skill-slash" }, "/"),
-      h("span", { class: "xc-skill-name" }, s.name),
-    ]),
-    toolTip: s.description ? { title: s.description } : undefined,
-    closable: {
-      onClose: () => {
-        clearSkill(true);
-      },
+function skillCloseIconVNode() {
+  return h(
+    "svg",
+    {
+      viewBox: "0 0 12 12",
+      width: 10,
+      height: 10,
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "1.85",
+      "stroke-linecap": "round",
+      "aria-hidden": "true",
     },
+    [h("path", { d: "M3 3l6 6M9 3L3 9" })],
+  );
+}
+
+function skillNameOfSlot(slot: SlotConfigType): string | null {
+  if (slot.type !== "custom") return null;
+  const raw = slot.props?.skillName ?? slot.props?.defaultValue;
+  return typeof raw === "string" && raw ? raw : null;
+}
+
+function serializeDraftSlots(slots: SlotConfigType[]): string {
+  let out = "";
+  for (const s of slots) {
+    if (s.type === "text") {
+      out += s.value ?? "";
+    } else if (s.type === "custom") {
+      const name = skillNameOfSlot(s);
+      out += s.formatResult ? s.formatResult(name) : name ? `/${name} ` : "";
+    }
+  }
+  return out;
+}
+
+function removeSkillSlot(key: string) {
+  const current = senderRef.value?.getValue?.().slotConfig ?? liveSlots.value;
+  const idx = current.findIndex((s) => s.type === "custom" && s.key === key);
+  if (idx === -1) return;
+  const next = current.filter((_, i) => i !== idx);
+  const nextVal = serializeDraftSlots(next);
+  lastEditorValue = nextVal;
+  liveSlots.value = next;
+  draftSlots.value = next;
+  emit("update:value", nextVal);
+  void nextTick(() => {
+    senderRef.value?.focus({ cursor: "end", preventScroll: true });
+    updateSlashTrigger(nextVal);
+  });
+}
+
+function makeSkillSlot(entry: SkillEntry, key?: string): SlotConfigType {
+  const slotKey = key ?? `skill-${++skillSlotSeq}-${entry.name}`;
+  const tooltipText = entry.description || `${skillBadgeText(entry)} · /${entry.name}`;
+  return {
+    type: "custom",
+    key: slotKey,
+    props: { defaultValue: entry.name, skillName: entry.name },
+    formatResult: () => `/${entry.name} `,
+    customRender: () =>
+      h(
+        Tooltip,
+        { title: tooltipText, mouseEnterDelay: 0.35 },
+        {
+          default: () =>
+            h(
+              "span",
+              { class: "xc-inline-skill-tag", contenteditable: "false" },
+              [
+                h("span", { class: "xc-skill-label" }, [
+                  h("span", { class: "xc-skill-slash-badge", "aria-hidden": "true" }, "/"),
+                  h("span", { class: "xc-skill-name" }, entry.name),
+                ]),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    class: "xc-inline-skill-close",
+                    "aria-label": `移除 /${entry.name}`,
+                    onMousedown: (e: MouseEvent) => e.preventDefault(),
+                    onClick: (e: MouseEvent) => {
+                      e.stopPropagation();
+                      removeSkillSlot(slotKey);
+                    },
+                  },
+                  [skillCloseIconVNode()],
+                ),
+              ],
+            ),
+        },
+      ),
   };
-});
+}
+
+function tokenizeSkills(val: string): SlotConfigType[] {
+  if (!val) return [];
+  const byName = new Map<string, SkillEntry>();
+  for (const s of allSkills.value) byName.set(s.name.toLowerCase(), s);
+  const names = [...byName.values()].map((s) => s.name).sort((a, b) => b.length - a.length);
+  if (!names.length) return [{ type: "text", value: val }];
+  const re = new RegExp(`(^|[\\s\\u3000])\\/(${names.map(escapeRegExp).join("|")})(?=$|[\\s\\u3000])`, "g");
+  const segs: SlotConfigType[] = [];
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(val))) {
+    const pre = val.slice(last, m.index) + (m[1] ?? "");
+    const prevIsSkill = segs.length > 0 && segs[segs.length - 1].type === "custom";
+    if (pre && !(prevIsSkill && /^[\s\u3000]+$/.test(pre))) {
+      segs.push({ type: "text", value: prevIsSkill ? pre.replace(/^[ \u3000]/, "") : pre });
+    }
+    const entry = byName.get(m[2].toLowerCase());
+    if (entry) {
+      segs.push(makeSkillSlot(entry));
+    } else {
+      segs.push({ type: "text", value: `/${m[2]}` });
+    }
+    last = m.index + m[0].length;
+  }
+  const rest = val.slice(last);
+  const lastIsSkill = segs.length > 0 && segs[segs.length - 1].type === "custom";
+  const cleanRest = lastIsSkill ? rest.replace(/^[ \u3000]/, "") : rest;
+  if (cleanRest) segs.push({ type: "text", value: cleanRest });
+  return segs;
+}
+
+watch(
+  () => props.value,
+  (val) => {
+    if (val === lastEditorValue) {
+      lastEditorValue = null;
+      return;
+    }
+    const next = tokenizeSkills(val);
+    draftSlots.value = next;
+    liveSlots.value = next;
+    slashDismissed.value = false;
+    updateSlashTrigger(val);
+  },
+  { immediate: true },
+);
+
+const selectedSkillNames = computed(() =>
+  liveSlots.value.map(skillNameOfSlot).filter((name): name is string => Boolean(name)),
+);
+
+function getTextBeforeCaretInSender(): string | null {
+  const root = senderRef.value?.nativeElement;
+  if (!root) return null;
+  const editable = root.querySelector<HTMLElement>(".ProseMirror") ?? root;
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) return null;
+  const range = sel.getRangeAt(0);
+  if (!range.collapsed || !editable.contains(range.startContainer)) return null;
+
+  const startEl =
+    range.startContainer.nodeType === Node.ELEMENT_NODE
+      ? (range.startContainer as HTMLElement)
+      : range.startContainer.parentElement;
+  if (startEl?.closest("[data-slot-key]")) return "";
+
+  if (range.startContainer.nodeType === Node.TEXT_NODE) {
+    return (range.startContainer.textContent ?? "").slice(0, range.startOffset);
+  }
+  let acc = "";
+  const children = range.startContainer.childNodes;
+  for (let i = Math.min(range.startOffset, children.length) - 1; i >= 0; i--) {
+    const node = children[i];
+    if (node.nodeType === Node.TEXT_NODE) {
+      acc = (node.textContent ?? "") + acc;
+    } else if (node.nodeType === Node.ELEMENT_NODE) {
+      const el = node as HTMLElement;
+      if (el.tagName === "BR" || el.hasAttribute("data-slot-key") || el.querySelector("[data-slot-key]")) {
+        break;
+      }
+      acc = (el.textContent ?? "") + acc;
+    } else {
+      break;
+    }
+  }
+  return acc;
+}
+
+function updateSlashTrigger(val: string) {
+  const textBefore = getTextBeforeCaretInSender() ?? val;
+  const m = /(?:^|[\s\u3000])\/([^\s/]*)$/.exec(textBefore);
+  if (!m) {
+    slashQuery.value = null;
+    return;
+  }
+  slashQuery.value = m[1] ?? "";
+}
+
+function onComposerSelectionChange(e?: KeyboardEvent) {
+  if (composing.value) return;
+  if (e && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === "Tab" || e.key === "Escape")) {
+    return;
+  }
+  updateSlashTrigger(props.value);
+}
 
 function pickSkill(entry: SkillEntry) {
-  const match = slashMatch.value;
+  const replaceText = slashQuery.value != null ? `/${slashQuery.value}` : undefined;
   slashDismissed.value = true;
-  if (!selectedSkill.value && match && match.start === 0) {
-    selectedSkill.value = entry;
-    emit("update:value", "");
-  } else if (match) {
-    const before = props.value.slice(0, match.start);
-    const after = props.value.slice(match.end);
-    emit("update:value", `${before}/${entry.name} ${after}`);
-  } else {
-    const sep = props.value && !/\s$/.test(props.value) ? " " : "";
-    emit("update:value", `${props.value}${sep}/${entry.name} `);
+  slashQuery.value = null;
+  const slot = makeSkillSlot(entry);
+  if (senderRef.value?.insert) {
+    // Pass preventScroll=true (supported at runtime by SlotTextAreaProseMirror but omitted from its .d.ts)
+    // so inserting a chip never jolts the page scroll position.
+    const insertSlot = senderRef.value.insert as (
+      configs: SlotConfigType[],
+      position?: "cursor" | "start" | "end",
+      replaceCharacters?: string,
+      preventScroll?: boolean,
+    ) => void;
+    insertSlot([slot], "cursor", replaceText, true);
+    return;
   }
+  const cur = props.value;
+  const nextSlots = [...liveSlots.value, slot];
+  const nextVal = cur ? `${cur}${/\s$/.test(cur) ? "" : " "}/${entry.name} ` : `/${entry.name} `;
+  lastEditorValue = nextVal;
+  liveSlots.value = nextSlots;
+  draftSlots.value = nextSlots;
+  emit("update:value", nextVal);
   void nextTick(() => {
-    senderRef.value?.focus({ cursor: "end" });
+    senderRef.value?.focus({ cursor: "end", preventScroll: true });
   });
 }
 
@@ -688,11 +868,13 @@ function onSenderCancel() {
   emit("stop");
 }
 
-function onSenderChange(val: string, _event?: Event, _slotConfig?: SlotConfigType[], skill?: SkillType) {
+function onSenderChange(val: string, _event?: Event, slotConfig?: SlotConfigType[]) {
+  lastEditorValue = val;
+  liveSlots.value = slotConfig ?? [];
+  slashDismissed.value = false;
   emit("update:value", val);
-  if (selectedSkill.value && !skill) {
-    selectedSkill.value = null;
-    void nextTick(() => senderRef.value?.focus({ cursor: "end" }));
+  if (!composing.value) {
+    updateSlashTrigger(val);
   }
 }
 
@@ -721,7 +903,7 @@ function selectOptions(o: ConfigOption) {
 
 const modes = computed(() => props.live.modes?.availableModes ?? []);
 const canSend = computed(
-  () => !props.disabled && (Boolean(selectedSkill.value) || props.value.trim().length > 0 || attached.value.length > 0),
+  () => !props.disabled && (selectedSkillNames.value.length > 0 || props.value.trim().length > 0 || attached.value.length > 0),
 );
 
 function nicePath(p: string) {
@@ -790,16 +972,14 @@ function renderProjectPopup(menu: VNode) {
   ]);
 }
 
-function submit(msgFromSender?: string, _slotConfig?: SlotConfigType[], skillFromSender?: SkillType) {
+function submit(msgFromSender?: string) {
   if (!canSend.value) return;
   const blocks: Block[] = [];
   const rawText =
     typeof msgFromSender === "string"
       ? msgFromSender
       : (senderRef.value?.getValue?.().value ?? props.value);
-  const body = rawText.trim();
-  const skillVal = skillFromSender?.value ?? selectedSkill.value?.name;
-  const text = skillVal ? (body ? `/${skillVal} ${body}` : `/${skillVal}`) : body;
+  const text = rawText.trim();
   if (text) blocks.push({ type: "text", text });
   for (const a of attached.value) blocks.push(a);
   if (running.value) {
@@ -808,7 +988,11 @@ function submit(msgFromSender?: string, _slotConfig?: SlotConfigType[], skillFro
     emit("send", blocks);
   }
   attached.value = [];
-  selectedSkill.value = null;
+  slashQuery.value = null;
+  slashDismissed.value = false;
+  lastEditorValue = "";
+  liveSlots.value = [];
+  draftSlots.value = [];
   emit("update:value", "");
   senderRef.value?.clear?.();
 }
@@ -860,7 +1044,6 @@ const submittingPermId = ref<string | null>(null);
 const availableDeckCards = computed<DeckKind[]>(() => {
   const list: DeckKind[] = [];
   if (permList.value.length > 0) list.push("permission");
-  if (slashOpen.value) list.push("skills");
   if (queueList.value.length > 0) list.push("queue");
   if (attached.value.length > 0) list.push("files");
   return list;
@@ -1017,6 +1200,98 @@ defineExpose({ addFiles });
     @dragleave="onDragLeave"
     @drop.prevent="onDrop"
   >
+    <!-- Floating Skills & Commands Popover triggered by typing / (zero layout shift) -->
+    <div
+      v-if="slashOpen"
+      class="absolute left-0 right-0 bottom-full mb-2 z-30 rounded-[14px] border border-solid border-line-strong bg-surface-strong glass shadow-pop px-3 pt-[10px] pb-2.5 flex flex-col gap-[9px]"
+    >
+      <div class="flex items-center gap-2 px-[2px]">
+        <span class="inline-flex items-center gap-[3px] text-[12px] fw-560 text-ink flex-none">
+          <span class="xc-skill-slash font-bold font-mono">/</span>
+          <span>{{ slashQuery ? slashQuery : 'Skills 与命令' }}</span>
+        </span>
+        <span class="text-[10.5px] text-ink-3 truncate">↑↓ 选择 · Enter 唤起 · Esc 收起</span>
+        <span class="flex-1" />
+        <div v-if="skillFilterTabs.length > 2" class="inline-flex items-center gap-[2px] p-[2px] rounded-[7px] bg-hover flex-none">
+          <button
+            v-for="tab in skillFilterTabs"
+            :key="tab.key"
+            type="button"
+            class="border-0 text-[11px] leading-[18px] px-[7px] rounded-[5px] cursor-pointer transition-colors duration-120"
+            :class="skillFilter === tab.key ? 'bg-surface-strong text-ink fw-540 shadow-[0_1px_2px_rgba(0,0,0,0.06)]' : 'bg-transparent text-ink-3 hover:text-ink-2'"
+            @mousedown.prevent="skillFilter = tab.key"
+          >
+            {{ tab.label }}
+          </button>
+        </div>
+        <Tooltip title="刷新 Skills" :mouse-enter-delay="0.3">
+          <button
+            type="button"
+            class="w-[22px] h-[22px] border-0 p-0 rounded-[6px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer flex-none transition-colors duration-120 hover:bg-hover hover:text-ink"
+            aria-label="刷新 Skills"
+            @mousedown.prevent="onManualRefreshSkills"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              class="w-[12.5px] h-[12.5px]"
+              :class="{ 'animate-xc-spin': refreshingSkills }"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <path d="M21 3v6h-6" />
+            </svg>
+          </button>
+        </Tooltip>
+        <button type="button" class="w-[22px] h-[22px] border-0 p-0 rounded-[6px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer flex-none transition-colors duration-120 hover:bg-hover hover:text-ink" aria-label="收起" @mousedown.prevent="slashDismissed = true">
+          <svg viewBox="0 0 24 24" class="w-[13px] h-[13px]" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18" />
+            <path d="m6 6 12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div ref="slashListRef" v-if="slashItems.length" class="flex flex-col gap-[2px] max-h-[220px] overflow-y-auto pr-[2px]">
+        <button
+          v-for="(c, i) in slashItems"
+          :key="c.name"
+          type="button"
+          class="flex items-center gap-2.5 w-full px-2.5 py-[6px] rounded-[8px] border border-solid text-left cursor-pointer min-w-0 transition-colors duration-120"
+          :class="
+            i === slashIndex
+              ? 'border-[var(--skill-row-active-border)] bg-[var(--skill-row-active-bg)]'
+              : 'border-transparent bg-transparent hover:bg-hover'
+          "
+          :title="c.description || c.name"
+          @mouseenter="slashIndex = i"
+          @mousedown.prevent="pickSkill(c)"
+        >
+          <span
+            class="w-[5px] h-[5px] rounded-full flex-none"
+            :class="c.kind === 'command' ? 'bg-ink-3' : c.source === 'project' ? 'bg-[var(--skill-accent)]' : 'bg-[var(--ok)]'"
+          />
+          <span class="flex-none max-w-[200px] text-[12.5px] fw-560 text-ink truncate font-mono">/{{ c.name }}</span>
+          <span class="flex-1 min-w-0 text-[11.5px] text-ink-3 truncate">{{ c.description || '点击或按 Enter 唤起' }}</span>
+          <span
+            class="flex-none text-[10px] leading-[16px] px-[6px] rounded-[4px]"
+            :class="
+              c.kind === 'skill' && c.source === 'project'
+                ? 'xc-skill-tag-project'
+                : 'bg-hover text-ink-3'
+            "
+          >
+            {{ skillBadgeText(c) }}
+          </span>
+        </button>
+      </div>
+      <div v-else class="py-3 px-2 text-center text-[12px] text-ink-3">
+        {{ allSkills.length ? '未找到匹配的 Skill 或命令' : '暂无可用 Skills（可在工作目录 .claude/skills 或 ~/.claude/skills 添加）' }}
+      </div>
+    </div>
+
     <!-- Peeking back cards (click any card to bring it to the front) -->
     <div v-if="backDeckCards.length" class="flex flex-col items-center relative z-1 -mb-[10px]">
       <button
@@ -1036,12 +1311,6 @@ defineExpose({ addFiles });
           <span class="w-[6px] h-[6px] rounded-full flex-none bg-warn animate-xc-pulse-fast" />
           <span class="fw-560 text-ink flex-none">待确认{{ permList.length > 1 ? ` (${permList.length})` : '' }}</span>
           <span class="flex-1 min-w-0 text-left text-ink-2 truncate">{{ currentPerm.title }}</span>
-          <span class="text-[11px] text-ink-3 flex-none px-[6px] py-[1px] rounded-[5px] bg-hover transition-colors duration-140 group-hover/peek:text-ink group-hover/peek:bg-active">切换</span>
-        </template>
-        <template v-else-if="kind === 'skills'">
-          <span class="w-[6px] h-[6px] rounded-full flex-none bg-[#6366f1]" />
-          <span class="fw-560 text-ink flex-none">Skills 与命令 ({{ allSkills.length }})</span>
-          <span class="flex-1 min-w-0 text-left text-ink-2 truncate">{{ selectedSkill ? `当前：/${selectedSkill.name}` : '点击展开选择' }}</span>
           <span class="text-[11px] text-ink-3 flex-none px-[6px] py-[1px] rounded-[5px] bg-hover transition-colors duration-140 group-hover/peek:text-ink group-hover/peek:bg-active">切换</span>
         </template>
         <template v-else-if="kind === 'queue'">
@@ -1154,95 +1423,6 @@ defineExpose({ addFiles });
         </div>
       </div>
 
-      <!-- Active Front Card: Skills & Commands Tray triggered by typing / -->
-      <div v-else-if="effectiveDeck === 'skills' && slashOpen" class="px-3 pt-[10px] pb-3 flex flex-col gap-[9px]">
-        <div class="flex items-center gap-2 px-[2px]">
-          <span class="inline-flex items-center gap-[3px] text-[12px] fw-560 text-ink flex-none">
-            <span class="xc-skill-slash font-bold font-mono">/</span>
-            <span>{{ slashQuery ? slashQuery : 'Skills 与命令' }}</span>
-          </span>
-          <span class="text-[10.5px] text-ink-3 truncate">↑↓ 选择 · Enter 唤起 · Esc 收起</span>
-          <span class="flex-1" />
-          <div v-if="skillFilterTabs.length > 2" class="inline-flex items-center gap-[2px] p-[2px] rounded-[7px] bg-hover flex-none">
-            <button
-              v-for="tab in skillFilterTabs"
-              :key="tab.key"
-              type="button"
-              class="border-0 text-[11px] leading-[18px] px-[7px] rounded-[5px] cursor-pointer transition-colors duration-120"
-              :class="skillFilter === tab.key ? 'bg-surface-strong text-ink fw-540 shadow-[0_1px_2px_rgba(0,0,0,0.06)]' : 'bg-transparent text-ink-3 hover:text-ink-2'"
-              @mousedown.prevent="skillFilter = tab.key"
-            >
-              {{ tab.label }}
-            </button>
-          </div>
-          <Tooltip title="刷新 Skills" :mouse-enter-delay="0.3">
-            <button
-              type="button"
-              class="w-[22px] h-[22px] border-0 p-0 rounded-[6px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer flex-none transition-colors duration-120 hover:bg-hover hover:text-ink"
-              aria-label="刷新 Skills"
-              @mousedown.prevent="onManualRefreshSkills"
-            >
-              <svg
-                viewBox="0 0 24 24"
-                class="w-[12.5px] h-[12.5px]"
-                :class="{ 'animate-xc-spin': refreshingSkills }"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-                <path d="M21 3v6h-6" />
-              </svg>
-            </button>
-          </Tooltip>
-          <button type="button" class="w-[22px] h-[22px] border-0 p-0 rounded-[6px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer flex-none transition-colors duration-120 hover:bg-hover hover:text-ink" aria-label="收起" @mousedown.prevent="slashDismissed = true">
-            <svg viewBox="0 0 24 24" class="w-[13px] h-[13px]" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M18 6 6 18" />
-              <path d="m6 6 12 12" />
-            </svg>
-          </button>
-        </div>
-
-        <div ref="slashListRef" v-if="slashItems.length" class="flex flex-col gap-[2px] max-h-[220px] overflow-y-auto pr-[2px]">
-          <button
-            v-for="(c, i) in slashItems"
-            :key="c.name"
-            type="button"
-            class="flex items-center gap-2.5 w-full px-2.5 py-[6px] rounded-[8px] border border-solid text-left cursor-pointer min-w-0 transition-colors duration-120"
-            :class="
-              i === slashIndex
-                ? 'border-[color-mix(in_srgb,#6366f1_36%,var(--border-strong))] bg-[color-mix(in_srgb,#6366f1_9%,var(--surface-strong))]'
-                : 'border-transparent bg-transparent hover:bg-hover'
-            "
-            :title="c.description || c.name"
-            @mouseenter="slashIndex = i"
-            @mousedown.prevent="pickSkill(c)"
-          >
-            <span
-              class="w-[5px] h-[5px] rounded-full flex-none"
-              :class="c.kind === 'command' ? 'bg-ink-3' : c.source === 'project' ? 'bg-[#6366f1]' : 'bg-[#10b981]'"
-            />
-            <span class="flex-none max-w-[200px] text-[12.5px] fw-560 text-ink truncate font-mono">/{{ c.name }}</span>
-            <span class="flex-1 min-w-0 text-[11.5px] text-ink-3 truncate">{{ c.description || '点击或按 Enter 唤起' }}</span>
-            <span
-              class="flex-none text-[10px] leading-[16px] px-[6px] rounded-[4px]"
-              :class="
-                c.kind === 'skill' && c.source === 'project'
-                  ? 'xc-skill-tag-project bg-[color-mix(in_srgb,#6366f1_11%,transparent)]'
-                  : 'bg-hover text-ink-3'
-              "
-            >
-              {{ skillBadgeText(c) }}
-            </span>
-          </button>
-        </div>
-        <div v-else class="py-3 px-2 text-center text-[12px] text-ink-3">
-          {{ allSkills.length ? '未找到匹配的 Skill 或命令' : '暂无可用 Skills（可在工作目录 .claude/skills 或 ~/.claude/skills 添加）' }}
-        </div>
-      </div>
-
       <!-- Active Front Card: Uploaded Files / Images -->
       <div v-else-if="effectiveDeck === 'files' && attached.length" class="flex items-center gap-[14px] px-4 py-3 bg-transparent">
         <div
@@ -1306,6 +1486,8 @@ defineExpose({ addFiles });
           effectiveDeck !== null ? 'mx-[-1px] mb-[-1px] bg-surface-strong shadow-[0_-2px_12px_rgba(0,0,0,0.1),var(--glass-rim)]' : 'bg-surface shadow-composer',
           dragging ? 'border-ink-solid shadow-[0_0_0_3px_var(--accent-soft)]' : 'border-line-strong',
         ]"
+        @keyup="onComposerSelectionChange"
+        @mouseup="onComposerSelectionChange()"
         @compositionstart.capture="onCompositionStart"
         @compositionend.capture="onCompositionEnd"
       >
@@ -1318,13 +1500,12 @@ defineExpose({ addFiles });
 
         <Sender
           ref="senderRef"
-          :value="draft"
-          :skill="senderSkill"
+          :slot-config="draftSlots"
           :loading="false"
           :disabled="disabled"
           :submit-type="senderSubmitType"
           :auto-size="senderAutoSize"
-          :placeholder="selectedSkill ? `使用 /${selectedSkill.name}，输入补充说明或直接发送…` : (placeholder ?? '描述你想完成的任务…')"
+          :placeholder="placeholder ?? '描述你想完成的任务…'"
           :on-change="onSenderChange"
           :on-key-down="onKeydown"
           :on-paste-file="onPasteFile"

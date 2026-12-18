@@ -1,9 +1,17 @@
 <script setup lang="ts">
+import { Sender } from "@antdv-next/x";
+import type { SenderRef } from "@antdv-next/x";
 import { Icon } from "@iconify/vue";
 import { Tooltip } from "antdv-next";
 import { computed, nextTick, ref, watch } from "vue";
 import { api } from "../api";
-import { btwAvailable, closeBtwThread, sendBtw, store } from "../store";
+import {
+  sendKeyNewlineLabel,
+  sendKeyShortcutLabel,
+  senderSubmitTypeFor,
+  shouldCustomSubmitOnKeydown,
+} from "../sendKey";
+import { btwAvailable, closeBtwThread, isMac, sendBtw, store } from "../store";
 import type { Block } from "../types";
 import TurnView from "./TurnView.vue";
 
@@ -19,7 +27,31 @@ const submitting = ref(false);
 const busy = computed(() => running.value || live.value?.status === "connecting" || submitting.value);
 const error = ref("");
 const scrollEl = ref<HTMLElement | null>(null);
-const inputEl = ref<HTMLTextAreaElement | null>(null);
+const senderRef = ref<SenderRef | null>(null);
+const senderAutoSize = { minRows: 2, maxRows: 6 };
+const composing = ref(false);
+let lastCompositionEndAt = 0;
+const senderSubmitType = computed(() => senderSubmitTypeFor(store.settings?.sendKey));
+const sendKeyHint = computed(() => sendKeyShortcutLabel(store.settings?.sendKey, isMac.value));
+const newlineKeyHint = computed(() => sendKeyNewlineLabel(store.settings?.sendKey));
+
+function onCompositionStart() {
+  composing.value = true;
+}
+
+function onCompositionEnd() {
+  composing.value = false;
+  lastCompositionEndAt = performance.now();
+}
+
+function isImeComposing(e: KeyboardEvent) {
+  return (
+    composing.value ||
+    e.isComposing ||
+    e.keyCode === 229 ||
+    performance.now() - lastCompositionEndAt < 100
+  );
+}
 const activeLive = computed(() => (parentId.value ? store.lives[parentId.value] : undefined));
 const parentMeta = computed(() => (parentId.value ? store.metas[parentId.value] ?? null : null));
 /** Btw requires the active agent to advertise ACP session/fork and the parent conversation to have a persisted session. */
@@ -46,14 +78,24 @@ function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-async function onSend() {
+function onSenderChange(val: string) {
+  draft.value = val;
+}
+
+async function onSend(msgFromSender?: string) {
   const pid = parentId.value;
-  if (!pid || !supported.value || !canSend.value) return;
-  const text = draft.value.trim();
+  if (!pid || !supported.value || busy.value) return;
+  const rawText =
+    typeof msgFromSender === "string"
+      ? msgFromSender
+      : (senderRef.value?.getValue?.().value ?? draft.value);
+  const text = rawText.trim();
+  if (!text) return;
   const blocks: Block[] = [{ type: "text", text }];
   error.value = "";
   submitting.value = true;
   draft.value = "";
+  senderRef.value?.clear?.();
   try {
     await sendBtw(pid, blocks);
   } catch (e) {
@@ -61,14 +103,21 @@ async function onSend() {
     if (!draft.value) draft.value = text;
   } finally {
     submitting.value = false;
-    void nextTick(() => inputEl.value?.focus());
+    void nextTick(() => senderRef.value?.focus({ cursor: "end" }));
   }
 }
 
-function onKeydown(e: KeyboardEvent) {
-  if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
-  e.preventDefault();
-  void onSend();
+function onKeydown(e: KeyboardEvent): void | false {
+  if (isImeComposing(e)) {
+    if (e.key === "Enter") return false;
+    return;
+  }
+  if (shouldCustomSubmitOnKeydown(store.settings?.sendKey, e, isMac.value)) {
+    e.preventDefault();
+    if (!e.repeat) void onSend();
+    return false;
+  }
+  return;
 }
 
 async function onRetryTurn(blocks: Block[]) {
@@ -124,7 +173,7 @@ watch(
 watch(parentId, async () => {
   error.value = "";
   await nextTick();
-  inputEl.value?.focus();
+  senderRef.value?.focus({ cursor: "end" });
 });
 </script>
 
@@ -240,41 +289,53 @@ watch(parentId, async () => {
           {{ error }}
         </div>
         <div
-          class="rounded-[12px] border border-solid border-line bg-surface shadow-card transition-colors duration-140 focus-within:border-line-strong"
+          class="rounded-[14px] border border-solid border-line-strong bg-surface shadow-card transition-all duration-160 ease-xc overflow-hidden focus-within:bg-surface-strong focus-within:border-[color-mix(in_srgb,var(--ink)_28%,var(--border-strong))] focus-within:shadow-[var(--shadow-card),0_0_0_2.5px_var(--accent-soft)]"
+          @compositionstart.capture="onCompositionStart"
+          @compositionend.capture="onCompositionEnd"
         >
-          <textarea
-            ref="inputEl"
-            v-model="draft"
-            rows="2"
-            class="block w-full resize-none border-0 outline-none bg-transparent px-3 pt-2.5 pb-1 text-[12.5px] leading-[1.55] text-ink placeholder:text-ink-3 focus-visible:shadow-none"
-            placeholder="问一个关于当前对话的问题…"
+          <Sender
+            ref="senderRef"
+            :value="draft"
+            :loading="false"
             :disabled="submitting"
-            @keydown="onKeydown"
-          />
-          <div class="flex items-center justify-between gap-2 px-2 pb-2 pl-3">
-            <span class="min-w-0 truncate text-[10.5px] text-ink-3">Enter 发送 · Shift+Enter 换行</span>
-            <div class="flex items-center gap-1 flex-none">
-              <button
-                v-if="running"
-                type="button"
-                class="inline-flex items-center gap-1 h-[26px] px-2 rounded-[8px] border border-solid border-line-strong bg-transparent text-[11.5px] text-ink-2 cursor-pointer transition-colors duration-130 hover:bg-hover hover:text-ink"
-                @click="onStop"
-              >
-                <Icon icon="lucide:square" :width="10" :height="10" />
-                停止
-              </button>
-              <button
-                v-else
-                type="button"
-                class="inline-flex items-center gap-1 h-[26px] px-2 rounded-[8px] border-0 bg-ink text-ink-inv text-[11.5px] fw-520 cursor-pointer transition-opacity duration-130 hover:opacity-88 disabled:opacity-35 disabled:cursor-not-allowed"
-                :disabled="!canSend"
-                @click="onSend"
-              >
-                <Icon icon="lucide:arrow-up" :width="12" :height="12" />
-                发送
-              </button>
-            </div>
-          </div>
+            :submit-type="senderSubmitType"
+            :auto-size="senderAutoSize"
+            placeholder="问一个关于当前对话的问题…"
+            :on-change="onSenderChange"
+            :on-key-down="onKeydown"
+            :on-submit="onSend"
+            :on-cancel="onStop"
+            class="xc-sender xc-btw-sender"
+          >
+            <template #suffix><span class="hidden" /></template>
+            <template #footer>
+              <div class="flex items-center justify-between gap-2 min-w-0">
+                <span class="min-w-0 truncate text-[10.5px] text-ink-3">{{ sendKeyHint }} 发送 · {{ newlineKeyHint }} 换行</span>
+                <div class="flex items-center gap-1 flex-none">
+                  <button
+                    v-if="running"
+                    type="button"
+                    class="inline-flex items-center gap-1 h-[26px] px-2 rounded-[8px] border border-solid border-line-strong bg-transparent text-[11.5px] text-ink-2 cursor-pointer transition-colors duration-130 hover:bg-hover hover:text-ink"
+                    @click="onStop"
+                  >
+                    <Icon icon="lucide:square" :width="10" :height="10" />
+                    停止
+                  </button>
+                  <Tooltip v-else :title="`发送 (${sendKeyHint})`" :mouse-enter-delay="0.3">
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 h-[26px] px-2 rounded-[8px] border-0 bg-ink text-ink-inv text-[11.5px] fw-520 cursor-pointer transition-opacity duration-130 hover:opacity-88 disabled:opacity-35 disabled:cursor-not-allowed"
+                      :disabled="!canSend"
+                      @click="onSend()"
+                    >
+                      <Icon icon="lucide:arrow-up" :width="12" :height="12" />
+                      发送
+                    </button>
+                  </Tooltip>
+                </div>
+              </div>
+            </template>
+          </Sender>
         </div>
         <div class="flex items-center gap-1 mt-1.5 px-0.5 text-[10.5px] text-ink-3">
           <Icon icon="lucide:flame" :width="11" :height="11" />

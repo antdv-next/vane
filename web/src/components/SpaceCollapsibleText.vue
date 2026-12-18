@@ -41,9 +41,7 @@ function measure() {
   }
 }
 
-const isCollapsible = computed(
-  () => !props.streaming && naturalHeight.value > props.thresholdPx,
-);
+const isCollapsible = computed(() => naturalHeight.value > props.thresholdPx);
 const isCollapsed = computed(() => isCollapsible.value && !props.expanded);
 
 const bodyStyle = computed(() =>
@@ -111,6 +109,7 @@ onBeforeUnmount(() => {
 
     <div v-if="isCollapsed" class="xc-collapsible-toggle-row is-overlay">
       <button type="button" class="xc-collapsible-btn" aria-expanded="false" @click="expand">
+        <span v-if="props.streaming" class="xc-collapsible-live-dot" aria-hidden="true" />
         <span>展开全部</span>
         <Icon icon="lucide:chevron-down" :width="13" :height="13" />
       </button>
@@ -209,5 +208,20 @@ onBeforeUnmount(() => {
   color: var(--text);
   background: var(--hover);
   border-color: var(--border-strong);
+}
+
+.xc-collapsible-live-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--ok);
+  flex: none;
+  animation: xc-pulse 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xc-collapsible-live-dot {
+    animation: none;
+  }
 }
 </style>

@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   isCmdEnterEvent,
   normalizeSendKey,
+  sendKeyNewlineLabel,
   sendKeyOptionLabel,
   sendKeyShortcutLabel,
   senderSubmitTypeFor,
   shouldCustomSubmitOnKeydown,
+  shouldSubmitOnKeydown,
   type SendKeyEventLike,
 } from "./sendKey";
 
@@ -62,11 +64,38 @@ describe("sendKey", () => {
     expect(shouldCustomSubmitOnKeydown("modEnter", winCtrlEnter, false)).toBe(false);
   });
 
+  it("matches textarea submit keydown across all sendKey modes", () => {
+    const enter = keyEvent();
+    const shiftEnter = keyEvent({ shiftKey: true });
+    const macCmdEnter = keyEvent({ metaKey: true });
+    const winCtrlEnter = keyEvent({ ctrlKey: true });
+
+    expect(shouldSubmitOnKeydown("enter", enter, true)).toBe(true);
+    expect(shouldSubmitOnKeydown("enter", shiftEnter, true)).toBe(false);
+    expect(shouldSubmitOnKeydown("enter", macCmdEnter, true)).toBe(false);
+
+    expect(shouldSubmitOnKeydown("modEnter", shiftEnter, true)).toBe(true);
+    expect(shouldSubmitOnKeydown("modEnter", enter, true)).toBe(false);
+    expect(shouldSubmitOnKeydown("modEnter", macCmdEnter, true)).toBe(false);
+    expect(shouldSubmitOnKeydown(undefined, shiftEnter, true)).toBe(true);
+    expect(shouldSubmitOnKeydown(undefined, enter, true)).toBe(false);
+
+    expect(shouldSubmitOnKeydown("cmdEnter", macCmdEnter, true)).toBe(true);
+    expect(shouldSubmitOnKeydown("cmdEnter", enter, true)).toBe(false);
+    expect(shouldSubmitOnKeydown("cmdEnter", shiftEnter, true)).toBe(false);
+    expect(shouldSubmitOnKeydown("cmdEnter", winCtrlEnter, false)).toBe(true);
+    expect(shouldSubmitOnKeydown("cmdEnter", macCmdEnter, false)).toBe(false);
+  });
+
   it("formats shortcut hints and settings labels per platform", () => {
     expect(sendKeyShortcutLabel("enter", true)).toBe("Enter");
     expect(sendKeyShortcutLabel("modEnter", true)).toBe("Shift+Enter");
     expect(sendKeyShortcutLabel("cmdEnter", true)).toBe("⌘+Enter");
     expect(sendKeyShortcutLabel("cmdEnter", false)).toBe("Ctrl+Enter");
+
+    expect(sendKeyNewlineLabel("enter")).toBe("Shift+Enter");
+    expect(sendKeyNewlineLabel("modEnter")).toBe("Enter");
+    expect(sendKeyNewlineLabel("cmdEnter")).toBe("Enter");
 
     expect(sendKeyOptionLabel("enter", true)).toBe("Enter");
     expect(sendKeyOptionLabel("modEnter", true)).toBe("⇧ Shift + Enter");

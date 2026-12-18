@@ -868,20 +868,47 @@ async function persistProjectOrder(keys: string[]) {
   }
 }
 
+function isConversationCompleted(m: Meta): boolean {
+  if ((m.pending ?? 0) > 0) return false;
+  const status = store.lives[m.id]?.status ?? m.status;
+  if (status === "running" || status === "connecting" || status === "error") return false;
+  return store.turnOutcome[m.id] === "unseen";
+}
+
+function projectCompletedCount(group: string): number {
+  const list = projectBuckets.value.get(group);
+  if (!list?.length) return 0;
+  let count = 0;
+  for (const m of list) {
+    if (isConversationCompleted(m)) count++;
+  }
+  return count;
+}
+
 function renderProjectGroupLabel(group: string) {
   const open = projectHasChats(group) && !collapsedProjects.value.has(group);
   const displayName = projectMetaInfo.value.labelByKey.get(group) ?? shortDir(group);
   const canAdd = !selecting.value;
   const pinned = isProjectPinned(group);
+  const completedCount = projectCompletedCount(group);
 
   return h(
     "div",
     {
       class: ["xc-folder-head", { "is-open": open }],
-      title: formatDisplayPath(group),
+      title: completedCount > 0 ? `${formatDisplayPath(group)} · 有 ${completedCount} 条已完成的对话` : formatDisplayPath(group),
     },
     [
-      lucideIcon(open ? "lucide:folder-open" : "lucide:folder", 14, "xc-folder-ic"),
+      h("span", { class: "xc-folder-ic-wrap" }, [
+        lucideIcon(open ? "lucide:folder-open" : "lucide:folder", 14, "xc-folder-ic"),
+        completedCount > 0
+          ? h("span", {
+              class: "xc-folder-done-dot",
+              title: `有 ${completedCount} 条已完成的对话`,
+              "aria-label": `有 ${completedCount} 条已完成的对话`,
+            })
+          : null,
+      ]),
       h("span", { class: "xc-folder-name" }, displayName),
       pinned ? lucideIcon("lucide:pin", 10, "xc-folder-pin") : null,
       canAdd

@@ -14,7 +14,7 @@ import type { ItemType as ActionItemType, SenderRef } from "@antdv-next/x";
 import type { SlotConfigType } from "@antdv-next/x/dist/sender/interface";
 import { Icon } from "@iconify/vue";
 import { Checkbox, Dropdown, Image, Modal, Tooltip, message } from "antdv-next";
-import { computed, h, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
+import { computed, h, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
 import { api, inApp, spaceArtifactUrl } from "../api";
 import { createSpaceMarkdownConfig } from "../markdown";
 import { sendKeyShortcutLabel, senderSubmitTypeFor, shouldCustomSubmitOnKeydown } from "../sendKey";
@@ -414,10 +414,9 @@ function updateMentionTrigger(val: string) {
   mentionIndex.value = 0;
 }
 
-function onDraftChange(val: string, _event?: Event, slotConfig?: SlotConfigType[]) {
+function onDraftChange(val: string) {
   draft.value = val;
   lastEditorValue = val;
-  draftSlots.value = slotConfig ?? [];
   if (!composing.value) {
     updateMentionTrigger(val);
   }
@@ -432,7 +431,8 @@ function onComposerSelectionChange(e?: KeyboardEvent) {
 }
 
 // @ 提及在 Sender 里以 tag 标识渲染：slot 模式（ProseMirror 受控）。
-const draftSlots = ref<SlotConfigType[]>([]);
+// 仅在外部重置/切会话/发送清空时更新 draftSlots，普通打字不回写，避免触发 NodeView 重绘抖动。
+const draftSlots = shallowRef<SlotConfigType[]>([]);
 let lastEditorValue: string | null = null;
 
 function escapeRegExp(s: string): string {
@@ -514,7 +514,13 @@ function insertMentionName(targetName: string) {
       props: { label: `@${targetName}`, value: `@${targetName}` },
       formatResult: () => `@${targetName} `,
     };
-    senderRef.value.insert([tagSlot], "cursor", replaceText);
+    const insertSlot = senderRef.value.insert as (
+      configs: SlotConfigType[] | string,
+      position?: "cursor" | "start" | "end",
+      replaceCharacters?: string,
+      preventScroll?: boolean,
+    ) => void;
+    insertSlot([tagSlot], "cursor", replaceText, true);
     return;
   }
 
@@ -529,7 +535,7 @@ function insertMentionName(targetName: string) {
     draft.value = `${cur}${sep}@${targetName}`;
   }
   void nextTick(() => {
-    senderRef.value?.focus({ cursor: "end" });
+    senderRef.value?.focus({ cursor: "end", preventScroll: true });
   });
 }
 
@@ -551,15 +557,21 @@ function openMentionPicker() {
     const editable = root?.querySelector<HTMLElement>(".ProseMirror") ?? root ?? null;
     const editorFocused = Boolean(editable && document.activeElement && editable.contains(document.activeElement));
     if (!editorFocused) {
-      senderRef.value.focus({ cursor: "end" });
+      senderRef.value.focus({ cursor: "end", preventScroll: true });
     }
     if (toInsert) {
-      senderRef.value.insert(toInsert, "cursor");
+      const insertText = senderRef.value.insert as (
+        configs: SlotConfigType[] | string,
+        position?: "cursor" | "start" | "end",
+        replaceCharacters?: string,
+        preventScroll?: boolean,
+      ) => void;
+      insertText(toInsert, "cursor", undefined, true);
     }
   } else if (toInsert) {
     draft.value = `${draft.value}${toInsert}`;
     void nextTick(() => {
-      senderRef.value?.focus({ cursor: "end" });
+      senderRef.value?.focus({ cursor: "end", preventScroll: true });
     });
   }
 
@@ -980,6 +992,8 @@ async function onRejectDispatch(dispatchId: string, withDraftReason = false) {
   dispatchBusyId.value = dispatchId;
   try {
     if (withDraftReason) {
+      lastEditorValue = "";
+      draftSlots.value = [];
       draft.value = "";
       senderRef.value?.clear?.();
     }
@@ -1026,6 +1040,8 @@ async function doSend(msgFromSender?: string, interrupt = false) {
   mentionOpen.value = false;
   mentionRange.value = null;
   attachedFiles.value = [];
+  lastEditorValue = "";
+  draftSlots.value = [];
   draft.value = "";
   senderRef.value?.clear?.();
   following.value = true;
@@ -1136,6 +1152,23 @@ let jumpLockUntil = 0;
 function onFollowUpdate(next: boolean) {
   if (next && performance.now() < jumpLockUntil) return;
   following.value = next;
+}
+
+function pauseFollowOnTimelineInteract(target: EventTarget | null) {
+  const el = target instanceof Element ? target : null;
+  if (!el?.closest(".xc-tool-timeline")) return;
+  jumpLockUntil = performance.now() + 450;
+  following.value = false;
+}
+
+function onScrollerPointerDown(e: PointerEvent) {
+  pauseFollowOnTimelineInteract(e.target);
+}
+
+function onScrollerKeyDown(e: KeyboardEvent) {
+  if (e.key === "Enter" || e.key === " ") {
+    pauseFollowOnTimelineInteract(e.target);
+  }
 }
 
 function flashLocatedMessage(id: string) {
@@ -2131,6 +2164,8 @@ async function confirmDelete() {
           :follow="following"
           :rail-visible="railVisible"
           class="flex-1 min-h-0"
+          @pointerdown.capture="onScrollerPointerDown"
+          @keydown.capture="onScrollerKeyDown"
           @update:follow="onFollowUpdate"
           @scroll="updateScrollable"
           @load-older="loadSpaceOlder(space.id, sessionId)"
@@ -2443,14 +2478,14 @@ async function confirmDelete() {
                         </div>
                       </div>
 
-                      <!-- Segments: Process (click -> Bot detail dialog), Markdown Text, Plans, Dispatches, Permissions -->
+                      <!-- Segments: Process (inline expandable), Markdown Text, Plans, Dispatches, Permissions -->
                       <template v-for="block in renderBlocksOf(item)" :key="block.id">
                         <ToolTimeline
                           v-if="block.kind === 'process'"
                           :segments="block.segments"
                           :live="isRunStreaming(item) && block.isLast"
-                          click-mode="open"
-                          @open="openSpaceBotInspect(item.botId)"
+                          :space-id="space.id"
+                          :session-id="sessionId || undefined"
                         />
 
                         <div v-else-if="block.kind === 'text'" class="mb-[6px]">
