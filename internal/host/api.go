@@ -998,6 +998,20 @@ func (a *API) SteerSpaceQueuedTask(ctx context.Context, id, sessionID, botID, ru
 	return a.h.steerSpaceQueuedTask(context.WithoutCancel(ctx), id, sessionID, botID, runID)
 }
 
+// ResumeSpaceRuntime restores any persisted orchestration state (queues, pending
+// dispatches, batches, handoffs) and pumps idle members with queued tasks.
+func (a *API) ResumeSpaceRuntime(ctx context.Context, id, sessionID string) (int, error) {
+	sp, ok := a.h.spaces.get(id)
+	if !ok {
+		return 0, errors.New("协作空间不存在")
+	}
+	sess, _, err := a.h.resolveSpaceSession(sp, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	return a.h.resumeSpaceQueuedTasks(context.WithoutCancel(ctx), id, sess.ID), nil
+}
+
 // CancelSpaceSession stops all running bots in one space session and cancels
 // its pending Lead callbacks.
 func (a *API) CancelSpaceSession(ctx context.Context, id, sessionID string) error {

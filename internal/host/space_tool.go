@@ -216,6 +216,7 @@ func (h *Host) requestSpaceWake(req spaceWakeRequest) spaceWakeResult {
 		ho.sent = true
 	}
 	h.spaceMu.Unlock()
+	h.persistSpaceRuntime(spaceID, sessionID)
 
 	if immediate {
 		if run.isLead && sp.ApproveDispatch {

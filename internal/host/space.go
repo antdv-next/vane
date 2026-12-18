@@ -1264,6 +1264,9 @@ type spaceRuntime struct {
 	// fan out into an unbounded number of handoffs (linear chains are already
 	// capped by maxSpaceHops).
 	chainWakes map[string]int
+	leases     map[string]*SpaceRunLease      // botID -> active run lease
+	claims     map[string]*SpaceResourceClaim // claimID -> active file/task claim
+	restored   bool                           // whether runtime.json has been hydrated
 }
 
 func spaceRuntimeIdleLocked(rt *spaceRuntime) bool {
@@ -1339,6 +1342,8 @@ func (h *Host) spaceRuntimeLocked(runKey string) *spaceRuntime {
 			batches:           map[string]*spaceDispatchBatch{},
 			pendingDispatches: map[string]*spacePendingDispatch{},
 			chainWakes:        map[string]int{},
+			leases:            map[string]*SpaceRunLease{},
+			claims:            map[string]*SpaceResourceClaim{},
 		}
 		h.spaceRuntimes[runKey] = rt
 	}
@@ -2180,6 +2185,7 @@ func (h *Host) openSpace(id, sessionID string) (SpaceDetail, error) {
 		updated, _ := h.spaces.update(id, func(s *Space) { s.ActiveSessionID = sess.ID })
 		sp = updated
 	}
+	h.restoreSpaceRuntime(id, sess.ID)
 	h.healSpaceTranscript(id, sess.ID)
 	dec := h.decorateSpace(sp)
 	members, pendingDispatches, queuedTasks := h.spaceControlState(sp, sess.ID)
@@ -4220,6 +4226,7 @@ func (h *Host) invokeSpaceBotWithRelease(
 		})
 		queueLen := len(sess.queue)
 		h.spaceMu.Unlock()
+		h.persistSpaceRuntime(spaceID, sessionID)
 		if releasePending != nil {
 			releasePending()
 		}
@@ -4428,6 +4435,7 @@ func (h *Host) invokeSpaceBotWithRelease(
 				sess.connecting = nil
 			}
 			sess.activeRun = run
+			h.registerSpaceRunLeaseLocked(rt, run)
 			registered = true
 		}
 	} else if rt != nil && !rt.closing && rt.sessions[bot.ID] == claimed {
@@ -4457,6 +4465,7 @@ func (h *Host) invokeSpaceBotWithRelease(
 		// The claimed session was closed or cancelled while preparing; do not start the run.
 		return
 	}
+	h.persistSpaceRuntime(spaceID, sessionID)
 
 	// Advance LastSeenSeq only to this run's prompt snapshot watermark (readSeq),
 	// never to latestSeq, so concurrent peer/user messages arriving after readSeq
@@ -4546,6 +4555,7 @@ func (h *Host) spaceAgentEvents(spaceID, sessionID, botID string, events []Event
 	if run != nil {
 		runID = run.runID
 		botName = run.botName
+		h.touchSpaceRunLeaseLocked(rt, botID, run.runID)
 	} else if sess != nil && sess.lastRun != nil {
 		// The agent kept streaming after its run ended (post-turn
 		// continuation): stamp late output with the finished run's id so the
@@ -4709,6 +4719,7 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 					run.cancelled = true
 				}
 				sess.lastRun = run
+				h.releaseSpaceRunLeaseLocked(rt, botID, run.runID)
 				// Consume every space_wake accepted during this run in the same
 				// critical section that retires it, so a concurrent late tool
 				// call can never wake the target twice.
@@ -4809,6 +4820,7 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 		_ = h.spaces.updateSessionPreview(spaceID, sessionID, run.botName+": "+p)
 	}
 	h.pushSpaceLive(spaceID, sessionID)
+	h.persistSpaceRuntime(spaceID, sessionID)
 
 	// A locally cancelled worker still owes its batch a terminal result. Global
 	// cancellation changes the generation and drops the whole batch instead.
@@ -5019,6 +5031,7 @@ func (h *Host) proposeSpaceDispatch(expected *spaceRuntime, run *spaceRun, entri
 		createdAt: now(), entries: entries, triggerSeq: h.spaces.latestSeq(runKey),
 	}
 	h.spaceMu.Unlock()
+	h.persistSpaceRuntime(run.spaceID, run.sessionID)
 	h.emitSpace(runKey, Event{
 		"type": "notice", "level": "info",
 		"text": fmt.Sprintf("%s 提议派发 %d 项任务，请确认后再执行（或驳回修改方向）", run.botName, len(entries)),
@@ -5065,6 +5078,7 @@ func (h *Host) launchSpaceDispatchEntries(
 	rt2.batches[batchID] = batch
 	rt2.pendingStarts += len(entries)
 	h.spaceMu.Unlock()
+	h.persistSpaceRuntime(spaceID, sessionID)
 
 	dispatchEntries := make([]map[string]any, 0, len(entries))
 	for _, e := range entries {
@@ -5193,6 +5207,7 @@ func (h *Host) pumpSpaceQueue(spaceID, sessionID, botID string) {
 	if next == nil {
 		return
 	}
+	h.persistSpaceRuntime(spaceID, sessionID)
 	h.launchSpaceBotReserved(next.spaceID, next.sessionID, func(release func()) {
 		h.invokeSpaceBotWithRelease(context.Background(), next.spaceID, next.sessionID, next.botID, next.runID, next.source, next.instruction, next.extraBlocks, next.hop, next.batchID, next.dispatchedBy, next.triggerSeq, next.expectedCancelGen, next.chainID, release)
 	})
@@ -5257,6 +5272,7 @@ func (h *Host) completeBatchWorker(spaceID, sessionID, batchID, runID, output, e
 	}
 	if !allDone {
 		h.spaceMu.Unlock()
+		h.persistSpaceRuntime(spaceID, sessionID)
 		return
 	}
 	delete(rt.batches, batchID)
@@ -5271,6 +5287,7 @@ func (h *Host) completeBatchWorker(spaceID, sessionID, batchID, runID, output, e
 	cancelGen := b.cancelGen
 	chainID := b.chainID
 	h.spaceMu.Unlock()
+	h.persistSpaceRuntime(spaceID, sessionID)
 
 	releaseReserved := func() {
 		h.spaceMu.Lock()
@@ -5581,6 +5598,7 @@ func (h *Host) cancelSpaceSession(ctx context.Context, spaceID, sessionID string
 		}
 	}
 	h.spaceMu.Unlock()
+	h.persistSpaceRuntime(spaceID, sessionID)
 
 	for _, cancelFn := range connectCancels {
 		cancelFn()
@@ -5688,6 +5706,7 @@ func (h *Host) approveSpaceDispatch(_ context.Context, spaceID, sessionID, dispa
 		}
 	}
 	h.spaceMu.Unlock()
+	h.persistSpaceRuntime(spaceID, sessionID)
 
 	if pd == nil {
 		h.pushSpaceLive(spaceID, sessionID)
@@ -5756,6 +5775,7 @@ func (h *Host) rejectSpaceDispatch(ctx context.Context, spaceID, sessionID, disp
 		}
 	}
 	h.spaceMu.Unlock()
+	h.persistSpaceRuntime(spaceID, sessionID)
 
 	if pd == nil {
 		h.pushSpaceLive(spaceID, sessionID)
@@ -6049,6 +6069,9 @@ func (h *Host) closeAllSpaceSessions(reason string) {
 	type ref struct{ spaceID, sessionID, botID string }
 	var refs []ref
 	for runKey, rt := range h.spaceRuntimes {
+		if rt == nil || rt.closing {
+			continue
+		}
 		spaceID, sessionID := splitSpaceRunKey(runKey)
 		for botID := range rt.sessions {
 			refs = append(refs, ref{spaceID, sessionID, botID})

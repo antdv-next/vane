@@ -87,6 +87,8 @@ type Host struct {
 	spaceRunMu   sync.Mutex
 	spaceRunWG   sync.WaitGroup
 	spaceRunStop bool
+	sweeperStop  chan struct{}
+	sweeperDone  chan struct{}
 
 	termMu sync.Mutex
 	terms  map[string]*termSession
@@ -342,6 +344,7 @@ func New(opts Options) (*Host, error) {
 		h.remote.ApplySettings(h.settings.Remote)
 	}
 	h.scheduler.Start()
+	h.startSpaceSweeper()
 	// Resolve the login environment and warm the sidecar up in the
 	// background, so the first conversation doesn't wait for either.
 	go func() {
@@ -386,6 +389,15 @@ func (h *Host) emitLocalPush(p Push) {
 
 // Close stops the agents, terminals and writes everything pending to disk.
 func (h *Host) Close() {
+	h.stopSpaceSweeper()
+	h.persistAllSpaceRuntimes()
+	h.spaceMu.Lock()
+	for _, rt := range h.spaceRuntimes {
+		if rt != nil {
+			rt.closing = true
+		}
+	}
+	h.spaceMu.Unlock()
 	if h.scheduler != nil {
 		h.scheduler.Stop()
 	}

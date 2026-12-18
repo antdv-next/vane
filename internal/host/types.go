@@ -357,6 +357,34 @@ type SpaceQueuedTask struct {
 	Position     int    `json:"position"`
 }
 
+// SpaceRunLease tracks ownership and liveness of an active Space bot run on disk
+// so restarts and background sweepers can reclaim orphaned/expired runs safely.
+type SpaceRunLease struct {
+	RunID       string `json:"runId"`
+	BotID       string `json:"botId"`
+	BotName     string `json:"botName,omitempty"`
+	BootID      string `json:"bootId"`
+	BatchID     string `json:"batchId,omitempty"`
+	Source      string `json:"source,omitempty"`
+	StartedAt   int64  `json:"startedAt"`
+	HeartbeatAt int64  `json:"heartbeatAt"`
+	ExpiresAt   int64  `json:"expiresAt"`
+}
+
+// SpaceResourceClaim represents a file or task-level claim held by a Space worker.
+type SpaceResourceClaim struct {
+	ID         string `json:"id"`
+	Kind       string `json:"kind"`     // file | task
+	Resource   string `json:"resource"` // normalized relative path or task key
+	BotID      string `json:"botId"`
+	BotName    string `json:"botName,omitempty"`
+	RunID      string `json:"runId,omitempty"`
+	BatchID    string `json:"batchId,omitempty"`
+	Worktree   string `json:"worktree,omitempty"`
+	AcquiredAt int64  `json:"acquiredAt"`
+	ExpiresAt  int64  `json:"expiresAt"`
+}
+
 // SpaceArtifactRef identifies a large payload stored outside the event stream.
 type SpaceArtifactRef struct {
 	ArtifactID  string `json:"artifactId"`
