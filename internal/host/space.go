@@ -1208,6 +1208,7 @@ type spaceRun struct {
 	// Retry inputs snapshotted so a short-circuited empty turn can be
 	// re-invoked with the same instruction and prompt context.
 	triggerSeq  int64
+	readSeq     int64 // highest seq actually delivered into this run's prompt snapshot
 	extraBlocks []Block
 	cancelGen   int
 	cancelled   bool
@@ -3300,6 +3301,10 @@ func stripSpaceDispatchBlocks(text string) string {
 // ------------------------------------------------------------ prompt & lazy hash sync
 
 func extractRecentSpaceDigest(events []Event, afterSeq, beforeSeq int64, maxItems int) string {
+	return extractRecentSpaceDigestForBot(events, afterSeq, beforeSeq, maxItems, "")
+}
+
+func extractRecentSpaceDigestForBot(events []Event, afterSeq, beforeSeq int64, maxItems int, excludeBotID string) string {
 	type line struct {
 		speaker string
 		body    string
@@ -3313,6 +3318,7 @@ func extractRecentSpaceDigest(events []Event, afterSeq, beforeSeq int64, maxItem
 		label string
 	}
 	seenRun := map[string]bool{}
+	excludedRuns := map[string]bool{}
 
 	for _, e := range events {
 		seq := eventSeq(e)
@@ -3353,6 +3359,13 @@ func extractRecentSpaceDigest(events []Event, afterSeq, beforeSeq int64, maxItem
 			}
 		case "bot_run_start":
 			rid, _ := e["runId"].(string)
+			bid, _ := e["botId"].(string)
+			if excludeBotID != "" && bid == excludeBotID {
+				if rid != "" {
+					excludedRuns[rid] = true
+				}
+				continue
+			}
 			bname, _ := e["botName"].(string)
 			if rid != "" && !seenRun[rid] {
 				seenRun[rid] = true
@@ -3363,8 +3376,26 @@ func extractRecentSpaceDigest(events []Event, afterSeq, beforeSeq int64, maxItem
 			}
 		case "message_delta":
 			rid, _ := e["runId"].(string)
+			bid, _ := e["botId"].(string)
+			if excludeBotID != "" && (bid == excludeBotID || (rid != "" && excludedRuns[rid])) {
+				continue
+			}
 			if rid != "" {
-				if sb, ok := botTexts[rid]; ok {
+				sb, ok := botTexts[rid]
+				if !ok && !seenRun[rid] {
+					// Peer bot started at seq <= afterSeq and streamed deltas after afterSeq.
+					seenRun[rid] = true
+					sb = &strings.Builder{}
+					botTexts[rid] = sb
+					label, _ := e["botName"].(string)
+					if label == "" {
+						label = "成员"
+					}
+					order = append(order, struct {
+						kind, key, text, label string
+					}{kind: "bot", key: rid, label: label})
+				}
+				if sb != nil {
 					if s, _ := e["text"].(string); s != "" {
 						sb.WriteString(s)
 					}
@@ -3406,6 +3437,34 @@ func extractRecentSpaceDigest(events []Event, afterSeq, beforeSeq int64, maxItem
 		b.WriteString(fmt.Sprintf("[%s]: %s\n\n", l.speaker, l.body))
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// spacePeerDeltaSince checks whether any user or peer-bot conversational events
+// arrived after afterSeq (excluding events authored by botID itself).
+func (h *Host) spacePeerDeltaSince(runKey, botID string, afterSeq int64) (bool, int64) {
+	events := h.spaces.recentTranscript(runKey, afterSeq, 0, 64)
+	var maxPeerSeq int64
+	for _, e := range events {
+		seq := eventSeq(e)
+		if seq <= afterSeq {
+			continue
+		}
+		t, _ := e["type"].(string)
+		switch t {
+		case "user_message":
+			if seq > maxPeerSeq {
+				maxPeerSeq = seq
+			}
+		case "bot_run_start", "message_delta", "bot_run_end":
+			evBotID, _ := e["botId"].(string)
+			if evBotID != "" && evBotID != botID {
+				if seq > maxPeerSeq {
+					maxPeerSeq = seq
+				}
+			}
+		}
+	}
+	return maxPeerSeq > 0, maxPeerSeq
 }
 
 func truncateRunes(s string, max int) string {
@@ -3580,7 +3639,11 @@ func buildSpaceMemberPrompt(
 	}
 
 	if strings.TrimSpace(deltaDigest) != "" {
-		b.WriteString("<space-recent-messages>\n")
+		if ms.PendingPeerDeltaSeq > ms.LastSeenSeq {
+			b.WriteString("<space-recent-messages note=\"含上一轮运行期间到达的新消息\">\n")
+		} else {
+			b.WriteString("<space-recent-messages>\n")
+		}
 		b.WriteString(deltaDigest)
 		b.WriteString("\n</space-recent-messages>\n\n")
 	}
@@ -4278,6 +4341,7 @@ func (h *Host) invokeSpaceBotWithRelease(
 	ms := h.spaces.memberState(spaceID, sessionID, bot.ID)
 	hashes := computeSpacePromptHashes(sp, sf, bf, isLead, isDedicatedLeader)
 	freshSession := !resumed || ms.RosterHash == ""
+	snapshotSeq := h.spaces.latestSeq(runKey)
 	afterSeq := ms.LastSeenSeq
 	beforeSeq := int64(0)
 	digestLimit := 16
@@ -4295,8 +4359,18 @@ func (h *Host) invokeSpaceBotWithRelease(
 	if freshSession {
 		afterSeq = 0
 	}
-	allEvents := h.spaces.recentTranscript(runKey, afterSeq, beforeSeq, digestLimit)
-	digest := extractRecentSpaceDigest(allEvents, afterSeq, beforeSeq, digestLimit)
+	digestBeforeSeq := beforeSeq
+	readSeq := snapshotSeq
+	if beforeSeq > 0 {
+		readSeq = beforeSeq
+	} else if snapshotSeq > 0 {
+		digestBeforeSeq = snapshotSeq + 1
+	}
+	if readSeq < ms.LastSeenSeq {
+		readSeq = ms.LastSeenSeq
+	}
+	allEvents := h.spaces.recentTranscript(runKey, afterSeq, digestBeforeSeq, digestLimit)
+	digest := extractRecentSpaceDigestForBot(allEvents, afterSeq, digestBeforeSeq, digestLimit, bot.ID)
 
 	promptText := buildSpaceMemberPrompt(sp, bot, sf, bf, ms, hashes, freshSession, digest, source, instruction)
 	promptBlocks := append([]Block{{"type": "text", "text": promptText}}, extraBlocks...)
@@ -4317,6 +4391,7 @@ func (h *Host) invokeSpaceBotWithRelease(
 		dispatchedBy: dispatchedBy,
 		startedAt:    now(),
 		triggerSeq:   triggerSeq,
+		readSeq:      readSeq,
 		extraBlocks:  extraBlocks,
 		cancelGen:    cancelGen,
 		handoffs:     map[string]*spaceHandoff{},
@@ -4383,15 +4458,18 @@ func (h *Host) invokeSpaceBotWithRelease(
 		return
 	}
 
-	latestSeq := h.spaces.latestSeq(runKey)
-	if triggerSeq > latestSeq {
-		latestSeq = triggerSeq
-	}
+	// Advance LastSeenSeq only to this run's prompt snapshot watermark (readSeq),
+	// never to latestSeq, so concurrent peer/user messages arriving after readSeq
+	// remain visible to the next turn.
 	h.spaces.setMemberState(spaceID, sessionID, bot.ID, func(s *SpaceMemberState) {
 		if openSessionID != "" {
 			s.AcpSessionID = openSessionID
 		}
-		s.LastSeenSeq = latestSeq
+		if run.readSeq > s.LastSeenSeq {
+			s.LastSeenSeq = run.readSeq
+		}
+		s.SnapshotSeq = run.readSeq
+		s.PendingPeerDeltaSeq = 0
 		s.SoulHash = hashes.soulHash
 		s.MemoryHash = hashes.memoryHash
 		s.RosterHash = hashes.rosterHash
@@ -4678,13 +4756,31 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 	if durationMs > 0 {
 		endEv["durationMs"] = durationMs
 	}
+	hasPeerDelta, maxPeerSeq := h.spacePeerDeltaSince(runKey, botID, run.readSeq)
+	if hasPeerDelta {
+		endEv["peerDeltaPendingSeq"] = maxPeerSeq
+	}
 	h.emitSpace(runKey, endEv)
 
-	// Refresh member's LastSeenSeq to include its own output.
+	// Re-check after emitting bot_run_end so we only advance LastSeenSeq past
+	// this run's output when no peer/user messages arrived during execution.
+	hasPeerDelta, maxPeerSeq = h.spacePeerDeltaSince(runKey, botID, run.readSeq)
 	latestSeq := h.spaces.latestSeq(runKey)
 	h.spaces.setMemberState(spaceID, sessionID, botID, func(s *SpaceMemberState) {
-		if latestSeq > s.LastSeenSeq {
-			s.LastSeenSeq = latestSeq
+		if hasPeerDelta {
+			// Preserve the read watermark so peer messages arriving during the
+			// run are guaranteed to be injected as delta on the next prompt.
+			if run.readSeq > s.LastSeenSeq {
+				s.LastSeenSeq = run.readSeq
+			}
+			if maxPeerSeq > s.PendingPeerDeltaSeq {
+				s.PendingPeerDeltaSeq = maxPeerSeq
+			}
+		} else {
+			if latestSeq > s.LastSeenSeq {
+				s.LastSeenSeq = latestSeq
+			}
+			s.PendingPeerDeltaSeq = 0
 		}
 	})
 

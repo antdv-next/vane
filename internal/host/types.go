@@ -528,15 +528,17 @@ type SpaceDetail struct {
 
 // SpaceMemberState tracks per-member ACP session and lazy sync cursors on disk.
 type SpaceMemberState struct {
-	BotID        string `json:"botId"`
-	AcpSessionID string `json:"acpSessionId,omitempty"`
-	SessionCwd   string `json:"sessionCwd,omitempty"`
-	LastSeenSeq  int64  `json:"lastSeenSeq"`
-	SoulHash     string `json:"soulHash,omitempty"`
-	MemoryHash   string `json:"memoryHash,omitempty"`
-	RosterHash   string `json:"rosterHash,omitempty"`
-	BotFilesHash string `json:"botFilesHash,omitempty"`
-	RulesHash    string `json:"rulesHash,omitempty"`
+	BotID               string `json:"botId"`
+	AcpSessionID        string `json:"acpSessionId,omitempty"`
+	SessionCwd          string `json:"sessionCwd,omitempty"`
+	LastSeenSeq         int64  `json:"lastSeenSeq"`
+	SnapshotSeq         int64  `json:"snapshotSeq,omitempty"`
+	PendingPeerDeltaSeq int64  `json:"pendingPeerDeltaSeq,omitempty"`
+	SoulHash            string `json:"soulHash,omitempty"`
+	MemoryHash          string `json:"memoryHash,omitempty"`
+	RosterHash          string `json:"rosterHash,omitempty"`
+	BotFilesHash        string `json:"botFilesHash,omitempty"`
+	RulesHash           string `json:"rulesHash,omitempty"`
 }
 
 // BotFiles holds a bot's on-disk SOUL.md and MEMORY.md contents and paths.
