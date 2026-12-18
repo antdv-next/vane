@@ -78,9 +78,10 @@ type Host struct {
 	btwMu       sync.Mutex
 	btwByParent map[string]string
 
-	spaceDeleteMu sync.Mutex
-	spaceMu       sync.Mutex
-	spaceRuntimes map[string]*spaceRuntime
+	spaceDeleteMu     sync.Mutex
+	spaceMu           sync.Mutex
+	spaceRuntimes     map[string]*spaceRuntime
+	spaceWakeDebounce time.Duration
 	// Space bot invocations run in the background and touch the data dir
 	// (bot files, transcripts). Tracking them lets tests drain the writes
 	// before the temp dir is removed.
@@ -325,8 +326,9 @@ func New(opts Options) (*Host, error) {
 		store:         st,
 		spaces:        spSt,
 		settings:      loadSettings(opts.DataDir),
-		lives:         map[string]*live{},
-		spaceRuntimes: map[string]*spaceRuntime{},
+		lives:             map[string]*live{},
+		spaceRuntimes:     map[string]*spaceRuntime{},
+		spaceWakeDebounce: defaultSpaceWakeDebounce,
 		terms:         map[string]*termSession{},
 		installs:      map[string]context.CancelFunc{},
 		botRunning:    map[string]string{},
@@ -395,6 +397,7 @@ func (h *Host) Close() {
 	for _, rt := range h.spaceRuntimes {
 		if rt != nil {
 			rt.closing = true
+			h.cancelPendingWakesLocked(rt)
 		}
 	}
 	h.spaceMu.Unlock()

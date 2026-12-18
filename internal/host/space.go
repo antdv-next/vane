@@ -1263,10 +1263,13 @@ type spaceRuntime struct {
 	// chainWakes counts space_wake handoffs per user turn so one turn cannot
 	// fan out into an unbounded number of handoffs (linear chains are already
 	// capped by maxSpaceHops).
-	chainWakes map[string]int
-	leases     map[string]*SpaceRunLease      // botID -> active run lease
-	claims     map[string]*SpaceResourceClaim // claimID -> active file/task claim
-	restored   bool                           // whether runtime.json has been hydrated
+	chainWakes    map[string]int
+	leases        map[string]*SpaceRunLease      // botID -> active run lease
+	claims        map[string]*SpaceResourceClaim // claimID -> active file/task claim
+	msgArbs       map[int64]*spaceMsgArbitration // triggerSeq -> message-level routing arbitration
+	pendingWakes  map[string]*spacePendingWake   // botID -> debounced wake pending launch
+	recentOutputs []spacePublishedOutput         // bounded window of completed peer outputs for duplicate detection
+	restored      bool                           // whether runtime.json has been hydrated
 }
 
 func spaceRuntimeIdleLocked(rt *spaceRuntime) bool {
@@ -1344,6 +1347,8 @@ func (h *Host) spaceRuntimeLocked(runKey string) *spaceRuntime {
 			chainWakes:        map[string]int{},
 			leases:            map[string]*SpaceRunLease{},
 			claims:            map[string]*SpaceResourceClaim{},
+			msgArbs:           map[int64]*spaceMsgArbitration{},
+			pendingWakes:      map[string]*spacePendingWake{},
 		}
 		h.spaceRuntimes[runKey] = rt
 	}
@@ -4018,6 +4023,7 @@ func (h *Host) sendSpaceMessageWithMode(ctx context.Context, spaceID, sessionID 
 	// Routing: explicit @ mentions go directly to mentioned actors; otherwise default to Leader Agent.
 	// One user message owns one wake chain, shared by every actor it starts.
 	chainID := "chain-" + newID()
+	leadTargetID := spaceLeaderTargetID(sp)
 	if len(mentions) > 0 {
 		source := "mention"
 		if interrupt {
@@ -4029,12 +4035,23 @@ func (h *Host) sendSpaceMessageWithMode(ctx context.Context, spaceID, sessionID 
 			h.spaceMu.Unlock()
 			return errors.New("协作会话已关闭")
 		}
-		rt.pendingStarts += len(mentions)
-		h.spaceMu.Unlock()
+		arb := registerSpaceMsgArbitrationLocked(rt, msgSeq, chainID, targetIDs, leadTargetID)
+		launchTargets := make([]string, 0, len(mentions))
 		for _, m := range mentions {
-			targetID := m.BotID
+			if arb != nil && arb.launched[m.BotID] {
+				continue
+			}
+			if arb != nil {
+				arb.launched[m.BotID] = true
+			}
+			launchTargets = append(launchTargets, m.BotID)
+		}
+		rt.pendingStarts += len(launchTargets)
+		h.spaceMu.Unlock()
+		for _, targetID := range launchTargets {
+			tid := targetID
 			h.launchSpaceBotReserved(spaceID, sessionID, func(release func()) {
-				h.invokeSpaceBotWithRelease(context.WithoutCancel(ctx), spaceID, sessionID, targetID, "run-"+newID(), source, text, extraBlocks, 0, "", "", msgSeq, currentSpaceCancelGen, chainID, release)
+				h.invokeSpaceBotWithRelease(context.WithoutCancel(ctx), spaceID, sessionID, tid, "run-"+newID(), source, text, extraBlocks, 0, "", "", msgSeq, currentSpaceCancelGen, chainID, release)
 			})
 		}
 		return nil
@@ -4045,7 +4062,23 @@ func (h *Host) sendSpaceMessageWithMode(ctx context.Context, spaceID, sessionID 
 	if interrupt {
 		source = "interrupt"
 	}
-	h.launchSpaceBot(spaceID, sessionID, func(release func()) {
+	h.spaceMu.Lock()
+	rt := h.spaceRuntimeLocked(runKey)
+	if rt == nil || rt.closing {
+		h.spaceMu.Unlock()
+		return errors.New("协作会话已关闭")
+	}
+	arb := registerSpaceMsgArbitrationLocked(rt, msgSeq, chainID, []string{leadID}, leadID)
+	if arb != nil && arb.launched[leadID] {
+		h.spaceMu.Unlock()
+		return nil
+	}
+	if arb != nil {
+		arb.launched[leadID] = true
+	}
+	rt.pendingStarts++
+	h.spaceMu.Unlock()
+	h.launchSpaceBotReserved(spaceID, sessionID, func(release func()) {
 		h.invokeSpaceBotWithRelease(context.WithoutCancel(ctx), spaceID, sessionID, leadID, "run-"+newID(), source, text, extraBlocks, 0, "", "", msgSeq, currentSpaceCancelGen, chainID, release)
 	})
 	return nil
@@ -4198,18 +4231,7 @@ func (h *Host) invokeSpaceBotWithRelease(
 	cancelGen := rt.cancelGen
 	sess := rt.sessions[botID]
 	if sess != nil && (sess.activeRun != nil || sess.connecting != nil || sess.status == "running") {
-		if len(sess.queue) >= maxSpaceQueue {
-			h.spaceMu.Unlock()
-			h.emitSpace(runKey, Event{
-				"type":  "notice",
-				"level": "warn",
-				"text":  fmt.Sprintf("@%s 的任务队列已满（%d 项），本次请求被丢弃", bot.Name, len(sess.queue)),
-				"t":     now(),
-			})
-			h.recordBatchFailure(spaceID, sessionID, batchID, runID, "任务队列已满")
-			return
-		}
-		sess.queue = append(sess.queue, &spaceInvoke{
+		candidate := &spaceInvoke{
 			spaceID:           spaceID,
 			sessionID:         sessionID,
 			botID:             botID,
@@ -4223,7 +4245,34 @@ func (h *Host) invokeSpaceBotWithRelease(
 			dispatchedBy:      dispatchedBy,
 			triggerSeq:        triggerSeq,
 			expectedCancelGen: expectedCancelGen,
-		})
+		}
+		if coalesced, queueLen := coalesceSpaceQueueLocked(sess, candidate); coalesced {
+			h.spaceMu.Unlock()
+			h.persistSpaceRuntime(spaceID, sessionID)
+			if releasePending != nil {
+				releasePending()
+			}
+			h.emitSpace(runKey, Event{
+				"type":  "notice",
+				"level": "info",
+				"text":  fmt.Sprintf("@%s 已有待执行的同类唤醒，本次请求已合并（队列共 %d 项）", bot.Name, queueLen),
+				"t":     now(),
+			})
+			h.pushSpaceLive(spaceID, sessionID)
+			return
+		}
+		if len(sess.queue) >= maxSpaceQueue {
+			h.spaceMu.Unlock()
+			h.emitSpace(runKey, Event{
+				"type":  "notice",
+				"level": "warn",
+				"text":  fmt.Sprintf("@%s 的任务队列已满（%d 项），本次请求被丢弃", bot.Name, len(sess.queue)),
+				"t":     now(),
+			})
+			h.recordBatchFailure(spaceID, sessionID, batchID, runID, "任务队列已满")
+			return
+		}
+		sess.queue = append(sess.queue, candidate)
 		queueLen := len(sess.queue)
 		h.spaceMu.Unlock()
 		h.persistSpaceRuntime(spaceID, sessionID)
@@ -4380,6 +4429,9 @@ func (h *Host) invokeSpaceBotWithRelease(
 	digest := extractRecentSpaceDigestForBot(allEvents, afterSeq, digestBeforeSeq, digestLimit, bot.ID)
 
 	promptText := buildSpaceMemberPrompt(sp, bot, sf, bf, ms, hashes, freshSession, digest, source, instruction)
+	if arbHint := h.spaceArbitrationHint(runKey, bot.ID, triggerSeq); arbHint != "" {
+		promptText = arbHint + "\n\n" + promptText
+	}
 	promptBlocks := append([]Block{{"type": "text", "text": promptText}}, extraBlocks...)
 
 	// Register active run & emit bot_run_start.
@@ -4767,11 +4819,31 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 	if durationMs > 0 {
 		endEv["durationMs"] = durationMs
 	}
+	rawOutput := run.textBuf.String()
+	cleanOutput := stripSpaceDispatchBlocks(rawOutput)
+	var dupOf *spacePublishedOutput
+	var dupSim float64
+	if !run.cancelled && stopReason == "end_turn" && errMsg == "" && cleanOutput != "" {
+		dupOf, dupSim = h.detectAndRecordSpaceOutput(runKey, run, cleanOutput)
+		if dupOf != nil {
+			endEv["duplicateOf"] = dupOf.runID
+			endEv["duplicateBotName"] = dupOf.botName
+			endEv["duplicateSimilarity"] = dupSim
+		}
+	}
 	hasPeerDelta, maxPeerSeq := h.spacePeerDeltaSince(runKey, botID, run.readSeq)
 	if hasPeerDelta {
 		endEv["peerDeltaPendingSeq"] = maxPeerSeq
 	}
 	h.emitSpace(runKey, endEv)
+	if dupOf != nil {
+		h.emitSpace(runKey, Event{
+			"type":  "notice",
+			"level": "info",
+			"text":  fmt.Sprintf("检测到 @%s 的回复与 @%s 高度重复（%.0f%%），已抑制重复连锁派发", run.botName, dupOf.botName, dupSim*100),
+			"t":     now(),
+		})
+	}
 
 	// Re-check after emitting bot_run_end so we only advance LastSeenSeq past
 	// this run's output when no peer/user messages arrived during execution.
@@ -4806,8 +4878,6 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 	}
 
 	// Update space preview from clean bot response text.
-	rawOutput := run.textBuf.String()
-	cleanOutput := stripSpaceDispatchBlocks(rawOutput)
 	h.spaces.update(spaceID, func(sp *Space) {
 		sp.UpdatedAt = now()
 		if p := oneLine(cleanOutput, 80); p != "" {
@@ -4832,6 +4902,12 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 			h.completeBatchWorker(spaceID, sessionID, run.batchID, run.runID, cleanOutput, errMsg)
 		}
 		h.pumpSpaceQueue(spaceID, sessionID, botID)
+		return
+	}
+
+	if dupOf != nil && run.batchID == "" {
+		h.pumpSpaceQueue(spaceID, sessionID, botID)
+		h.maybeNotifySpaceSessionDone(spaceID, sessionID, run.botID, run.botName, stopReason, errMsg)
 		return
 	}
 
@@ -5577,6 +5653,7 @@ func (h *Host) cancelSpaceSession(ctx context.Context, spaceID, sessionID string
 			hadPendingDispatches = true
 			rt.pendingDispatches = map[string]*spacePendingDispatch{}
 		}
+		h.cancelPendingWakesLocked(rt)
 		ts := now()
 		for botID, sess := range rt.sessions {
 			if sess == nil {
