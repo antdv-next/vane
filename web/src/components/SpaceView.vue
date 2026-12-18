@@ -488,6 +488,8 @@ watch(
 watch([() => space.value.id, sessionId], () => {
   following.value = true;
   lastVisibleItemIds.value = [];
+  expandedTextBlocks.value = new Set();
+  expandedWorkerQuotes.value = new Set();
   mentionOpen.value = false;
   mentionRange.value = null;
   attachedFiles.value = [];

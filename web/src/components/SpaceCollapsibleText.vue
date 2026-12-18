@@ -74,7 +74,7 @@ function collapse() {
 }
 
 watch(
-  () => [props.content, props.streaming],
+  () => [props.content, props.streaming, props.expanded],
   () => {
     void nextTick(measure);
   },
@@ -110,14 +110,14 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-if="isCollapsed" class="xc-collapsible-toggle-row is-overlay">
-      <button type="button" class="xc-collapsible-btn" @click="expand">
+      <button type="button" class="xc-collapsible-btn" aria-expanded="false" @click="expand">
         <span>展开全部</span>
         <Icon icon="lucide:chevron-down" :width="13" :height="13" />
       </button>
     </div>
 
     <div v-else-if="isCollapsible && props.expanded" class="xc-collapsible-toggle-row">
-      <button type="button" class="xc-collapsible-btn is-expanded" @click="collapse">
+      <button type="button" class="xc-collapsible-btn is-expanded" aria-expanded="true" @click="collapse">
         <span>收起</span>
         <Icon icon="lucide:chevron-up" :width="13" :height="13" />
       </button>
