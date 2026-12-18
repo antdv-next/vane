@@ -1,14 +1,22 @@
 # Changelog
 
-## Unreleased
+## 0.0.23
 
 ### English
 
-- Conversation transfer: Settings › Import & Export lists chats grouped by Agent with search, virtualized selection and lazy previews. Export selected chats to a portable `.xchat` package, or choose entries from a package to import as new local conversations without overwriting existing IDs. Imported chats remain readable even when their Agent is not installed; the optional “continue from history” mode starts a fresh Agent session seeded with a bounded transcript summary, and source working directories missing on this machine can be mapped before import.
+- Rebrand to **Vane**: refreshed the desktop app branding, monochrome-ready logo mark, and bilingual landing page, and unified the Space working directory selector with the Chat directory picker interaction.
+- Native local Agent session import & export: redesigned Settings › Import & Export into a left-right master-detail layout. Directly scan, preview, and import native local sessions from **Claude Code, Codex, Pi, Oh My Pi, CodeBuddy, Qoder, Command Code, OpenCode, Gemini CLI, Grok, and Antigravity** (with optional target-Agent override and working directory mapping), or export Vane conversations directly into native **Claude Code, Codex, Pi, Oh My Pi, CodeBuddy, Qoder, and Command Code** sessions with copyable resume commands alongside portable `.xchat` migration packages.
+- Space reliability & worker isolation: added per-worker Git worktree isolation with file/task claims, merge, and cleanup; multi-bot arbitration, wake coalescing/debounce, duplicate output guardrails, persistent Space runtime state with restart recovery, and a sliding message navigation rail.
+- Steer, push replay & storage durability: added non-destructive turn/tool-boundary steer separated from hard interrupts, global push sequence replay (`afterSeq`) with idempotency keys for `Send` / `SendSpace` / `InterruptSpace`, and an atomic cross-entity transaction journal with startup consistency checks.
+- UI & Bot polish: restored Bot avatar pointer, poke, and antics interactions, refined Sender inputs, inline skill chips, folder badges, and collapsible long message blocks.
 
 ### 简体中文
 
-- 会话导入与导出：设置 › 导入与导出 按 Agent 分组展示会话，支持搜索、虚拟滚动勾选与懒加载预览。可将所选会话导出为自包含的 `.xchat` 迁移包，也可从包中勾选导入为新的本地会话，绝不覆盖已有 ID。目标机器未安装对应 Agent 时仍可导入查看；可选的“基于历史继续”会开启新的 Agent 会话并注入有界历史摘要，原工作目录在本机不存在时可在导入前映射到新目录。
+- 品牌升级为 **Vane**：焕新桌面端品牌、可换色纯色 Logo 标识与双语落地页，并将协作空间的工作目录选择交互与普通对话统一。
+- 本机多 Agent 原生会话导入与导出：重构「设置 › 导入与导出」为左侧 Agent 栏 + 右侧记录列表的左右分栏布局。支持直接扫描、预览并导入 **Claude Code、Codex、Pi、Oh My Pi、CodeBuddy、Qoder、Command Code、OpenCode、Gemini CLI、Grok、Antigravity** 共 11 个本机 Agent 的原生历史会话（支持切换目标 Agent 与工作目录映射）；支持直接导出回 **Claude Code、Codex、Pi、Oh My Pi、CodeBuddy、Qoder、Command Code** 原生会话并一键复制恢复命令，同时完整保留 `.xchat` 跨设备迁移包。
+- 协作空间隔离与稳定性：新增成员级 Git Worktree 隔离、文件/任务认领（claim）、合并与清理；加入多 Bot 仲裁、唤醒防抖合并、重复输出防护、协作空间运行态持久化与重启恢复，以及右侧滑动消息导轨。
+- 无损引导、推送补发与存储一致性：新增不中断当前上下文的回合/工具边界引导（steer），引入全局推送序列号与断线重放（`afterSeq`）、核心发送/打断接口幂等键，以及跨实体原子事务日志与启动一致性校验。
+- 界面与 Bot 交互打磨：恢复 Bot 头像交互/戳一戳与趣味动画，优化输入框、行内技能芯片、目录徽标及长消息折叠体验。
 
 ## 0.0.22
 
