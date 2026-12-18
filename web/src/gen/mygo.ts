@@ -144,6 +144,8 @@ export interface Bootstrap {
   mode: string;
   hostname?: string;
   home: string;
+  pushSeq?: number;
+  pushEpoch?: string;
   settings: Settings;
   agents: AgentInfo[];
   conversations: Meta[];
@@ -391,6 +393,8 @@ export interface PendingPermission {
 export interface Push {
   /** events | live | meta | removed | focus | settings | agent_update | term_out | term_exit | space_events | space_meta | space_live | space_done | space_session_removed | space_removed | editor_open | editor_sync | remote_status | schedule_update */
   kind: string;
+  seq?: number;
+  pushEpoch?: string;
   conversationId?: string;
   epoch?: string;
   revision?: number;
@@ -413,6 +417,18 @@ export interface Push {
   remoteStatus?: RemoteStatus;
   scheduleJob?: ScheduledJob;
   scheduleRemovedId?: string;
+}
+
+/**
+ * PushReplayResult is returned by ReplayPushes when a reconnecting client catches
+ * up from a global Push seq cursor.
+ */
+export interface PushReplayResult {
+  pushEpoch: string;
+  latestSeq: number;
+  oldestSeq: number;
+  truncated: boolean;
+  pushes: Push[];
 }
 
 /** RemoteEndpoint is one candidate network address a remote control client can reach this host through. */
@@ -641,6 +657,8 @@ export interface Space {
   autoAllow?: boolean;
   /** require user confirmation before Leader dispatches workers */
   approveDispatch?: boolean;
+  /** "" | "auto" | "isolated" | "shared" */
+  worktreeMode?: string;
   createdAt: number;
   updatedAt: number;
   pinned?: boolean;
@@ -772,6 +790,8 @@ export interface SpaceInput {
   memberOverrides?: Record<string, SpaceMemberOverride>;
   autoAllow?: boolean;
   approveDispatch?: boolean;
+  /** "" | "auto" | "isolated" | "shared" */
+  worktreeMode?: string;
 }
 
 /** SpaceMemberLive reports the live session state of one bot inside a space. */
@@ -795,6 +815,8 @@ export interface SpaceMemberLive {
   activeRunId?: string;
   /** stop requested; clicking again force-kills session */
   cancelling?: boolean;
+  worktreePath?: string;
+  worktreeBranch?: string;
 }
 
 /**
@@ -849,6 +871,22 @@ export interface SpaceQueuedTask {
   preview: string;
   dispatchedBy?: string;
   position: number;
+}
+
+/** SpaceResourceClaim represents a file or task-level claim held by a Space worker. */
+export interface SpaceResourceClaim {
+  id: string;
+  /** file | task */
+  kind: string;
+  /** normalized relative path or task key */
+  resource: string;
+  botId: string;
+  botName?: string;
+  runId?: string;
+  batchId?: string;
+  worktree?: string;
+  acquiredAt: number;
+  expiresAt: number;
 }
 
 /** SpaceResumeResult returns complete canonical items changed after a cursor. */
@@ -930,6 +968,33 @@ export type SpaceStorageState = "legacy" | "migrating" | "v2" | "failed";
 export interface SpaceToolDetail {
   toolCallId: string;
   data: Record<string, unknown>;
+}
+
+/** SpaceWorkerWorktree summarizes an isolated Git worktree allocated to a Space worker. */
+export interface SpaceWorkerWorktree {
+  botId: string;
+  botName: string;
+  path: string;
+  repo: string;
+  branch: string;
+  baseBranch: string;
+  commitCount: number;
+  files: WorktreeFileChange[];
+  hasChanges: boolean;
+  exists: boolean;
+}
+
+/**
+ * SteerResult reports how a steer request was delivered to an active session.
+ *   - "immediate": session was idle so the message started a normal turn.
+ *   - "in_turn": delivered mid-turn via an ACP steer extension without cancelling.
+ *   - "turn_boundary": queued for non-destructive tool/turn-boundary injection.
+ */
+export interface SteerResult {
+  /** immediate | in_turn | turn_boundary */
+  mode: string;
+  injected: boolean;
+  pendingCount?: number;
 }
 
 /** TermExit reports that a PTY terminal session exited. */
@@ -1106,6 +1171,8 @@ export const Host = {
    * one: `x-chat serve` updates by replacing the binary by hand.
    */
   checkUpdates: bind<[], void>("Host.CheckUpdates", () => []),
+  /** CleanupSpaceWorktrees removes one (botID != "") or all worker worktrees in one Space session. */
+  cleanupSpaceWorktrees: bind<[string, string, string, boolean], void>("Host.CleanupSpaceWorktrees", (id: string, sessionID: string, botID: string, force: boolean) => [id, sessionID, botID, force]),
   /** Connect makes sure the conversation has a live agent session. */
   connect: bind<[string], LiveState>("Host.Connect", (id: string) => [id]),
   /**
@@ -1189,12 +1256,19 @@ export const Host = {
    * The command's output streams in as agent_update pushes; CancelAgentInstall stops it.
    */
   installAgent: bind<[string, AgentUpdateChannel], AgentUpdateResult | null>("Host.InstallAgent", (agentID: string, channel: AgentUpdateChannel) => [agentID, channel]),
+  /** Interrupt explicitly cancels a running conversation turn and runs blocks next. */
+  interrupt: bind<[string, Record<string, unknown>[], string], void>("Host.Interrupt", (id: string, blocks: Record<string, unknown>[], idempotencyKey: string) => [id, blocks, idempotencyKey]),
   /**
    * InterruptSpace aborts the current orchestration, running bots, pending
    * dispatches and queued tasks in one space session, then immediately sends the
    * user's steering message as a high-priority override.
    */
-  interruptSpace: bind<[string, string, Record<string, unknown>[]], void>("Host.InterruptSpace", (id: string, sessionID: string, blocks: Record<string, unknown>[]) => [id, sessionID, blocks]),
+  interruptSpace: bind<[string, string, Record<string, unknown>[], string], void>("Host.InterruptSpace", (id: string, sessionID: string, blocks: Record<string, unknown>[], idempotencyKey: string) => [id, sessionID, blocks, idempotencyKey]),
+  /**
+   * InterruptSpaceQueuedTask moves a queued invoke to the front of a member's
+   * queue and explicitly cancels its active run so the task executes immediately.
+   */
+  interruptSpaceQueuedTask: bind<[string, string, string, string], void>("Host.InterruptSpaceQueuedTask", (id: string, sessionID: string, botID: string, runID: string) => [id, sessionID, botID, runID]),
   /** ListDir lists the subdirectories of path, for the folder picker. */
   listDir: bind<[string], DirListing>("Host.ListDir", (path: string) => [path]),
   /** ListScheduleRuns returns recent execution history records for a scheduled job. */
@@ -1204,6 +1278,11 @@ export const Host = {
   /** ListSkills returns local skills discovered in project and user skill directories. */
   listSkills: bind<[string], SkillInfo[]>("Host.ListSkills", (cwd: string) => [cwd]),
   listWorktrees: bind<[string], WorktreeInfo[]>("Host.ListWorktrees", (repoDir: string) => [repoDir]),
+  /**
+   * MergeSpaceWorktree merges one Space worker's isolated worktree branch back
+   * into the Space's base branch ("merge" or "squash") and optionally cleans up.
+   */
+  mergeSpaceWorktree: bind<[string, string, string, string, string, boolean], void>("Host.MergeSpaceWorktree", (id: string, sessionID: string, botID: string, strategy: string, commitMsg: string, cleanup: boolean) => [id, sessionID, botID, strategy, commitMsg, cleanup]),
   mergeWorktree: bind<[string, string, string, boolean], void>("Host.MergeWorktree", (id: string, strategy: string, commitMsg: string, cleanup: boolean) => [id, strategy, commitMsg, cleanup]),
   /** NewSpaceSession appends a fresh collaboration thread to a space. */
   newSpaceSession: bind<[string, string], SpaceSession>("Host.NewSpaceSession", (id: string, name: string) => [id, name]),
@@ -1247,6 +1326,8 @@ export const Host = {
    * reason is non-empty, sends it back to the Leader as steering feedback.
    */
   rejectSpaceDispatch: bind<[string, string, string, string], void>("Host.RejectSpaceDispatch", (id: string, sessionID: string, dispatchID: string, reason: string) => [id, sessionID, dispatchID, reason]),
+  /** ReleaseSpaceClaim manually releases a file or task claim by its claim ID. */
+  releaseSpaceClaim: bind<[string, string, string], void>("Host.ReleaseSpaceClaim", (id: string, sessionID: string, claimID: string) => [id, sessionID, claimID]),
   /** RemoteApprovePair approves an incoming remote device pairing request. */
   remoteApprovePair: bind<[string], void>("Host.RemoteApprovePair", (id: string) => [id]),
   /** RemoteCancelPair invalidates the active pairing code. */
@@ -1272,6 +1353,11 @@ export const Host = {
   rename: bind<[string, string], Meta>("Host.Rename", (id: string, title: string) => [id, title]),
   /** RenameSpaceSession renames one session of a space. */
   renameSpaceSession: bind<[string, string, string], void>("Host.RenameSpaceSession", (id: string, sessionID: string, name: string) => [id, sessionID, name]),
+  /**
+   * ReplayPushes replays missed global Push events strictly after afterSeq for
+   * clients reconnecting over Remote WS, HTTP, or desktop transports.
+   */
+  replayPushes: bind<[number, string], PushReplayResult>("Host.ReplayPushes", (afterSeq: number, pushEpoch: string) => [afterSeq, pushEpoch]),
   /** Respond answers a permission request; an empty optionID dismisses it. */
   respond: bind<[string, string, string], void>("Host.Respond", (id: string, requestID: string, optionID: string) => [id, requestID, optionID]),
   /**
@@ -1279,6 +1365,11 @@ export const Host = {
    * space session.
    */
   respondSpace: bind<[string, string, string, string, string], void>("Host.RespondSpace", (id: string, sessionID: string, botID: string, requestID: string, optionID: string) => [id, sessionID, botID, requestID, optionID]),
+  /**
+   * ResumeSpaceRuntime restores any persisted orchestration state (queues, pending
+   * dispatches, batches, handoffs) and pumps idle members with queued tasks.
+   */
+  resumeSpaceRuntime: bind<[string, string], number>("Host.ResumeSpaceRuntime", (id: string, sessionID: string) => [id, sessionID]),
   resumeSpaceStream: bind<[string, string, number], SpaceResumeResult>("Host.ResumeSpaceStream", (id: string, sessionID: string, afterSeq: number) => [id, sessionID, afterSeq]),
   /** Reveal shows a path in the file manager. */
   reveal: bind<[string], void>("Host.Reveal", (path: string) => [path]),
@@ -1292,24 +1383,44 @@ export const Host = {
   saveSettings: bind<[Settings], Settings>("Host.SaveSettings", (s: Settings) => [s]),
   /** SaveSpaceFiles saves edits to a space's SOUL.md and MEMORY.md. */
   saveSpaceFiles: bind<[string, string, string], SpaceFiles>("Host.SaveSpaceFiles", (id: string, soul: string, memory: string) => [id, soul, memory]),
-  /** Send sends the user's message. The reply streams in as push events. */
-  send: bind<[string, Record<string, unknown>[]], void>("Host.Send", (id: string, blocks: Record<string, unknown>[]) => [id, blocks]),
+  /**
+   * Send sends the user's message. The reply streams in as push events.
+   * Send appends a user message and starts a turn. When idempotencyKey is
+   * non-empty, duplicate or retried calls with the same key return the original
+   * outcome without duplicating the user_message or re-triggering the agent.
+   */
+  send: bind<[string, Record<string, unknown>[], string], void>("Host.Send", (id: string, blocks: Record<string, unknown>[], idempotencyKey: string) => [id, blocks, idempotencyKey]),
   /**
    * SendSpace sends a user message to one session of a space, routing to
-   * explicitly @-mentioned bots or the Lead Agent.
+   * explicitly @-mentioned bots or the Lead Agent. When idempotencyKey is
+   * non-empty, duplicate/retried calls with the same key are deduplicated.
    */
-  sendSpace: bind<[string, string, Record<string, unknown>[]], void>("Host.SendSpace", (id: string, sessionID: string, blocks: Record<string, unknown>[]) => [id, sessionID, blocks]),
+  sendSpace: bind<[string, string, Record<string, unknown>[], string], void>("Host.SendSpace", (id: string, sessionID: string, blocks: Record<string, unknown>[], idempotencyKey: string) => [id, sessionID, blocks, idempotencyKey]),
   /** SetConfig changes a session config option, such as the model. */
   setConfig: bind<[string, string, unknown], void>("Host.SetConfig", (id: string, configID: string, value: unknown) => [id, configID, value]),
   /** SetMode switches the session mode (e.g. plan mode). */
   setMode: bind<[string, string], void>("Host.SetMode", (id: string, modeID: string) => [id, modeID]),
   /** SetSpaceCwd binds, switches, or clears (empty string) a space's external working directory. */
   setSpaceCwd: bind<[string, string], Space>("Host.SetSpaceCwd", (id: string, cwd: string) => [id, cwd]),
+  /** SpaceClaims lists all active file and task claims in a Space session. */
+  spaceClaims: bind<[string, string], SpaceResourceClaim[]>("Host.SpaceClaims", (id: string, sessionID: string) => [id, sessionID]),
+  /** SpaceWorktrees lists all isolated Git worktrees allocated to Space workers in one session. */
+  spaceWorktrees: bind<[string, string], SpaceWorkerWorktree[]>("Host.SpaceWorktrees", (id: string, sessionID: string) => [id, sessionID]),
   /** StartBot wakes a bot in a fresh conversation and immediately sends its prompt with SOUL + MEMORY. */
   startBot: bind<[string, string], Meta>("Host.StartBot", (botID: string, promptOverride: string) => [botID, promptOverride]),
   /**
+   * Steer injects guidance into a running conversation at the earliest in-turn or
+   * turn boundary without cancelling the active turn.
+   */
+  steer: bind<[string, Record<string, unknown>[], string], SteerResult>("Host.Steer", (id: string, blocks: Record<string, unknown>[], idempotencyKey: string) => [id, blocks, idempotencyKey]),
+  /**
+   * SteerSpace delivers non-destructive turn-boundary steering guidance to active
+   * Space target bots without cancelling running turns.
+   */
+  steerSpace: bind<[string, string, Record<string, unknown>[], string], SteerResult>("Host.SteerSpace", (id: string, sessionID: string, blocks: Record<string, unknown>[], idempotencyKey: string) => [id, sessionID, blocks, idempotencyKey]),
+  /**
    * SteerSpaceQueuedTask moves a queued invoke to the front of a member's queue
-   * and interrupts its current run so the queued task executes immediately.
+   * and registers turn/tool-boundary steer without cancelling its active run.
    */
   steerSpaceQueuedTask: bind<[string, string, string, string], void>("Host.SteerSpaceQueuedTask", (id: string, sessionID: string, botID: string, runID: string) => [id, sessionID, botID, runID]),
   /**
