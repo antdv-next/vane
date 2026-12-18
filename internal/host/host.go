@@ -74,6 +74,10 @@ type Host struct {
 	lives   map[string]*live
 	sending map[string]bool
 
+	// Btw (旁聊) threads live only in memory (see btw.go).
+	btwMu       sync.Mutex
+	btwByParent map[string]string
+
 	spaceDeleteMu sync.Mutex
 	spaceMu       sync.Mutex
 	spaceRuntimes map[string]*spaceRuntime
@@ -174,6 +178,9 @@ func (h *Host) listPendingPermissions() []PendingPermission {
 		if !ok {
 			continue
 		}
+		if m.Ephemeral {
+			continue
+		}
 		scope := "chat"
 		if m.BotID != "" {
 			scope = "bot"
@@ -241,7 +248,7 @@ func (h *Host) listPendingPermissions() []PendingPermission {
 				agentID = sp.LeaderAgentID
 			} else if b, bok := h.botByID(item.botID); bok {
 				botName = b.Name
-				agentID = b.AgentID
+				agentID = effectiveSpaceMemberAgentID(sp, b)
 			}
 			if a, aok := h.agent(agentID); aok {
 				agentName = a.Name
@@ -739,6 +746,7 @@ func (h *Host) recycleAgentSessions(changed map[string]bool) {
 	}
 	h.liveMu.Lock()
 	var closeIDs []string
+	var ephemeralIDs []string
 	for id, l := range h.lives {
 		if l == nil || l.state.Status == "running" || l.connecting != nil {
 			continue
@@ -746,6 +754,9 @@ func (h *Host) recycleAgentSessions(changed map[string]bool) {
 		if h.store != nil {
 			if m, ok := h.store.meta(id); ok && changed[m.AgentID] {
 				closeIDs = append(closeIDs, id)
+				if m.Ephemeral {
+					ephemeralIDs = append(ephemeralIDs, id)
+				}
 				delete(h.lives, id)
 			}
 		}
@@ -762,6 +773,14 @@ func (h *Host) recycleAgentSessions(changed map[string]bool) {
 				cancel()
 			}
 			h.pushLive(id)
+		}
+		// Closing a btw session tears down (and deletes) the agent's forked
+		// session on disk, so drop the stale AcpSessionID; the next turn will
+		// re-fork cleanly from the parent under the updated agent settings.
+		for _, id := range ephemeralIDs {
+			if updated, ok := h.store.update(id, func(mm *Meta) { mm.AcpSessionID = "" }); ok {
+				h.pushMeta(updated)
+			}
 		}
 	}
 	if h.spaces != nil {
@@ -1104,6 +1123,28 @@ func (h *Host) open(ctx context.Context, m Meta) (LiveState, string, error) {
 		"cwd":       sessionCwd,
 		"autoAllow": h.effectiveAutoAllow(m),
 	}
+	if m.Ephemeral {
+		// A btw session must not run tools: Claude disables its built-ins via
+		// _meta (in the sidecar), and every agent also auto-rejects permission
+		// requests instead of waiting for (or silently allowing) one.
+		params["autoDeny"] = true
+		params["btw"] = true
+		// Always pass forkFrom when the parent has a persisted ACP session:
+		// on first connect it creates the fork, and on reconnect after an
+		// unexpected teardown it lets the sidecar re-fork instead of falling
+		// back to an empty context-less session.
+		parentID := m.BtwParentID
+		source := ""
+		if parentID != "" {
+			source = h.btwForkSource(parentID)
+		}
+		if m.AcpSessionID == "" && source == "" {
+			return LiveState{}, "", errors.New("当前对话还没有可 fork 的会话")
+		}
+		if source != "" {
+			params["forkFrom"] = source
+		}
+	}
 	if m.AcpSessionID != "" {
 		params["resumeId"] = m.AcpSessionID
 	}
@@ -1290,6 +1331,13 @@ func (h *Host) send(ctx context.Context, id string, blocks []Block) error {
 	blocks, usedHandoff := h.injectHandoffContextIfNeeded(m, blocks)
 	blocks, usedFork := h.injectForkContextIfNeeded(m, blocks)
 	blocks, usedImport := h.injectImportContextIfNeeded(m, blocks)
+	// Btw adds its short standing note only to the copy sent to the agent; the
+	// ephemeral transcript keeps the user's own blocks. Full context comes from
+	// forking the parent ACP session, not from a summary.
+	wireBlocks := blocks
+	if m.Ephemeral {
+		wireBlocks = btwWireBlocks(m, blocks)
+	}
 	text := ""
 	for _, b := range blocks {
 		if b["type"] == "text" {
@@ -1351,13 +1399,15 @@ func (h *Host) send(ctx context.Context, id string, blocks []Block) error {
 	l.state.TurnStartedAt = now()
 	h.liveMu.Unlock()
 	if sid != "" {
-		h.store.update(id, func(mm *Meta) { mm.AcpSessionID = sid })
+		if updated, ok := h.store.update(id, func(mm *Meta) { mm.AcpSessionID = sid }); ok {
+			h.pushMeta(updated)
+		}
 	}
 	h.pushLive(id)
 
 	sc, err := h.sidecar()
 	if err == nil {
-		err = sc.call(ctx, "prompt", map[string]any{"key": id, "blocks": blocks}, nil)
+		err = sc.call(ctx, "prompt", map[string]any{"key": id, "blocks": wireBlocks}, nil)
 	}
 	if err != nil {
 		h.finishTurn(id, Event{"type": "turn_end", "stopReason": "error", "error": err.Error()})
@@ -1492,6 +1542,10 @@ func (h *Host) agentEvents(id string, events []Event) {
 		keep = append(keep, e)
 	}
 	h.liveMu.Unlock()
+	ephemeral := false
+	if m, ok := h.store.meta(id); ok {
+		ephemeral = m.Ephemeral
+	}
 	if len(keep) > 0 {
 		h.emit(id, keep...)
 		settled := map[string]bool{}
@@ -1504,6 +1558,9 @@ func (h *Host) agentEvents(id string, events []Event) {
 		}
 		for _, ev := range keep {
 			if t, _ := ev["type"].(string); t == "permission_request" {
+				if ephemeral {
+					continue
+				}
 				rid, _ := ev["requestId"].(string)
 				if resolved, _ := ev["resolved"].(bool); !resolved && !settled[rid] {
 					detail := ""
@@ -1547,7 +1604,7 @@ func (h *Host) agentEvents(id string, events []Event) {
 			turnEnd["scheduled"] = true
 		}
 		h.finishTurn(id, turnEnd)
-		if h.remote != nil && !wasScheduled {
+		if h.remote != nil && !wasScheduled && !ephemeral {
 			reason, _ := turnEnd["stopReason"].(string)
 			errMsg, _ := turnEnd["error"].(string)
 			if reason == "end_turn" || reason == "error" || reason == "max_tokens" || reason == "refusal" || errMsg != "" {
@@ -1642,7 +1699,13 @@ func (h *Host) remove(id string) {
 		h.scheduler.onSessionClosed(id, "对话已删除")
 	}
 	h.store.remove(id)
+	children := h.btwChildren(id)
+	h.btwForget(id)
 	h.opts.Push(Push{Kind: "removed", ConversationID: id})
+	// Removing a main conversation discards the temporary side chat with it.
+	for _, child := range children {
+		h.remove(child)
+	}
 }
 
 // ------------------------------------------------------------- utilities

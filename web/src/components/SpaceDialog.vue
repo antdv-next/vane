@@ -771,7 +771,7 @@ function submit() {
                     class="mx-2 min-w-0 px-2 py-1.5 rounded-[8px] border-0 flex items-center gap-2 text-left cursor-pointer transition-colors duration-120 bg-transparent hover:bg-hover"
                     @click="toggleMember(b.id)"
                   >
-                    <span class="w-[22px] h-[22px] rounded-[6px] bg-surface border border-solid border-line grid place-items-center flex-none">
+                    <span class="w-[22px] h-[22px] grid place-items-center flex-none">
                       <BotAvatar :avatar="b.avatar" :name="b.name" :size="18" :halo="false" />
                     </span>
                     <span class="min-w-0 flex-1 flex flex-col">
@@ -807,7 +807,7 @@ function submit() {
                 :class="activeTab === 'bot' && memberDetailId === b.id ? 'bg-modal text-ink shadow-card' : 'bg-transparent hover:bg-hover'"
                 @click="selectMemberDetail(b)"
               >
-                <span class="w-[24px] h-[24px] rounded-[6px] bg-surface border border-solid border-line grid place-items-center flex-none">
+                <span class="w-[24px] h-[24px] grid place-items-center flex-none">
                   <BotAvatar :avatar="b.avatar" :name="b.name" :size="20" :halo="false" />
                 </span>
                 <span class="min-w-0 flex-1 flex flex-col">
@@ -913,7 +913,7 @@ function submit() {
                   <div class="flex items-center justify-between gap-2">
                     <label class="text-[12px] fw-580 text-ink">
                       工作目录
-                      <span class="ml-1 text-[11px] fw-400 text-ink-3">可选 · 绑定后类似于项目工作区</span>
+                      <span class="ml-1 text-[11px] fw-400 text-ink-3">可选 · 绑定后作为工作目录使用</span>
                     </label>
                   </div>
                   <div
@@ -945,7 +945,7 @@ function submit() {
                         v-if="cwd"
                         type="button"
                         class="h-[24px] px-2 rounded-[6px] border border-solid border-transparent bg-transparent text-[11.5px] text-ink-3 cursor-pointer transition-colors hover:bg-hover hover:text-ink"
-                        title="解除项目目录绑定，恢复使用空间独立工作区"
+                        title="解除工作目录绑定，恢复使用空间独立工作区"
                         @click="clearCwd"
                       >
                         清除
@@ -971,7 +971,7 @@ function submit() {
                     </button>
                   </div>
                   <div class="text-[11px] text-ink-3 leading-[1.5]">
-                    空间章程、共享记忆与聊天记录始终由 x-chat 独立托管，不会写入绑定的项目目录。
+                    空间章程、共享记忆与聊天记录始终由 x-chat 独立托管，不会写入绑定的工作目录。
                     <span v-if="isEdit && cwd.trim() !== originalCwd" class="text-warn">
                       保存后，空间成员将在下次发言时切换到新工作目录。
                     </span>
@@ -1020,7 +1020,7 @@ function submit() {
                     "
                     @click="toggleMember(b.id)"
                   >
-                    <span class="w-[26px] h-[26px] rounded-[7px] bg-modal border border-solid border-line grid place-items-center flex-none">
+                    <span class="w-[26px] h-[26px] grid place-items-center flex-none">
                       <BotAvatar :avatar="b.avatar" :name="b.name" :size="22" :halo="false" />
                     </span>
                     <span class="min-w-0 flex-1 flex flex-col">
@@ -1121,7 +1121,7 @@ function submit() {
                     <Tooltip title="点击定制超管形象" :mouse-enter-delay="0.35">
                       <button
                         type="button"
-                        class="relative w-[56px] h-[56px] rounded-[14px] border border-solid border-line bg-hover/40 inline-flex items-center justify-center cursor-pointer overflow-visible p-0 transition-transform duration-150 hover:scale-[1.03]"
+                        class="relative w-[56px] h-[56px] border-0 bg-transparent inline-flex items-center justify-center cursor-pointer overflow-visible p-0 transition-transform duration-150 hover:scale-[1.03]"
                         aria-label="定制超管头像"
                       >
                         <BotAvatar
@@ -1272,7 +1272,7 @@ function submit() {
                     "
                     @click="setLeadBot(b.id)"
                   >
-                    <span class="w-[26px] h-[26px] rounded-[7px] bg-modal border border-solid border-line grid place-items-center flex-none">
+                    <span class="w-[26px] h-[26px] grid place-items-center flex-none">
                       <BotAvatar :avatar="b.avatar" :name="b.name" :size="22" :halo="false" />
                     </span>
                     <div class="min-w-0 flex-1">
@@ -1334,7 +1334,7 @@ function submit() {
             <template v-else-if="activeTab === 'bot'">
               <div v-if="detailBot" class="flex flex-col gap-3.5">
                 <div class="flex items-center gap-3 min-w-0">
-                  <span class="w-[46px] h-[46px] rounded-[12px] bg-hover border border-solid border-line grid place-items-center flex-none">
+                  <span class="w-[46px] h-[46px] grid place-items-center flex-none">
                     <BotAvatar :avatar="detailBot.avatar" :name="detailBot.name" :size="38" :halo="false" />
                   </span>
                   <div class="min-w-0 flex-1">

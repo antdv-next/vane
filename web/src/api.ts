@@ -102,6 +102,10 @@ export const api = {
   probeModels: (agentId: string, cwd: string) => call<ConfigOption[]>("ProbeModels", agentId, cwd),
   refreshModels: (agentId: string, cwd: string) => call<ConfigOption[]>("RefreshModels", agentId, cwd),
   create: (agentId: string, cwd: string) => call<Meta>("Create", agentId, cwd),
+  /** Returns the in-memory-only btw (旁聊) thread attached to a conversation. */
+  btwOpen: (parentId: string) => call<Meta>("BtwOpen", parentId),
+  /** Discards a btw thread and its agent session (never persisted). */
+  btwClose: (id: string) => call<void>("BtwClose", id),
   createWorktree: (agentId: string, repoDir: string, baseBranch = "", branchName = "", detach = false) =>
     call<Meta>("CreateWorktree", agentId, repoDir, baseBranch, branchName, detach),
   attachWorktree: (agentId: string, wtPath: string) => call<Meta>("AttachWorktree", agentId, wtPath),

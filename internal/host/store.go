@@ -33,7 +33,9 @@ type store struct {
 	epoch     string
 	revisions map[string]uint64
 	/** Conversations deleted here, so a merge with the file doesn't bring them back. */
-	gone            map[string]bool
+	gone map[string]bool
+	/** Btw threads: present in metas/events while the host runs, but never persisted. */
+	ephemeral       map[string]bool
 	timer           *time.Timer
 	timerGeneration uint64
 }
@@ -61,6 +63,7 @@ func openStore(dir string) (*store, error) {
 		epoch:     newID(),
 		revisions: map[string]uint64{},
 		gone:      map[string]bool{},
+		ephemeral: map[string]bool{},
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "index.json"))
 	if err == nil {
@@ -152,6 +155,9 @@ func (s *store) list() []Meta {
 	defer s.mu.Unlock()
 	out := make([]Meta, 0, len(s.metas))
 	for _, m := range s.metas {
+		if s.ephemeral[m.ID] {
+			continue
+		}
 		out = append(out, *m)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt > out[j].UpdatedAt })
@@ -177,6 +183,9 @@ func (s *store) update(id string, fn func(m *Meta)) (Meta, bool) {
 		return Meta{}, false
 	}
 	fn(m)
+	if s.ephemeral[id] {
+		return *m, true
+	}
 	s.dirty[indexKey] = true
 	s.schedule(flushDelay)
 	return *m, true
@@ -218,7 +227,37 @@ func (s *store) createWithEvents(m Meta, events []Event) {
 	s.schedule(flushDelay)
 }
 
+// createEphemeral adds a conversation that only exists in memory. It never
+// touches index.json or conversations/, is not returned by list(), and is not
+// bounded by the transcript LRU (its tab may stay open indefinitely).
+func (s *store) createEphemeral(m Meta) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cp := m
+	s.metas[m.ID] = &cp
+	s.events[m.ID] = []Event{}
+	s.ephemeral[m.ID] = true
+	delete(s.streams, m.ID)
+	s.touchEventLocked(m.ID)
+}
+
 func (s *store) remove(id string) {
+	s.mu.Lock()
+	ephemeral := s.ephemeral[id]
+	s.mu.Unlock()
+	if ephemeral {
+		s.mu.Lock()
+		delete(s.metas, id)
+		delete(s.events, id)
+		delete(s.streams, id)
+		delete(s.streaming, id)
+		delete(s.revisions, id)
+		delete(s.ephemeral, id)
+		delete(s.dirty, id)
+		s.dropEventOrderLocked(id)
+		s.mu.Unlock()
+		return
+	}
 	s.flushMu.Lock()
 	defer s.flushMu.Unlock()
 	s.mu.Lock()
@@ -261,6 +300,10 @@ func (s *store) evictEventsLocked() {
 	kept := s.evOrder[:0]
 	for _, id := range s.evOrder {
 		if _, ok := s.events[id]; !ok {
+			continue
+		}
+		if s.ephemeral[id] {
+			kept = append(kept, id)
 			continue
 		}
 		if len(s.events) > limit && !s.dirty[id] && !s.streaming[id] && !s.flushing[id] {
@@ -367,6 +410,9 @@ func (s *store) append(id string, events ...Event) uint64 {
 	}
 	s.events[id] = ev
 	s.revisions[id]++
+	if s.ephemeral[id] {
+		return s.revisions[id]
+	}
 	s.dirty[id] = true
 	s.schedule(flushDelay)
 	return s.revisions[id]
@@ -409,6 +455,9 @@ func (s *store) flushPending(generation uint64) {
 			needIndex = true
 			continue
 		}
+		if s.ephemeral[id] {
+			continue
+		}
 		ev := s.materializeForFlushLocked(id)
 		snaps[id] = flushSnapshot{events: append([]Event(nil), ev...)}
 		s.flushing[id] = true
@@ -419,6 +468,9 @@ func (s *store) flushPending(generation uint64) {
 		s.mergeDiskIndexLocked()
 		indexList = make([]*Meta, 0, len(s.metas))
 		for _, m := range s.metas {
+			if s.ephemeral[m.ID] {
+				continue
+			}
 			cp := *m
 			indexList = append(indexList, &cp)
 		}

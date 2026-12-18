@@ -9,8 +9,7 @@ import {
   openSingletonTab,
   openTerminalTab,
   resetWorkspaceTabsForTest,
-  selectPanelTab,
-  syncFileTabsWithEditor,
+  showFilesTab,
   updateTerminalTabMeta,
   workspaceTabs,
 } from "./workspaceTabs";
@@ -54,6 +53,34 @@ describe("workspaceTabs", () => {
     expect(workspaceTabs.activeId).toBe(filesTab.id);
   });
 
+  it("keeps notifications as a reusable singleton module visible in every nav mode", () => {
+    const blankId = workspaceTabs.activeId;
+    const notif = openSingletonTab("notifications", blankId);
+    expect(workspaceTabs.tabs.map((t) => t.kind)).toEqual(["notifications"]);
+    expect(workspaceTabs.activeId).toBe(notif.id);
+
+    const newTab = openNewTab();
+    const reused = openSingletonTab("notifications", newTab.id);
+    expect(reused.id).toBe(notif.id);
+    expect(workspaceTabs.tabs.map((t) => t.kind)).toEqual(["notifications"]);
+    expect(workspaceTabs.activeId).toBe(notif.id);
+
+    for (const mode of ["chat", "bot", "space"] as const) {
+      expect(getVisiblePanelTabs(mode).map((t) => t.kind)).toContain("notifications");
+    }
+  });
+
+  it("keeps btw as a chat-only singleton module", () => {
+    const blankId = workspaceTabs.activeId;
+    const btw = openSingletonTab("btw", blankId);
+    expect(workspaceTabs.tabs.map((t) => t.kind)).toEqual(["btw"]);
+    expect(workspaceTabs.activeId).toBe(btw.id);
+    expect(openSingletonTab("btw").id).toBe(btw.id);
+    expect(getVisiblePanelTabs("chat").map((t) => t.kind)).toContain("btw");
+    expect(getVisiblePanelTabs("bot").map((t) => t.kind)).not.toContain("btw");
+    expect(getVisiblePanelTabs("space").map((t) => t.kind)).not.toContain("btw");
+  });
+
   it("does not stack duplicate new tabs when clicking + while already on a new tab", () => {
     const initial = workspaceTabs.tabs[0];
     const seqBefore = workspaceTabs.newTabFocusSeq;
@@ -80,35 +107,14 @@ describe("workspaceTabs", () => {
     expect(workspaceTabs.tabs[0].termExited).toBe(true);
   });
 
-  it("synchronizes docked file tabs in-place for open, preview replacement, rename, delete, and mode switch", () => {
-    // Open first file from blank new tab -> replaces new tab
-    syncFileTabsWithEditor(["src/a.ts"], "src/a.ts", {
-      activateActive: true,
-      replaceActiveNewTab: true,
-    });
-    expect(workspaceTabs.tabs.map((t) => `${t.kind}:${t.filePath}`)).toEqual(["file:src/a.ts"]);
-
-    // Preview replacement (single removed + single added) swaps in-place
-    const tabIdBefore = workspaceTabs.tabs[0].id;
-    syncFileTabsWithEditor(["src/b.ts"], "src/b.ts", { activateActive: true });
-    expect(workspaceTabs.tabs[0].id).toBe(tabIdBefore);
-    expect(workspaceTabs.tabs[0].filePath).toBe("src/b.ts");
-
-    // Open second file + keep tools alongside
-    openSingletonTab("files");
-    syncFileTabsWithEditor(["src/b.ts", "src/c.ts"], "src/c.ts", { activateActive: true });
-    expect(workspaceTabs.tabs.map((t) => `${t.kind}:${t.filePath ?? ""}`)).toEqual([
-      "file:src/b.ts",
-      "files:",
-      "file:src/c.ts",
-    ]);
-    expect(getActivePanelTab()?.filePath).toBe("src/c.ts");
-
-    // Switching to floating mode clears file tabs while keeping tool tabs
-    selectPanelTab(workspaceTabs.tabs[2].id);
-    syncFileTabsWithEditor([], null);
+  it("shows the Files module in place of a blank new tab without adding document tabs", () => {
+    showFilesTab();
     expect(workspaceTabs.tabs.map((t) => t.kind)).toEqual(["files"]);
     expect(getActivePanelTab()?.kind).toBe("files");
+
+    // Re-showing it is a no-op and never adds per-file tabs.
+    showFilesTab();
+    expect(workspaceTabs.tabs.map((t) => t.kind)).toEqual(["files"]);
   });
 
   it("ensures at least one visible tab when stored or remaining tabs belong to another mode", () => {

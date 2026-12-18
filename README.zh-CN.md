@@ -28,8 +28,8 @@
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3>🧭 按项目聚合 · 多 Agent 同屏并行</h3>
-      <p>会话按本地项目目录分组，支持多个 ACP Agent 同时协作。支持对话中途热切换 Agent、斜杠命令、模型与深度思考档位切换、图片附件，以及通过 <code>session/load</code> 恢复本地历史会话。</p>
+      <h3>🧭 按工作目录聚合 · 多 Agent 同屏并行</h3>
+      <p>会话按本地工作目录分组，支持多个 ACP Agent 同时协作。支持对话中途热切换 Agent、斜杠命令、模型与深度思考档位切换、图片附件，以及通过 <code>session/load</code> 恢复本地历史会话。</p>
     </td>
     <td width="50%" valign="top">
       <h3>🔍 结构化操作链 · 行级内联 Diff</h3>
@@ -86,9 +86,9 @@
         <sub><strong>实时权限控制</strong> — 工具审批条直接浮现在输入台上方。</sub>
       </td>
       <td width="50%" align="center">
-        <img src="docs/screenshots/workspace-dark.png" alt="项目侧栏、对话与 CodeMirror 6 编辑器并排" width="100%" />
+        <img src="docs/screenshots/workspace-dark.png" alt="工作目录侧栏、对话与 CodeMirror 6 编辑器并排" width="100%" />
         <br />
-        <sub><strong>集成代码工作区</strong> — 项目侧栏、对话与 CodeMirror 6 编辑器三栏并排协作。</sub>
+        <sub><strong>集成代码工作区</strong> — 工作目录侧栏、对话与 CodeMirror 6 编辑器三栏并排协作。</sub>
       </td>
     </tr>
   </table>

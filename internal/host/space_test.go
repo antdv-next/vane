@@ -1645,13 +1645,13 @@ func TestSpacePromptDirectoryBoundaries(t *testing.T) {
 	boundSp.Cwd = "/tmp/projects/my-app"
 	boundHashes := computeSpacePromptHashes(boundSp, sf, bf, false, false)
 	boundPrompt := buildSpaceMemberPrompt(boundSp, member, sf, bf, SpaceMemberState{}, boundHashes, true, "", "dispatch", "修 bug")
-	if !strings.Contains(boundPrompt, "当前执行工作目录（已绑定项目目录）: /tmp/projects/my-app") {
+	if !strings.Contains(boundPrompt, "当前执行工作目录（已绑定）: /tmp/projects/my-app") {
 		t.Fatalf("bound prompt missing bound project dir:\n%s", boundPrompt)
 	}
 	if !strings.Contains(boundPrompt, "空间元数据目录（章程/记忆）: /tmp/spaces/sp-1") {
 		t.Fatalf("bound prompt missing metadata dir:\n%s", boundPrompt)
 	}
-	if !strings.Contains(boundPrompt, "不要随意在项目根目录新建 `outputs/`") {
+	if !strings.Contains(boundPrompt, "不要随意在工作目录根目录新建 `outputs/`") {
 		t.Fatalf("bound prompt missing anti-pollution guard:\n%s", boundPrompt)
 	}
 	if unboundHashes.rulesHash == boundHashes.rulesHash {
@@ -1706,14 +1706,14 @@ func TestSpaceCwdMigrationUsesConsistentSnapshot(t *testing.T) {
 			if openCwd != project {
 				t.Errorf("agent cwd = %q, want %q", openCwd, project)
 			}
-			if !strings.Contains(prompt, "当前执行工作目录（已绑定项目目录）: "+project+"\n") {
+			if !strings.Contains(prompt, "当前执行工作目录（已绑定）: "+project+"\n") {
 				t.Error("first prompt does not describe the normalized working directory")
 			}
 			roster, err := os.ReadFile(filepath.Join(sp.Dir, "ROSTER.md"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(string(roster), "绑定工作目录（项目目录）：`"+project+"`") {
+			if !strings.Contains(string(roster), "绑定工作目录：`"+project+"`") {
 				t.Error("ROSTER does not describe the normalized working directory")
 			}
 			state := h.spaces.memberState(sp.ID, sp.ActiveSessionID, "bot-lead")

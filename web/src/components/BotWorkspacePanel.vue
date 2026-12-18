@@ -1081,7 +1081,7 @@ const PERMISSION_SEGMENTS: { key: AutoAllowChoice; label: string; icon: string }
           @click="enterBot(b.id)"
         >
           <div class="relative flex-none">
-            <span class="w-[34px] h-[34px] rounded-[9px] bg-surface border border-solid border-line grid place-items-center">
+            <span class="w-[34px] h-[34px] grid place-items-center">
               <BotAvatar
                 :avatar="b.avatar"
                 :name="b.name"
@@ -1357,7 +1357,7 @@ const PERMISSION_SEGMENTS: { key: AutoAllowChoice; label: string; icon: string }
           <textarea
             v-model="activeDocText"
             class="flex-1 min-h-0 w-full px-4 py-3 border-0 bg-transparent text-ink font-mono text-[12px] leading-[1.65] outline-none resize-none select-text"
-            :placeholder="activeDoc === 'soul' ? '定义 Bot 的角色、职责与行为边界…' : '记录跨会话沉淀的项目路径、偏好与结论…'"
+            :placeholder="activeDoc === 'soul' ? '定义 Bot 的角色、职责与行为边界…' : '记录跨会话沉淀的工作目录路径、偏好与结论…'"
             @keydown="onDocKeydown"
           />
           <div class="flex-none h-[32px] px-4 border-0 border-t border-solid border-line flex items-center justify-between text-[11px] text-ink-3">
@@ -1471,7 +1471,7 @@ const PERMISSION_SEGMENTS: { key: AutoAllowChoice; label: string; icon: string }
               <Tooltip title="点击定制头像或上传图片" :mouse-enter-delay="0.35">
                 <button
                   type="button"
-                  class="relative group/ava w-[52px] h-[52px] rounded-[14px] border border-solid border-line bg-surface shadow-card grid place-items-center cursor-pointer transition-all hover:border-line-strong hover:scale-[1.02]"
+                  class="relative group/ava w-[52px] h-[52px] border-0 bg-transparent p-0 grid place-items-center cursor-pointer transition-all hover:scale-[1.02]"
                 >
                   <BotAvatar
                     ref="previewAvatarRef"

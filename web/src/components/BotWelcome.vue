@@ -7,16 +7,11 @@ import { effortTierOf, resolveModelLabel, resolveThoughtLabel } from "../modelOp
 import { hasTrafficLights, isMac, openBotChat, openBotPanel, openBots, probeModels, store } from "../store";
 import type { Bot } from "../types";
 import BotAvatar from "./BotAvatar.vue";
+import BotPlayground from "./BotPlayground.vue";
 import ProviderIcon from "./ProviderIcon.vue";
 import WindowControls from "./WindowControls.vue";
 
 const bots = computed(() => store.settings?.bots ?? []);
-
-const HERO_MASCOTS = [
-  { key: "capsule", avatar: "aora:c=dot&f=capsule", name: "胶囊眼" },
-  { key: "cute", avatar: "aora:c=dot&f=cute", name: "可爱豆眼" },
-  { key: "bigmouth", avatar: "aora:c=dot&f=bigmouth", name: "大嘴" },
-] as const;
 
 watch(
   () => bots.value.map((b) => b.agentId).join(","),
@@ -77,31 +72,10 @@ async function chatWith(botId: string) {
     </header>
 
     <div class="flex-1 min-h-0 flex px-4 sm:px-6 pb-12">
-      <div class="m-auto max-h-full min-h-0 max-w-[520px] w-full flex flex-col items-center gap-7 animate-xc-bubble-in">
-        <!-- Centered Hero with Fixed Dot Mascot Deck -->
-        <div class="flex-none flex flex-col items-center text-center gap-3">
-          <div
-            class="xc-space-avatar-deck is-stacked cursor-pointer"
-            :style="{ '--fan-count': HERO_MASCOTS.length }"
-            @click="bots.length > 0 ? openBotPanel({ picker: true }) : openBots()"
-          >
-            <div
-              v-for="(m, mi) in HERO_MASCOTS"
-              :key="m.key"
-              class="xc-space-avatar-card w-[60px] h-[60px] rounded-[16px] border border-solid border-line-strong bg-modal grid place-items-center shadow-card select-none"
-              :style="{ '--fan-index': mi }"
-            >
-              <BotAvatar
-                :avatar="m.avatar"
-                :name="m.name"
-                :size="48"
-                state="idle"
-                animated
-                interactive
-                :halo="false"
-              />
-            </div>
-          </div>
+      <div class="m-auto max-h-full min-h-0 max-w-[520px] w-full flex flex-col items-center gap-5 animate-xc-bubble-in">
+        <!-- Interactive Hero: varied Bot mascots rain down, pile up, and can be dragged / thrown -->
+        <div class="flex-none w-full flex flex-col items-center text-center gap-3">
+          <BotPlayground :bots="bots" @select="chatWith" />
 
           <div class="flex flex-col items-center gap-1">
             <h1 class="m-0 text-[18px] font-semibold tracking-[-0.02em] text-ink">AI Bots</h1>
@@ -139,7 +113,7 @@ async function chatWith(botId: string) {
               @click="chatWith(b.id)"
               @keydown.enter.prevent="chatWith(b.id)"
             >
-              <div class="w-[38px] h-[38px] rounded-[11px] bg-modal border border-solid border-line grid place-items-center flex-none">
+              <div class="w-[38px] h-[38px] grid place-items-center flex-none">
                 <BotAvatar :avatar="b.avatar" :name="b.name" :size="32" state="happy" interactive :halo="false" />
               </div>
 

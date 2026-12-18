@@ -653,6 +653,12 @@ type Meta struct {
 	Status string `json:"status"`
 	// Pending is how many permission requests wait on the user.
 	Pending int `json:"pending,omitempty"`
+	// Ephemeral marks a btw (旁聊) thread: its meta and transcript live only in
+	// memory. It is never written to index.json / conversations/, never listed
+	// in Bootstrap, and disappears when its tab closes or the host exits.
+	Ephemeral bool `json:"ephemeral,omitempty"`
+	// BtwParentID is the main conversation an ephemeral btw thread belongs to.
+	BtwParentID string `json:"btwParentId,omitempty"`
 }
 
 // Conversation is a conversation with its transcript and live state.
@@ -707,6 +713,9 @@ type Capabilities struct {
 	Image           bool `json:"image"`
 	Audio           bool `json:"audio"`
 	EmbeddedContext bool `json:"embeddedContext"`
+	// Fork is ACP `session/fork`: a fresh session copied from an existing
+	// session's full history. Only fork-capable agents offer btw (旁聊).
+	Fork bool `json:"fork"`
 }
 
 type Modes struct {

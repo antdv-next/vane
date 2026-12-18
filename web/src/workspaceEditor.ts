@@ -2,6 +2,7 @@ import { computed, reactive, ref } from "vue";
 import { api, inApp } from "./api";
 import type { RichPreviewKind } from "./components/FilePreview.vue";
 import type { EditorOpenRequest, WorkspaceFileInfo } from "./types";
+import { showFilesTab } from "./workspaceTabs";
 
 export type FileViewerMode = "docked" | "floating";
 
@@ -400,6 +401,11 @@ export function openEditorFile(cwd: string, relPath: string, opts: OpenEditorOpt
     return;
   }
   openEditorFileLocal(cwd, relPath, opts);
+  if (!isDetachedEditorWindow && editorDisplayMode.value === "docked") {
+    // Docked previews live inside the Files module instead of opening their
+    // own top-level tab, so make sure that module is the active one.
+    showFilesTab();
+  }
 }
 
 export function handleIncomingEditorOpen(req: EditorOpenRequest) {

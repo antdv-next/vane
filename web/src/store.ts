@@ -22,7 +22,7 @@ import {
   workspaceEditor,
   type FileViewerMode,
 } from "./workspaceEditor";
-import { openSingletonTab, syncFileTabsWithEditor, workspaceTabs } from "./workspaceTabs";
+import { openSingletonTab, showFilesTab, workspaceTabs } from "./workspaceTabs";
 import { initNotifications, notifyNeedYou, notifySpaceNeedYou, notifySpaceRunDone, notifyTurnDone } from "./notify";
 import {
   findModelOption,
@@ -79,7 +79,7 @@ export interface QueuedMessage {
 const idleLive = (): LiveState => ({
   status: "idle",
   agentInfo: null,
-  capabilities: { loadSession: false, image: false, audio: false, embeddedContext: false },
+  capabilities: { loadSession: false, image: false, audio: false, embeddedContext: false, fork: false },
   modes: null,
   configOptions: [],
   commands: [],
@@ -104,6 +104,10 @@ export const store = reactive({
   transcripts: {} as Record<string, Transcript>,
   lives: {} as Record<string, LiveState>,
   drafts: {} as Record<string, string>,
+  /** In-memory-only btw (旁聊) threads: main conversation id → ephemeral thread id. */
+  btwThreads: {} as Record<string, string>,
+  /** Unsent btw composer text, in memory only, keyed by main conversation id. */
+  btwDrafts: {} as Record<string, string>,
   /** Per-conversation draft attachments (images & files) in the composer. */
   draftAttachments: {} as Record<string, Block[]>,
   /** Per-conversation queued follow-up messages while a turn is running. */
@@ -114,8 +118,6 @@ export const store = reactive({
   schedules: [] as ScheduledJob[],
   /** Unresolved permission_request snapshots across Chat, Bot, and Space sessions. */
   pendingPermissions: [] as PendingPermission[],
-  /** Right-side global notification & approval panel open state (mutually exclusive with workspaceOpen). */
-  notifPanelOpen: false,
   /** Multi-bot collaboration spaces */
   spaces: {} as Record<string, Space>,
   activeSpaceId: null as string | null,
@@ -153,6 +155,11 @@ export const store = reactive({
     return "files";
   })(),
   workspaceWidth: Math.min(1100, Math.max(260, Number(localStorage.getItem("x-chat.workspaceWidth.v3")) || 440)),
+  /** Wider resting width used while the docked file preview split is visible. */
+  workspaceDockedWidth: Math.min(
+    1100,
+    Math.max(360, Number(localStorage.getItem("x-chat.workspaceDockedWidth.v2")) || 520),
+  ),
   workspaceExpanded: localStorage.getItem("x-chat.workspaceExpanded") === "1",
   workspaceFileMode: "tree" as WorkspaceFileMode,
   /** In space mode, toggles the right Files pane between the working directory and space metadata directory. */
@@ -390,6 +397,10 @@ watch(
   (v) => localStorage.setItem("x-chat.workspaceWidth.v3", String(Math.round(v))),
 );
 watch(
+  () => store.workspaceDockedWidth,
+  (v) => localStorage.setItem("x-chat.workspaceDockedWidth.v2", String(Math.round(v))),
+);
+watch(
   () => store.workspaceExpanded,
   (v) => localStorage.setItem("x-chat.workspaceExpanded", v ? "1" : "0"),
 );
@@ -509,13 +520,7 @@ export async function setFileViewerMode(mode: FileViewerMode) {
   setEditorDisplayModeLocal(next);
   if (next === "docked" && workspaceEditor.tabs.length > 0 && workspaceEditor.open) {
     store.workspaceOpen = true;
-    syncFileTabsWithEditor(
-      workspaceEditor.tabs.map((t) => t.path),
-      workspaceEditor.activePath,
-      { activateActive: true, replaceActiveNewTab: true },
-    );
-  } else if (next === "floating") {
-    syncFileTabsWithEditor([], null);
+    showFilesTab();
   }
   if (store.settings && store.settings.fileViewerMode !== next) {
     await saveSettings({ fileViewerMode: next }).catch(() => {});
@@ -537,11 +542,6 @@ export function openWorkspaceFile(target: string, cwd?: string): boolean {
   });
   if (editorDisplayMode.value === "docked") {
     store.workspaceOpen = true;
-    syncFileTabsWithEditor(
-      workspaceEditor.tabs.map((t) => t.path),
-      workspaceEditor.activePath,
-      { activateActive: true, replaceActiveNewTab: true },
-    );
   } else if (store.workspaceOpen && workspaceTabs.tabs.some((t) => t.id === workspaceTabs.activeId && t.kind === "files")) {
     store.workspaceReveal = { path: segments, seq: ++workspaceRevealSeq };
   }
@@ -670,7 +670,12 @@ watch(
   () => store.settings?.fileViewerMode,
   (mode) => {
     if (mode === "floating" || mode === "docked") {
+      const wasDocked = editorDisplayMode.value === "docked";
       setEditorDisplayModeLocal(mode);
+      if (mode === "docked" && !wasDocked && workspaceEditor.tabs.length > 0 && workspaceEditor.open) {
+        store.workspaceOpen = true;
+        showFilesTab();
+      }
     }
   },
   { immediate: true },
@@ -752,8 +757,22 @@ export const activeWorkspaceCwd = computed(() => {
 export const activeLive = computed(() => (store.activeId ? store.lives[store.activeId] ?? idleLive() : idleLive()));
 export const activeTranscript = computed(() => (store.activeId ? store.transcripts[store.activeId] ?? null : null));
 
+/**
+ * Btw (旁聊) exists only for agents advertising ACP session/fork: the thread
+ * forks the conversation's full ACP history instead of paying for a summary,
+ * and unsupported agents get no btw entry at all.
+ */
+export const btwAvailable = computed(() => {
+  if (store.navMode !== "chat" || !store.activeId) return false;
+  const meta = store.metas[store.activeId];
+  if (!meta || meta.ephemeral || !meta.acpSessionId) return false;
+  return store.lives[store.activeId]?.capabilities?.fork === true;
+});
+
 export const sortedMetas = computed(() =>
-  Object.values(store.metas).sort((a, b) => b.updatedAt - a.updatedAt),
+  Object.values(store.metas)
+    .filter((m) => !m.ephemeral)
+    .sort((a, b) => b.updatedAt - a.updatedAt),
 );
 
 export const sortedSpaces = computed(() =>
@@ -858,6 +877,9 @@ function onPush(p: Push) {
   switch (p.kind) {
     case "events": {
       if (!acceptChatPush(p)) return;
+      // Btw turns stream into the ephemeral transcript but never take part in
+      // global notifications, turn outcomes or the sidebar's unseen badges.
+      if (store.metas[p.conversationId]?.ephemeral) return;
       // Only real, previously unseen pushes notify. Snapshot replay/draining
       // above only reduces transcripts and never emits notifications.
       // Requests auto-resolved within the same batch (the sidecar answers them
@@ -889,6 +911,7 @@ function onPush(p: Push) {
       chatStream(p.conversationId).liveVersion++;
       const prev = store.lives[p.conversationId]?.status;
       store.lives[p.conversationId] = p.live;
+      if (store.metas[p.conversationId]?.ephemeral) return;
       syncConversationPendingPermissions(p.conversationId, p.live.pendingRequests);
       captureModels(store.metas[p.conversationId]?.agentId, p.live.configOptions);
       if (p.live.status === "running") {
@@ -912,6 +935,9 @@ function onPush(p: Push) {
     case "meta":
       chatStream(p.conversationId).metaVersion++;
       store.metas[p.conversationId] = p.meta;
+      if (p.meta.ephemeral && p.meta.btwParentId) {
+        store.btwThreads[p.meta.btwParentId] = p.meta.id;
+      }
       return;
     case "removed":
       forgetChatStream(p.conversationId);
@@ -927,6 +953,12 @@ function onPush(p: Push) {
       );
       steerPending.delete(p.conversationId);
       manualStop.delete(p.conversationId);
+      for (const [parentId, tid] of Object.entries(store.btwThreads)) {
+        if (tid === p.conversationId || parentId === p.conversationId) {
+          delete store.btwThreads[parentId];
+          delete store.btwDrafts[parentId];
+        }
+      }
       if (store.activeId === p.conversationId) {
         store.activeId = null;
       }
@@ -1123,11 +1155,18 @@ async function reload() {
   store.boot = boot;
   if (settingsVersion === settingsAtStart) store.settings = boot.settings;
   store.agents = boot.agents ?? [];
+  const ephemeralMetas: Record<string, Meta> = {};
+  for (const [id, m] of Object.entries(store.metas)) {
+    if (m.ephemeral) ephemeralMetas[id] = m;
+  }
   const metas: Record<string, Meta> = {};
   for (const m of boot.conversations ?? []) metas[m.id] = m;
   for (const [id, stream] of chatStreams) {
     if (stream.metaVersion !== (versions.get(id) ?? 0) && store.metas[id]) metas[id] = store.metas[id];
   }
+  // Bootstrap never lists ephemeral btw threads, but a transport reconnect
+  // must not drop the ones already alive in this page.
+  for (const [id, m] of Object.entries(ephemeralMetas)) metas[id] = m;
   store.metas = metas;
   const spaces: Record<string, Space> = {};
   for (const sp of boot.spaces ?? []) spaces[sp.id] = sp;
@@ -1137,7 +1176,25 @@ async function reload() {
   // Every warm transcript may have missed batches, not only the active one.
   const ids = new Set(Object.keys(store.transcripts));
   if (store.activeId) ids.add(store.activeId);
-  await Promise.all([...ids].filter((id) => metas[id]).map((id) => load(id)));
+  // Ephemeral btw threads exist only in the host process's memory. A transport
+  // reconnect to the same host can reload them; after a host restart (serve
+  // process replaced while the page stays open) Open fails with "对话不存在",
+  // so drop those dead threads instead of failing the whole reload.
+  const ephemeralIds = new Set(
+    [...ids, ...Object.values(store.btwThreads)].filter((id) => metas[id]?.ephemeral),
+  );
+  await Promise.all(
+    [...ids].filter((id) => metas[id] && !metas[id].ephemeral).map((id) => load(id)),
+  );
+  await Promise.all(
+    [...ephemeralIds].map(async (id) => {
+      try {
+        await load(id);
+      } catch {
+        dropBtwThreadState(id);
+      }
+    }),
+  );
   if (generation !== hostGeneration || request !== reloadGeneration) return;
   if (store.activeId && !metas[store.activeId]) store.activeId = null;
   const openSpace = store.activeSpaceId;
@@ -1248,12 +1305,14 @@ function resetHostStateForSwitch() {
   store.transcripts = {};
   store.lives = {};
   store.drafts = {};
+  store.btwThreads = {};
+  store.btwDrafts = {};
+  btwOpening.clear();
   store.draftAttachments = {};
   store.queues = {};
   store.loading = {};
   store.schedules = [];
   store.pendingPermissions = [];
-  store.notifPanelOpen = false;
   store.spaces = {};
   store.spaceTranscripts = {};
   store.spaceTranscriptSessions = {};
@@ -1842,6 +1901,105 @@ export const cancel = (id: string) => {
   steerPending.delete(id);
   return api.cancel(id);
 };
+
+// ------------------------------------------------------------------ btw (旁聊)
+// An ephemeral thread lives only in memory and never shows up in the sidebar,
+// Bootstrap or notifications. Its transcript/live state reuses the ordinary
+// per-conversation maps keyed by the ephemeral id.
+
+const btwOpening = new Map<string, Promise<string>>();
+
+function dropBtwThreadState(id: string) {
+  if (store.metas[id] && !store.metas[id].ephemeral) return;
+  forgetChatStream(id);
+  delete store.metas[id];
+  delete store.transcripts[id];
+  delete store.lives[id];
+  delete store.drafts[id];
+  delete store.draftAttachments[id];
+  delete store.turnOutcome[id];
+  for (const [parentId, tid] of Object.entries(store.btwThreads)) {
+    if (tid !== id) continue;
+    delete store.btwThreads[parentId];
+    delete store.btwDrafts[parentId];
+  }
+}
+
+/** Returns (creating on first use) the ephemeral thread attached to parentId. */
+export async function ensureBtwThread(parentId: string): Promise<string> {
+  const known = store.btwThreads[parentId];
+  if (known && store.metas[known]) {
+    if (!store.transcripts[known]) {
+      try {
+        await load(known);
+      } catch (error) {
+        if (store.btwThreads[parentId] === known) dropBtwThreadState(known);
+        throw error;
+      }
+    }
+    return known;
+  }
+  const inflight = btwOpening.get(parentId);
+  if (inflight) return inflight;
+  const opening = (async () => {
+    const generation = hostGeneration;
+    const meta = await api.btwOpen(parentId);
+    if (generation !== hostGeneration) throw new Error("连接已切换");
+    store.metas[meta.id] = meta;
+    store.btwThreads[parentId] = meta.id;
+    if (!store.transcripts[meta.id]) store.transcripts[meta.id] = emptyTranscript();
+    try {
+      await load(meta.id);
+    } catch (error) {
+      if (store.btwThreads[parentId] === meta.id) delete store.btwThreads[parentId];
+      throw error;
+    }
+    return meta.id;
+  })();
+  btwOpening.set(parentId, opening);
+  try {
+    return await opening;
+  } finally {
+    if (btwOpening.get(parentId) === opening) btwOpening.delete(parentId);
+  }
+}
+
+/** Sends one user message into the parent conversation's ephemeral thread. */
+export async function sendBtw(parentId: string, blocks: Block[]): Promise<void> {
+  const id = await ensureBtwThread(parentId);
+  await api.send(id, blocks);
+}
+
+/** Discards one conversation's btw thread (the next send starts a fresh one). */
+export async function closeBtwThread(parentId: string): Promise<void> {
+  const id = store.btwThreads[parentId];
+  if (!id) return;
+  delete store.btwThreads[parentId];
+  delete store.btwDrafts[parentId];
+  try {
+    await api.btwClose(id);
+  } finally {
+    dropBtwThreadState(id);
+  }
+}
+
+/** Called when the btw workspace tab closes: drop every in-memory thread. */
+export async function closeAllBtwThreads(): Promise<void> {
+  const ids = [...new Set(Object.values(store.btwThreads))];
+  store.btwThreads = {};
+  store.btwDrafts = {};
+  btwOpening.clear();
+  await Promise.allSettled(
+    ids.map(async (id) => {
+      try {
+        await api.btwClose(id);
+      } finally {
+        dropBtwThreadState(id);
+      }
+    }),
+  );
+}
+
 export const respond = (id: string, requestId: string, optionId: string) => api.respond(id, requestId, optionId);
 export const setMode = (id: string, modeId: string) => api.setMode(id, modeId);
 export const setConfig = (id: string, configId: string, value: string | boolean) => api.setConfig(id, configId, value);
@@ -1849,6 +2007,8 @@ export async function switchAgent(id: string, agentId: string, modelConfigId = "
   const meta = await api.switchAgent(id, agentId, modelConfigId, modelValue);
   store.metas[id] = meta;
   delete store.turnOutcome[id];
+  // The old thread was forked from the previous agent's session; discard it.
+  if (store.btwThreads[id]) void closeBtwThread(id).catch(() => {});
   return meta;
 }
 
@@ -2027,13 +2187,6 @@ export const runScheduleNow = (id: string) => api.runScheduleNow(id);
 
 // --------------------------------------------------------------- navigation & spaces
 
-watch(
-  () => store.workspaceOpen,
-  (open) => {
-    if (open && store.notifPanelOpen) store.notifPanelOpen = false;
-  },
-);
-
 function syncConversationPendingPermissions(convId: string, reqs?: HostEvent[]) {
   const rest = store.pendingPermissions.filter((item) => item.conversationId !== convId);
   if (!reqs?.length) {
@@ -2091,10 +2244,32 @@ function syncSpacePendingPermissions(spaceId: string, sessionId: string, members
   store.pendingPermissions = [...next, ...rest];
 }
 
+/** Whether the right workspace panel is showing the notifications module. */
+export const notificationsOpen = computed(
+  () =>
+    store.workspaceOpen &&
+    workspaceTabs.tabs.some((t) => t.id === workspaceTabs.activeId && t.kind === "notifications"),
+);
+
+/** Opens the right workspace panel directly on the notifications module. */
+export function openWorkspaceNotifications() {
+  store.workspaceOpen = true;
+  // Notifications is a side module rather than a document: never consume a
+  // blank "new" tab for it, so the launcher stays available next to it.
+  openSingletonTab("notifications");
+}
+
+/**
+ * Opens the notifications module as a workspace tab. Notifications live in the
+ * unified right-panel tab strip, so closing it leaves the rest of the tabs alone.
+ */
 export function toggleNotifPanel(open?: boolean) {
-  const next = open === undefined ? !store.notifPanelOpen : open;
-  store.notifPanelOpen = next;
-  if (next) store.workspaceOpen = false;
+  const next = open === undefined ? !notificationsOpen.value : open;
+  if (next) {
+    openWorkspaceNotifications();
+  } else if (notificationsOpen.value) {
+    store.workspaceOpen = false;
+  }
 }
 
 export function markAllGlobalNotifsRead() {
@@ -2117,7 +2292,7 @@ export const globalPendingCount = computed(() => {
 export const globalNotifCount = computed(() => {
   let n = globalPendingCount.value;
   for (const m of Object.values(store.metas)) {
-    if (m.archived) continue;
+    if (m.archived || m.ephemeral) continue;
     const outcome = store.turnOutcome[m.id];
     const status = store.lives[m.id]?.status ?? m.status;
     if (outcome === "unseen" || outcome === "error" || status === "error") {

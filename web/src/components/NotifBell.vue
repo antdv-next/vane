@@ -3,7 +3,7 @@ import { Icon, addCollection, type IconifyJSON } from "@iconify/vue";
 import rawLucide from "virtual:iconify-lucide";
 import { Button, Tooltip } from "antdv-next";
 import { computed } from "vue";
-import { globalNotifCount, globalPendingCount, store, toggleNotifPanel } from "../store";
+import { globalNotifCount, globalPendingCount, notificationsOpen, store, toggleNotifPanel } from "../store";
 
 addCollection(rawLucide as unknown as IconifyJSON);
 
@@ -21,9 +21,9 @@ const title = computed(() =>
     <Button
       type="text"
       class="xc-conv-tb"
-      :class="{ 'is-on': store.notifPanelOpen, 'is-pending': globalPendingCount > 0 }"
+      :class="{ 'is-on': notificationsOpen, 'is-pending': globalPendingCount > 0 }"
       aria-label="通知中心"
-      :aria-pressed="store.notifPanelOpen"
+      :aria-pressed="notificationsOpen"
       @click="toggleNotifPanel()"
     >
       <Icon :icon="globalPendingCount > 0 ? 'lucide:bell-ring' : 'lucide:bell'" :width="15" :height="15" />

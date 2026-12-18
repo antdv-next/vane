@@ -67,7 +67,7 @@ function onClick() {
       <div class="w-[270px] max-w-[300px] flex flex-col gap-2 text-[12px]">
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-1.5 min-w-0">
-            <span class="w-5 h-5 rounded-full bg-modal border border-solid border-line grid place-items-center overflow-hidden flex-none">
+            <span class="w-5 h-5 grid place-items-center overflow-hidden flex-none">
               <BotAvatar :avatar="info.avatar" :name="info.name" :size="18" :halo="false" />
             </span>
             <span class="fw-600 text-ink truncate">{{ info.name }}</span>

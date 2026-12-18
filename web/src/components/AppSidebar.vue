@@ -409,7 +409,7 @@ const filtered = computed(() => {
   return list.sort((a, b) => b.updatedAt - a.updatedAt);
 });
 
-// Folders pinned/chatted before the 项目 list existed still belong to the section.
+// Folders pinned/chatted before the 工作目录 list existed still belong to the section.
 const pinnedProjects = computed(
   () => new Set((store.settings?.pinnedProjects ?? []).map(normalizeProjectPath)),
 );
@@ -417,7 +417,7 @@ const hiddenProjects = computed(
   () => new Set((store.settings?.hiddenProjects ?? []).map(normalizeProjectPath)),
 );
 
-// Projects added in the 项目 dialog; they stay listed even with no chats yet.
+// Directories added in the 工作目录 dialog; they stay listed even with no chats yet.
 const addedProjectDirs = computed(() => {
   const seen = new Set<string>();
   const list: string[] = [];
@@ -597,7 +597,7 @@ function projectMenuFor(group: string, displayName: string) {
     items: [
       item("pin", () => (pinned ? h(PushpinFilled) : h(PushpinOutlined)), pinned ? "取消置顶" : "置顶到最顶部"),
       { type: "divider" as const },
-      item("remove", () => h(DeleteOutlined), "移除项目文件夹", true),
+      item("remove", () => h(DeleteOutlined), "移除工作目录", true),
     ],
     onClick: ({ key }: { key: string }) => {
       if (openProjectMenuKey.value === group) openProjectMenuKey.value = null;
@@ -1079,7 +1079,7 @@ const projectSectionCount = computed(() =>
 const recentSectionCount = computed(() => projectBuckets.value.get(NO_PROJECT_KEY)?.length ?? 0);
 
 // Stacked sticky geometry for the chat sidebar:
-// 项目 pins at top: 0, each project folder docks right underneath the previous
+// 工作目录 pins at top: 0, each folder docks right underneath the previous
 // folder as its conversations finish scrolling (staying pinned instead of
 // scrolling away), and 最近 docks beneath the stacked folders. If a tiny window
 // or very large folder count would otherwise push 最近 off-screen, clamp only
@@ -2409,7 +2409,7 @@ const commandSessions = computed<CommandMenuItem[]>(() => {
         iconProps: { id: m.agentId, name: m.agentName, size: 15 },
         trailing: ago(m.updatedAt),
         keywords: [m.cwd, m.worktreeRepo ?? "", m.agentName, botName],
-        group: wantBot ? botName : dir || "未关联项目",
+        group: wantBot ? botName : dir || "未关联工作目录",
         disabled: isRowDisabled(m),
         onSelect: () => void select(m.id),
       };
@@ -2687,7 +2687,7 @@ watch(
               class="xc-chevron flex-none"
               :class="{ 'is-open': !isSectionCollapsed('projects') }"
             />
-            <span class="xc-sec-title">项目</span>
+            <span class="xc-sec-title">工作目录</span>
             <span class="xc-sec-count">{{ projectSectionCount }}</span>
             <span class="xc-sec-acts" :class="{ 'is-open': projectViewOpen }" @click.stop>
               <Tooltip title="全部收起" :mouse-enter-delay="0.3">
@@ -2695,8 +2695,8 @@ watch(
                   <Icon icon="lucide:chevrons-up" :width="13" :height="13" />
                 </Button>
               </Tooltip>
-              <Tooltip title="添加项目" :mouse-enter-delay="0.3">
-                <Button type="text" size="small" class="xc-conv-mini" aria-label="添加项目" @click="projectPickerOpen = true">
+              <Tooltip title="添加工作目录" :mouse-enter-delay="0.3">
+                <Button type="text" size="small" class="xc-conv-mini" aria-label="添加工作目录" @click="projectPickerOpen = true">
                   <Icon icon="lucide:plus" :width="13" :height="13" />
                 </Button>
               </Tooltip>
@@ -2806,7 +2806,7 @@ watch(
                 :class="{ 'is-selecting': selecting }"
                 @active-change="onConvActiveChange"
               />
-              <div v-else class="xc-sec-empty">没有未关联项目的对话</div>
+              <div v-else class="xc-sec-empty">没有未关联工作目录的对话</div>
             </div>
           </div>
         </template>
@@ -2942,7 +2942,7 @@ watch(
             :label-render="chatLabelRender"
             :menu="selecting ? undefined : menuFor"
             :groupable="archivedBotGroupable"
-            class="xc-convs xc-chat-convs"
+            class="xc-convs xc-chat-convs xc-bot-convs"
             :class="{ 'is-selecting': selecting }"
             @active-change="onBotActiveChange"
           />
@@ -2961,7 +2961,7 @@ watch(
             :label-render="chatLabelRender"
             :menu="selecting ? undefined : menuFor"
             :groupable="botGroupableConfig"
-            class="xc-convs xc-chat-convs is-project-mode is-sticky-bots"
+            class="xc-convs xc-chat-convs xc-bot-convs is-project-mode is-sticky-bots"
             :class="{ 'is-selecting': selecting }"
             @active-change="onBotActiveChange"
           />
@@ -3610,7 +3610,7 @@ watch(
         将删除「{{ spaceToDelete?.name }}」的聊天记录与空间资料目录（SOUL.md / MEMORY.md / ROSTER.md）<template v-if="!spaceToDelete?.cwd">，以及空间独立工作区（workspace/）中的全部文件</template>，各个 Bot 本身不受影响。
       </p>
       <p v-if="spaceToDelete?.cwd" class="m-0 mt-2 text-[12px] text-ink-3">
-        已绑定的项目目录 <code class="font-mono text-ink-2">{{ spaceToDelete.cwd }}</code> 不会被删除。
+        已绑定的工作目录 <code class="font-mono text-ink-2">{{ spaceToDelete.cwd }}</code> 不会被删除。
       </p>
     </Modal>
 

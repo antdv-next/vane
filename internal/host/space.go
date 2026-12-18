@@ -1365,7 +1365,7 @@ func defaultSpaceSoul(name, desc string) string {
 
 const defaultSpaceMemory = `# 共享长期记忆
 
-<!-- 由 Lead Agent 或人工持续维护：项目关键决策、接口约定、已排查结论与待跟进事项 -->
+<!-- 由 Lead Agent 或人工持续维护：工作目录内的关键决策、接口约定、已排查结论与待跟进事项 -->
 `
 
 // spaceDefaultWorkspaceDir returns the dedicated clean workspace subdirectory
@@ -1430,7 +1430,7 @@ func (h *Host) renderSpaceRoster(sp Space) string {
 		b.WriteString(fmt.Sprintf("- 空间简介：%s\n", strings.TrimSpace(sp.Description)))
 	}
 	if strings.TrimSpace(sp.Cwd) != "" {
-		b.WriteString(fmt.Sprintf("- 绑定工作目录（项目目录）：`%s`\n", sp.Cwd))
+		b.WriteString(fmt.Sprintf("- 绑定工作目录：`%s`\n", sp.Cwd))
 	} else if ws := spaceDefaultWorkspaceDir(sp); ws != "" {
 		b.WriteString(fmt.Sprintf("- 默认工作目录：`%s`\n", ws))
 	}
@@ -1999,7 +1999,7 @@ func (h *Host) updateSpace(id string, in SpaceInput) (Space, error) {
 		}
 	}
 	if cwdChanged && updated.ActiveSessionID != "" {
-		noticeText := "已解除项目目录绑定，恢复使用空间默认工作区（成员将在下次发言时切换）"
+		noticeText := "已解除工作目录绑定，恢复使用空间默认工作区（成员将在下次发言时切换）"
 		if norm.Cwd != "" {
 			if prev.Cwd == "" {
 				noticeText = fmt.Sprintf("工作目录已绑定为 `%s`（成员将在下次发言时切换）", norm.Cwd)
@@ -3413,7 +3413,7 @@ func spaceRulesText(sp Space, sf SpaceFiles, bf BotFiles, isLead, isDedicatedLea
 			b.WriteString("- 收到成员回传后，整理结构化汇报（讲清已完成内容、核心结论/分歧、待决策选项及其利弊与推荐方案）并 `@你` 确认下一步，不要一句话草草带过，也不要擅自连跳替用户拍板。\n")
 		}
 		if hasBoundProject {
-			b.WriteString(fmt.Sprintf("- **项目目录边界**：当前空间已绑定项目目录 `%s`，代码修改、命令执行与项目文档按该项目规范直接在工作目录内进行；不要随意在项目根目录新建 `outputs/` 等无关临时文件夹污染仓库。非项目源码的过程性长方案/草稿可写入空间资料目录 `%s`。\n", sp.Cwd, filepath.Join(sf.Dir, "outputs")))
+			b.WriteString(fmt.Sprintf("- **工作目录边界**：当前空间已绑定工作目录 `%s`，代码修改、命令执行与文档按既有规范直接在工作目录内进行；不要随意在工作目录根目录新建 `outputs/` 等无关临时文件夹污染仓库。非源码的过程性长方案/草稿可写入空间资料目录 `%s`。\n", sp.Cwd, filepath.Join(sf.Dir, "outputs")))
 		} else {
 			b.WriteString("- **长产物优先落盘**：正式长交付物（剧本、设计方案、长文档等）优先写入当前工作目录（如 `outputs/` 下的 `.md` 文件），群聊里只发核心结论与相对文件链接（如 `[方案 v1](outputs/plan-v1.md)`），避免刷屏与截断。\n")
 		}
@@ -3425,7 +3425,7 @@ func spaceRulesText(sp Space, sf SpaceFiles, bf BotFiles, isLead, isDedicatedLea
 		b.WriteString("- 你是本空间的协作专家，请基于你的专长高质量完成当前指派或 `@` 提问，给出清晰、可验证的结论。\n")
 		b.WriteString("- 不要替用户做超出指派范围的重大假设；如发现关键歧义或需要用户拍板，请在回复中显式 `@你` 说明。\n")
 		if hasBoundProject {
-			b.WriteString(fmt.Sprintf("- **项目目录边界**：当前空间已绑定项目目录 `%s`，代码修改、命令执行与项目文档请在项目目录内按既有规范进行；不要随意在项目根目录新建 `outputs/` 等无关临时文件夹污染仓库。若需产出非项目源码的长方案/草稿，可写入空间资料目录 `%s`。\n", sp.Cwd, filepath.Join(sf.Dir, "outputs")))
+			b.WriteString(fmt.Sprintf("- **工作目录边界**：当前空间已绑定工作目录 `%s`，代码修改、命令执行与文档请在工作目录内按既有规范进行；不要随意在工作目录根目录新建 `outputs/` 等无关临时文件夹污染仓库。若需产出非源码的长方案/草稿，可写入空间资料目录 `%s`。\n", sp.Cwd, filepath.Join(sf.Dir, "outputs")))
 		} else {
 			b.WriteString("- **长产物优先落盘**：超过 500 字的正式交付物（剧本、方案、大纲、长文档等）优先写入当前工作目录（如 `outputs/` 下的 `.md` 文件），群聊回复里给出精简摘要与相对文件链接即可。\n")
 		}
@@ -3478,7 +3478,7 @@ func buildSpaceMemberPrompt(
 		b.WriteString("<space-context>\n")
 		b.WriteString(fmt.Sprintf("协作空间: %s (%s)\n", sp.Name, sp.ID))
 		if strings.TrimSpace(sp.Cwd) != "" {
-			b.WriteString(fmt.Sprintf("当前执行工作目录（已绑定项目目录）: %s\n", sp.Cwd))
+			b.WriteString(fmt.Sprintf("当前执行工作目录（已绑定）: %s\n", sp.Cwd))
 		} else if ws := effectiveSpaceWorkDir(sp); ws != "" {
 			b.WriteString(fmt.Sprintf("当前执行工作目录（空间独立工作区）: %s\n", ws))
 		}

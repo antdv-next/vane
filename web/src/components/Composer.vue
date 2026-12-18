@@ -585,7 +585,7 @@ const skillFilterTabs = computed(() => {
   const tabs: { key: "all" | "project" | "user" | "command"; label: string; count: number }[] = [
     { key: "all", label: "全部", count: allSkills.value.length },
   ];
-  if (projectCount) tabs.push({ key: "project", label: "项目", count: projectCount });
+  if (projectCount) tabs.push({ key: "project", label: "工作目录", count: projectCount });
   if (userCount) tabs.push({ key: "user", label: "全局", count: userCount });
   if (cmdCount) tabs.push({ key: "command", label: "命令", count: cmdCount });
   return tabs;
@@ -698,7 +698,7 @@ function onSenderChange(val: string, _event?: Event, _slotConfig?: SlotConfigTyp
 
 function skillBadgeText(item: SkillEntry): string {
   if (item.kind === "command") return "命令";
-  return item.source === "project" ? "项目" : "全局";
+  return item.source === "project" ? "工作目录" : "全局";
 }
 
 const modelOption = computed<ConfigOption | null>(() => {
@@ -785,8 +785,8 @@ function renderProjectPopup(menu: VNode) {
   return h("div", { class: "xc-cwd-popup" }, [
     menu,
     h("div", { class: "xc-cwd-popup-divider" }),
-    item("不使用项目", clearProject),
-    item("添加项目", openProjectDialog),
+    item("不使用工作目录", clearProject),
+    item("添加工作目录", openProjectDialog),
   ]);
 }
 
@@ -1239,7 +1239,7 @@ defineExpose({ addFiles });
           </button>
         </div>
         <div v-else class="py-3 px-2 text-center text-[12px] text-ink-3">
-          {{ allSkills.length ? '未找到匹配的 Skill 或命令' : '暂无可用 Skills（可在项目 .claude/skills 或 ~/.claude/skills 添加）' }}
+          {{ allSkills.length ? '未找到匹配的 Skill 或命令' : '暂无可用 Skills（可在工作目录 .claude/skills 或 ~/.claude/skills 添加）' }}
         </div>
       </div>
 
@@ -1478,7 +1478,7 @@ defineExpose({ addFiles });
 
         <span
           class="inline-flex items-center flex-[0_1_auto] min-w-0 max-w-[230px]"
-          :title="cwdLocked ? (cwd ? '对话开始后不能改工作目录' : '当前对话未指定工作目录') : cwd || '选择项目（可选）'"
+          :title="cwdLocked ? (cwd ? '对话开始后不能改工作目录' : '当前对话未指定工作目录') : cwd || '选择工作目录（可选）'"
         >
           <Select
             :value="cwd || undefined"

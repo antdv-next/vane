@@ -10,6 +10,26 @@
 
 - 会话导入与导出：设置 › 导入与导出 按 Agent 分组展示会话，支持搜索、虚拟滚动勾选与懒加载预览。可将所选会话导出为自包含的 `.xchat` 迁移包，也可从包中勾选导入为新的本地会话，绝不覆盖已有 ID。目标机器未安装对应 Agent 时仍可导入查看；可选的“基于历史继续”会开启新的 Agent 会话并注入有界历史摘要，原工作目录在本机不存在时可在导入前映射到新目录。
 
+## 0.0.22
+
+### English
+
+- Ephemeral side chat (btw): added an in-memory side chat tab for conversations whose agent advertises ACP `session/fork`. It forks the parent's full session in an isolated agent process with built-in tools disabled / permission requests auto-denied, never writes to disk or the sidebar, and tears down forked agent sessions when closed, recycled, or exiting.
+- Workspace panel & notifications: moved Notification Center into the unified right-hand workspace tab strip, and folded docked file previews into a resizable split pane inside the Files tab instead of spawning separate top-level file tabs.
+- Space member Agent overrides: collaboration spaces can now override each member Bot's underlying Agent alongside model and thinking effort without modifying the Bot's global config, automatically resetting incompatible sessions and reporting the effective Agent on approval cards.
+- AI Bot playground & avatars: added an interactive physics mascot playground to the AI Bot welcome screen, optically centered avatar viewBoxes with richer tool-aware state feedback and one-shot flourishes, and removed redundant avatar chrome across lists and dialogs.
+- Scheduled tasks & About: simplified Bot scheduled tasks by removing the per-schedule `PermissionPolicy` override and changing the default notification policy from `on_error` to `always`; added official repository and issue links to Settings › About.
+- Chinese copy consistency: unified Chinese UI, prompt, and documentation wording from 「项目」 to 「工作目录」.
+
+### 简体中文
+
+- 临时旁聊（btw）：为支持 ACP `session/fork` 的 Agent 新增内存级「旁聊」标签页。基于主对话的完整会话在独立 Agent 进程中 fork 问答，禁掉内置工具并自动拒绝权限请求，不落盘、不进入侧边栏，并在关闭标签、回收配置或退出应用时自动清理临时会话。
+- 工作区面板与通知中心：通知中心并入右侧统一标签栏；内嵌文件预览改为在「文件」标签页内分栏展示并支持拖拽调整文件树宽度，不再单独占用顶层标签。
+- 协作空间成员独立覆盖 Agent：支持按协作空间为每个成员 Bot 独立覆盖底层 Agent、模型与深度思考档位，不影响 Bot 本体配置；切换 Agent 时自动清理不兼容的旧会话，审批卡片同步展示实际生效的 Agent。
+- AI Bot 互动欢迎页与头像动效：AI Bot 欢迎页新增可拖拽抛掷的物理互动 Playground；优化 Bot 头像视觉居中裁剪与更丰富的工具状态/反馈动效，并精简了各处的头像外框。
+- 定时任务与关于页：简化 Bot 定时任务权限策略（移除任务级 `PermissionPolicy`，默认通知策略由 `on_error` 调整为 `always`）；设置 › 关于新增官方仓库与问题反馈入口。
+- 中文文案统一：将界面、提示词与文档中的「项目」表述统一为「工作目录」。
+
 ## 0.0.21
 
 ### English
