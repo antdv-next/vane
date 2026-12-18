@@ -251,6 +251,7 @@ type Space struct {
 	MemberOverrides       map[string]SpaceMemberOverride `json:"memberOverrides,omitempty"`
 	AutoAllow             *bool                          `json:"autoAllow,omitempty"`       // nil = inherit per-bot/global, true/false = space override
 	ApproveDispatch       bool                           `json:"approveDispatch,omitempty"` // require user confirmation before Leader dispatches workers
+	WorktreeMode          string                         `json:"worktreeMode,omitempty"`    // "" | "auto" | "isolated" | "shared"
 	CreatedAt             int64                          `json:"createdAt"`
 	UpdatedAt             int64                          `json:"updatedAt"`
 	Pinned                bool                           `json:"pinned,omitempty"`
@@ -295,6 +296,7 @@ type SpaceInput struct {
 	MemberOverrides       map[string]SpaceMemberOverride `json:"memberOverrides,omitempty"`
 	AutoAllow             *bool                          `json:"autoAllow,omitempty"`
 	ApproveDispatch       bool                           `json:"approveDispatch,omitempty"`
+	WorktreeMode          string                         `json:"worktreeMode,omitempty"` // "" | "auto" | "isolated" | "shared"
 }
 
 // SpaceFiles holds a space's on-disk SOUL.md, MEMORY.md and auto-generated ROSTER.md.
@@ -327,6 +329,8 @@ type SpaceMemberLive struct {
 	Queued          int     `json:"queued,omitempty"` // invokes waiting in the member's queue
 	ActiveRunID     string  `json:"activeRunId,omitempty"`
 	Cancelling      bool    `json:"cancelling,omitempty"` // stop requested; clicking again force-kills session
+	WorktreePath    string  `json:"worktreePath,omitempty"`
+	WorktreeBranch  string  `json:"worktreeBranch,omitempty"`
 }
 
 // SpaceDispatchEntry describes one proposed or active task assigned to a member.
@@ -369,6 +373,20 @@ type SpaceRunLease struct {
 	StartedAt   int64  `json:"startedAt"`
 	HeartbeatAt int64  `json:"heartbeatAt"`
 	ExpiresAt   int64  `json:"expiresAt"`
+}
+
+// SpaceWorkerWorktree summarizes an isolated Git worktree allocated to a Space worker.
+type SpaceWorkerWorktree struct {
+	BotID       string               `json:"botId"`
+	BotName     string               `json:"botName"`
+	Path        string               `json:"path"`
+	Repo        string               `json:"repo"`
+	Branch      string               `json:"branch"`
+	BaseBranch  string               `json:"baseBranch"`
+	CommitCount int                  `json:"commitCount"`
+	Files       []WorktreeFileChange `json:"files"`
+	HasChanges  bool                 `json:"hasChanges"`
+	Exists      bool                 `json:"exists"`
 }
 
 // SpaceResourceClaim represents a file or task-level claim held by a Space worker.
@@ -559,6 +577,10 @@ type SpaceMemberState struct {
 	BotID               string `json:"botId"`
 	AcpSessionID        string `json:"acpSessionId,omitempty"`
 	SessionCwd          string `json:"sessionCwd,omitempty"`
+	WorktreePath        string `json:"worktreePath,omitempty"`
+	WorktreeRepo        string `json:"worktreeRepo,omitempty"`
+	WorktreeBranch      string `json:"worktreeBranch,omitempty"`
+	WorktreeBase        string `json:"worktreeBase,omitempty"`
 	LastSeenSeq         int64  `json:"lastSeenSeq"`
 	SnapshotSeq         int64  `json:"snapshotSeq,omitempty"`
 	PendingPeerDeltaSeq int64  `json:"pendingPeerDeltaSeq,omitempty"`

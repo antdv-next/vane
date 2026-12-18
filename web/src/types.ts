@@ -124,6 +124,7 @@ export interface Space {
   memberOverrides?: Record<string, SpaceMemberOverride>;
   autoAllow?: boolean | null;
   approveDispatch?: boolean;
+  worktreeMode?: "" | "auto" | "isolated" | "shared";
   createdAt: number;
   updatedAt: number;
   pinned?: boolean;
@@ -162,6 +163,7 @@ export interface SpaceInput {
   memberOverrides?: Record<string, SpaceMemberOverride>;
   autoAllow?: boolean | null;
   approveDispatch?: boolean;
+  worktreeMode?: "" | "auto" | "isolated" | "shared";
 }
 
 export interface SpaceFiles {
@@ -192,6 +194,34 @@ export interface SpaceMemberLive {
   queued?: number;
   activeRunId?: string;
   cancelling?: boolean;
+  worktreePath?: string;
+  worktreeBranch?: string;
+}
+
+export interface SpaceWorkerWorktree {
+  botId: string;
+  botName: string;
+  path: string;
+  repo: string;
+  branch: string;
+  baseBranch: string;
+  commitCount: number;
+  files: WorktreeFileChange[];
+  hasChanges: boolean;
+  exists: boolean;
+}
+
+export interface SpaceResourceClaim {
+  id: string;
+  kind: "file" | "task";
+  resource: string;
+  botId: string;
+  botName?: string;
+  runId?: string;
+  batchId?: string;
+  worktree?: string;
+  acquiredAt: number;
+  expiresAt: number;
 }
 
 export interface SpacePendingDispatch {

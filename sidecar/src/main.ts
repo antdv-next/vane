@@ -170,7 +170,7 @@ function startSpaceMcpBridge(): Promise<void> {
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(body));
     };
-    if (req.method !== "POST" || req.url !== "/space-wake") {
+    if (req.method !== "POST" || (req.url !== "/space-wake" && req.url !== "/space-tool")) {
       reply(404, { ok: false, error: "not found" });
       return;
     }
@@ -207,13 +207,27 @@ function startSpaceMcpBridge(): Promise<void> {
         return;
       }
       const key = "key" in raw && typeof raw.key === "string" ? raw.key : "";
-      const to = "to" in raw && typeof raw.to === "string" ? raw.to : "";
-      const reason = "reason" in raw && typeof raw.reason === "string" ? raw.reason : "";
       if (key && key !== boundKey) {
         reply(403, { ok: false, error: "token 与空间会话不匹配" });
         return;
       }
-      callHost(spaceWakeTool, { key: boundKey, to, reason }).then(
+      let method = spaceWakeTool;
+      let hostParams: Record<string, unknown>;
+      if (req.url === "/space-tool") {
+        const tool = "tool" in raw && typeof raw.tool === "string" ? raw.tool : "";
+        const args = "args" in raw && raw.args && typeof raw.args === "object" ? (raw.args as Record<string, unknown>) : {};
+        if (tool !== spaceWakeTool && tool !== spaceClaimTool && tool !== spaceReleaseTool && tool !== spaceClaimsTool) {
+          reply(400, { ok: false, error: `unsupported tool ${tool}` });
+          return;
+        }
+        method = tool;
+        hostParams = { ...args, key: boundKey };
+      } else {
+        const to = "to" in raw && typeof raw.to === "string" ? raw.to : "";
+        const reason = "reason" in raw && typeof raw.reason === "string" ? raw.reason : "";
+        hostParams = { key: boundKey, to, reason };
+      }
+      callHost(method, hostParams).then(
         (result) => {
           const payload =
             result && typeof result === "object"
@@ -262,6 +276,9 @@ function spaceMcpServers(key: string): McpServer[] {
 }
 
 const spaceWakeTool = "space_wake";
+const spaceClaimTool = "space_claim";
+const spaceReleaseTool = "space_release";
+const spaceClaimsTool = "space_claims";
 
 // ----------------------------------------------------------------- catalog
 
@@ -1940,6 +1957,48 @@ const spaceWakeToolDef = {
   },
 };
 
+const spaceClaimToolDef = {
+  name: spaceClaimTool,
+  description:
+    "在协作空间中声明对某个文件/目录（kind='file'）或任务（kind='task'）的独占租约，防止多个并发 Worker 修改同一文件或重复处理同一任务。",
+  inputSchema: {
+    type: "object",
+    properties: {
+      kind: { type: "string", enum: ["file", "task"], description: "资源类型：file 或 task" },
+      resource: { type: "string", description: "相对仓库路径（如 src/app.ts）或任务标识" },
+      ttlSeconds: { type: "number", description: "租约有效秒数（可选，默认 600 秒）" },
+    },
+    required: ["kind", "resource"],
+    additionalProperties: false,
+  },
+};
+
+const spaceReleaseToolDef = {
+  name: spaceReleaseTool,
+  description: "释放自己持有的文件或任务 claim；设置 all=true 可释放当前成员的全部 claim。",
+  inputSchema: {
+    type: "object",
+    properties: {
+      kind: { type: "string", enum: ["file", "task"] },
+      resource: { type: "string" },
+      all: { type: "boolean" },
+    },
+    additionalProperties: false,
+  },
+};
+
+const spaceClaimsToolDef = {
+  name: spaceClaimsTool,
+  description: "查看当前协作会话中所有活跃的文件/任务 claim，避免与其他成员冲突。",
+  inputSchema: {
+    type: "object",
+    properties: {},
+    additionalProperties: false,
+  },
+};
+
+const spaceToolDefs = [spaceWakeToolDef, spaceClaimToolDef, spaceReleaseToolDef, spaceClaimsToolDef];
+
 /**
  * Minimal MCP stdio server (`sidecar.mjs --space-mcp`). It is spawned by the
  * agent via ACP `mcpServers`; every tool call is forwarded to the loopback
@@ -1958,27 +2017,35 @@ function runSpaceMcp(): void {
     respond(id, { content: [{ type: "text", text: message }], isError: true });
 
   const callTool = async (id: unknown, params: Record<string, unknown> | undefined) => {
-    if (params?.name !== spaceWakeTool) {
-      fail(id, -32602, `unknown tool ${String(params?.name ?? "")}`);
-      return;
-    }
-    const rawArgs = params.arguments;
+    const toolName = typeof params?.name === "string" ? params.name : "";
+    const rawArgs = params?.arguments;
     const args = rawArgs && typeof rawArgs === "object" ? (rawArgs as Record<string, unknown>) : {};
-    const to = typeof args.to === "string" ? args.to.trim() : "";
-    const reason = typeof args.reason === "string" ? args.reason.trim() : "";
-    if (!to || !reason) {
-      toolError(id, "space_wake 需要 to 和 reason");
+    if (!url || !token || !key) {
+      toolError(id, `${toolName || "space_tool"} 未配置：这份会话没有接上宿主`);
       return;
     }
-    if (!url || !token || !key) {
-      toolError(id, "space_wake 未配置：这份会话没有接上宿主");
+    let endpoint = url;
+    let payload: Record<string, unknown>;
+    if (toolName === spaceWakeTool) {
+      const to = typeof args.to === "string" ? args.to.trim() : "";
+      const reason = typeof args.reason === "string" ? args.reason.trim() : "";
+      if (!to || !reason) {
+        toolError(id, "space_wake 需要 to 和 reason");
+        return;
+      }
+      payload = { key, to, reason };
+    } else if (toolName === spaceClaimTool || toolName === spaceReleaseTool || toolName === spaceClaimsTool) {
+      endpoint = url.replace(/\/space-wake$/, "/space-tool");
+      payload = { key, tool: toolName, args };
+    } else {
+      fail(id, -32602, `unknown tool ${toolName}`);
       return;
     }
     try {
-      const res = await fetch(url, {
+      const res = await fetch(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-        body: JSON.stringify({ key, to, reason }),
+        body: JSON.stringify(payload),
         signal: AbortSignal.timeout(15000),
       });
       const data: unknown = await res.json();
@@ -2020,7 +2087,7 @@ function runSpaceMcp(): void {
         return;
       }
       case "tools/list":
-        respond(id, { tools: [spaceWakeToolDef] });
+        respond(id, { tools: spaceToolDefs });
         return;
       case "tools/call":
         void callTool(id, params);

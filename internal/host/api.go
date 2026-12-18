@@ -1051,6 +1051,32 @@ func (a *API) ResumeSpaceRuntime(ctx context.Context, id, sessionID string) (int
 	return a.h.resumeSpaceQueuedTasks(context.WithoutCancel(ctx), id, sess.ID), nil
 }
 
+// SpaceWorktrees lists all isolated Git worktrees allocated to Space workers in one session.
+func (a *API) SpaceWorktrees(ctx context.Context, id, sessionID string) ([]SpaceWorkerWorktree, error) {
+	return a.h.spaceWorktrees(context.WithoutCancel(ctx), id, sessionID)
+}
+
+// MergeSpaceWorktree merges one Space worker's isolated worktree branch back
+// into the Space's base branch ("merge" or "squash") and optionally cleans up.
+func (a *API) MergeSpaceWorktree(ctx context.Context, id, sessionID, botID, strategy, commitMsg string, cleanup bool) error {
+	return a.h.mergeSpaceWorktree(context.WithoutCancel(ctx), id, sessionID, botID, strategy, commitMsg, cleanup)
+}
+
+// CleanupSpaceWorktrees removes one (botID != "") or all worker worktrees in one Space session.
+func (a *API) CleanupSpaceWorktrees(ctx context.Context, id, sessionID, botID string, force bool) error {
+	return a.h.cleanupSpaceWorktrees(context.WithoutCancel(ctx), id, sessionID, botID, force)
+}
+
+// SpaceClaims lists all active file and task claims in a Space session.
+func (a *API) SpaceClaims(id, sessionID string) ([]SpaceResourceClaim, error) {
+	return a.h.listSpaceClaims(id, sessionID)
+}
+
+// ReleaseSpaceClaim manually releases a file or task claim by its claim ID.
+func (a *API) ReleaseSpaceClaim(id, sessionID, claimID string) error {
+	return a.h.releaseSpaceClaimByID(id, sessionID, claimID)
+}
+
 // CancelSpaceSession stops all running bots in one space session and cancels
 // its pending Lead callbacks.
 func (a *API) CancelSpaceSession(ctx context.Context, id, sessionID string) error {

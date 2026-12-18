@@ -1852,6 +1852,7 @@ func (h *Host) createSpace(in SpaceInput) (Space, error) {
 		MemberOverrides:       norm.MemberOverrides,
 		AutoAllow:             norm.AutoAllow,
 		ApproveDispatch:       norm.ApproveDispatch,
+		WorktreeMode:          norm.WorktreeMode,
 		CreatedAt:             t,
 		UpdatedAt:             t,
 		Status:                "idle",
@@ -1949,6 +1950,7 @@ func (h *Host) updateSpace(id string, in SpaceInput) (Space, error) {
 		sp.MemberOverrides = norm.MemberOverrides
 		sp.AutoAllow = norm.AutoAllow
 		sp.ApproveDispatch = norm.ApproveDispatch
+		sp.WorktreeMode = norm.WorktreeMode
 		sp.UpdatedAt = now()
 	})
 	if !ok {
@@ -2081,6 +2083,9 @@ func (h *Host) deleteSpace(id string) error {
 		return nil
 	}
 	h.closeSpaceRuntimeAll(id)
+	for _, sess := range h.spaces.sessionsOf(id) {
+		_ = h.cleanupSpaceWorktrees(context.Background(), id, sess.ID, "", true)
+	}
 	h.spaces.remove(id)
 	h.opts.Push(Push{Kind: "space_removed", SpaceID: id})
 	return nil
@@ -2411,6 +2416,10 @@ func (h *Host) spaceMembersLive(sp Space, sessionID string) []SpaceMemberLive {
 					item.Cancelling = true
 				}
 			}
+		}
+		if ms := h.spaces.memberState(sp.ID, sessionID, item.BotID); ms.WorktreePath != "" {
+			item.WorktreePath = ms.WorktreePath
+			item.WorktreeBranch = ms.WorktreeBranch
 		}
 	}
 
@@ -3785,6 +3794,10 @@ func extractThoughtFromConfigOptions(opts []any, overrideValue string) (value, l
 // space. It performs no runtime-state mutation: the caller settles the claimed
 // session entry atomically together with run registration.
 func (h *Host) connectSpaceSession(ctx context.Context, sp Space, sessionID string, bot Bot) (resumed bool, acpSessionID string, resolved spaceResolvedConfig, err error) {
+	return h.connectSpaceSessionWithWorktree(ctx, sp, sessionID, bot, false, false)
+}
+
+func (h *Host) connectSpaceSessionWithWorktree(ctx context.Context, sp Space, sessionID string, bot Bot, isLead, useWorktree bool) (resumed bool, acpSessionID string, resolved spaceResolvedConfig, err error) {
 	a, ok := h.agent(bot.AgentID)
 	if !ok {
 		return false, "", spaceResolvedConfig{}, fmt.Errorf("Bot「%s」绑定的 Agent 不存在：%s", bot.Name, bot.AgentID)
@@ -3793,7 +3806,7 @@ func (h *Host) connectSpaceSession(ctx context.Context, sp Space, sessionID stri
 		return false, "", spaceResolvedConfig{}, fmt.Errorf("没有找到 %s 的命令行（%s）", a.Name, a.Probe)
 	}
 
-	sessionCwd, err := h.resolveSpaceWorkspaceDir(&sp, true)
+	sessionCwd, ms, err := h.resolveSpaceMemberWorkDir(ctx, &sp, sessionID, bot, isLead, useWorktree)
 	if err != nil {
 		return false, "", spaceResolvedConfig{}, err
 	}
@@ -3806,7 +3819,6 @@ func (h *Host) connectSpaceSession(ctx context.Context, sp Space, sessionID stri
 	if scErr == nil {
 		openCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 		defer cancel()
-		ms := h.spaces.memberState(sp.ID, sessionID, bot.ID)
 		params := map[string]any{
 			"key":       spaceSessionKey(sp.ID, sessionID, bot.ID),
 			"agent":     map[string]any{"id": a.ID, "command": a.Command, "args": a.Args, "env": h.effectiveAgentEnv(a)},
@@ -4352,8 +4364,9 @@ func (h *Host) invokeSpaceBotWithRelease(
 	openSessionID := readySessionID
 	var openCfg spaceResolvedConfig
 	var connErr error
+	useWorktree := h.shouldUseSpaceWorktree(sp, sessionID, bot.ID, isLead, batchID)
 	if !wasReady {
-		resumed, openSessionID, openCfg, connErr = h.connectSpaceSession(openCtx, sp, sessionID, bot)
+		resumed, openSessionID, openCfg, connErr = h.connectSpaceSessionWithWorktree(openCtx, sp, sessionID, bot, isLead, useWorktree)
 	}
 	if connErr != nil {
 		h.spaceMu.Lock()
@@ -4453,6 +4466,9 @@ func (h *Host) invokeSpaceBotWithRelease(
 	digest := extractRecentSpaceDigestForBot(allEvents, afterSeq, digestBeforeSeq, digestLimit, bot.ID)
 
 	promptText := buildSpaceMemberPrompt(sp, bot, sf, bf, ms, hashes, freshSession, digest, source, instruction)
+	if ms.WorktreePath != "" {
+		promptText = fmt.Sprintf("【独立 Worktree 隔离】你当前运行在独立 Git Worktree 目录 `%s`（分支 `%s`，基准 `%s`）。请仅在此 Worktree 内修改文件，必要时调用 `space_claim` 声明正在编辑的文件或任务以避免与其他 Worker 冲突。\n\n", ms.WorktreePath, ms.WorktreeBranch, ms.WorktreeBase) + promptText
+	}
 	if arbHint := h.spaceArbitrationHint(runKey, bot.ID, triggerSeq); arbHint != "" {
 		promptText = arbHint + "\n\n" + promptText
 	}
@@ -4542,6 +4558,9 @@ func (h *Host) invokeSpaceBotWithRelease(
 		return
 	}
 	h.persistSpaceRuntime(spaceID, sessionID)
+	if batchID != "" {
+		_, _ = h.acquireSpaceClaim(spaceID, sessionID, bot.ID, bot.Name, runID, batchID, "task", batchID+":"+bot.ID, defaultSpaceClaimTTL)
+	}
 
 	// Advance LastSeenSeq only to this run's prompt snapshot watermark (readSeq),
 	// never to latestSeq, so concurrent peer/user messages arriving after readSeq
@@ -4914,6 +4933,7 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 		_ = h.spaces.updateSessionPreview(spaceID, sessionID, run.botName+": "+p)
 	}
 	h.pushSpaceLive(spaceID, sessionID)
+	h.releaseSpaceRunClaims(spaceID, sessionID, run.runID)
 	h.persistSpaceRuntime(spaceID, sessionID)
 
 	// A locally cancelled worker still owes its batch a terminal result. Global
@@ -5411,6 +5431,9 @@ func (h *Host) completeBatchWorker(spaceID, sessionID, batchID, runID, output, e
 	sb.WriteString("你之前派发的协作子任务已全部执行完毕，以下是各成员回报：\n\n")
 	for _, r := range ordered {
 		sb.WriteString(fmt.Sprintf("### @%s（任务：%s）\n", r.botName, oneLine(r.task, 80)))
+		if ms := h.spaces.memberState(spaceID, sessionID, r.botID); ms.WorktreeBranch != "" {
+			sb.WriteString(fmt.Sprintf("- 独立 Worktree 分支：`%s`（目录：`%s`）\n", ms.WorktreeBranch, ms.WorktreePath))
+		}
 		if r.errMsg != "" {
 			sb.WriteString(fmt.Sprintf("状态：执行失败（%s）\n\n", r.errMsg))
 		} else if strings.TrimSpace(r.output) != "" {

@@ -40,10 +40,12 @@ import type {
   SpaceDetail,
   SpaceIndexPage,
   SpaceIndexPageResult,
+  SpaceResourceClaim,
   SpaceResumeResult,
   SpaceSession,
   SpaceShard,
   SpaceToolDetail,
+  SpaceWorkerWorktree,
   SteerResult,
   SpaceFiles,
   SpaceInput,
@@ -169,6 +171,24 @@ export const api = {
     call<void>("SteerSpaceQueuedTask", id, sessionId, botId, runId),
   interruptSpaceQueuedTask: (id: string, sessionId: string, botId: string, runId: string) =>
     call<void>("InterruptSpaceQueuedTask", id, sessionId, botId, runId),
+  resumeSpaceRuntime: (id: string, sessionId: string) =>
+    call<number>("ResumeSpaceRuntime", id, sessionId),
+  spaceWorktrees: (id: string, sessionId: string) =>
+    call<SpaceWorkerWorktree[]>("SpaceWorktrees", id, sessionId),
+  mergeSpaceWorktree: (
+    id: string,
+    sessionId: string,
+    botId: string,
+    strategy: "merge" | "squash" = "merge",
+    commitMsg = "",
+    cleanup = true,
+  ) => call<void>("MergeSpaceWorktree", id, sessionId, botId, strategy, commitMsg, cleanup),
+  cleanupSpaceWorktrees: (id: string, sessionId: string, botId = "", force = false) =>
+    call<void>("CleanupSpaceWorktrees", id, sessionId, botId, force),
+  spaceClaims: (id: string, sessionId: string) =>
+    call<SpaceResourceClaim[]>("SpaceClaims", id, sessionId),
+  releaseSpaceClaim: (id: string, sessionId: string, claimId: string) =>
+    call<void>("ReleaseSpaceClaim", id, sessionId, claimId),
   cancelSpaceSession: (id: string, sessionId: string) => call<void>("CancelSpaceSession", id, sessionId),
   cancelSpaceBot: (id: string, sessionId: string, botId: string) => call<void>("CancelSpaceBot", id, sessionId, botId),
   respondSpace: (id: string, sessionId: string, botId: string, requestId: string, optionId: string) =>
