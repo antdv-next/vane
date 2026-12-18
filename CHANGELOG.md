@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### English
+
+- Conversation transfer: Settings › Import & Export lists chats grouped by Agent with search, virtualized selection and lazy previews. Export selected chats to a portable `.xchat` package, or choose entries from a package to import as new local conversations without overwriting existing IDs. Imported chats remain readable even when their Agent is not installed; the optional “continue from history” mode starts a fresh Agent session seeded with a bounded transcript summary, and source working directories missing on this machine can be mapped before import.
+
+### 简体中文
+
+- 会话导入与导出：设置 › 导入与导出 按 Agent 分组展示会话，支持搜索、虚拟滚动勾选与懒加载预览。可将所选会话导出为自包含的 `.xchat` 迁移包，也可从包中勾选导入为新的本地会话，绝不覆盖已有 ID。目标机器未安装对应 Agent 时仍可导入查看；可选的“基于历史继续”会开启新的 Agent 会话并注入有界历史摘要，原工作目录在本机不存在时可在导入前映射到新目录。
+
 ## 0.0.22
 
 ### English

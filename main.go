@@ -327,6 +327,25 @@ func desktop() {
 			}
 			return paths[0], nil
 		},
+		PickFile: func(ctx context.Context, title string, extensions []string) (string, error) {
+			paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+				Parent:  mygo.CallerWindow(ctx),
+				Title:   title,
+				Filters: []mygo.FileFilter{{Name: "x-chat 会话迁移包", Extensions: extensions}},
+			})
+			if err != nil || len(paths) == 0 {
+				return "", err
+			}
+			return paths[0], nil
+		},
+		SaveFile: func(ctx context.Context, title, suggestedName string, extensions []string) (string, error) {
+			return mygo.Dialog.Save(mygo.SaveDialogOptions{
+				Parent:      mygo.CallerWindow(ctx),
+				Title:       title,
+				DefaultPath: suggestedName,
+				Filters:     []mygo.FileFilter{{Name: "x-chat 会话迁移包", Extensions: extensions}},
+			})
+		},
 		CheckUpdates: func() { updater.CheckForUpdates() },
 		Reveal:       func(path string) error { mygo.Shell.ShowItemInFolder(path); return nil },
 		OpenExternal: func(target string) error {

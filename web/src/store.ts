@@ -54,6 +54,7 @@ import type {
   PendingPermission,
   Push,
   RemoteStatus,
+  TransferJob,
   ScheduledJob,
   ScheduledJobInput,
   Settings,
@@ -199,6 +200,8 @@ export const store = reactive({
   agentUpdateProgressById: {} as Record<string, AgentUpdateProgress>,
   /** Output lines of a running install, keyed by agent id. */
   agentUpdateLogsById: {} as Record<string, string[]>,
+  /** Most recent conversation import/export job, kept while settings is closed. */
+  transferJob: null as TransferJob | null,
   /** Live preview override while editing theme settings before saving. */
   themePreview: null as {
     theme?: Settings["theme"];
@@ -1151,6 +1154,9 @@ function onPush(p: Push) {
     case "remote_status":
       store.remoteStatus = p.remoteStatus;
       return;
+    case "transfer":
+      store.transferJob = p.transfer ?? null;
+      return;
     case "schedule_update":
       if (p.scheduleRemovedId) {
         store.schedules = store.schedules.filter((j) => j.id !== p.scheduleRemovedId);
@@ -1351,6 +1357,7 @@ function resetHostStateForSwitch() {
   store.botPanelPicker = false;
   store.turnOutcome = {};
   store.spaceOutcome = {};
+  store.transferJob = null;
 }
 
 async function resumeOrReloadAfterReconnect(generation: number, subscription: number) {

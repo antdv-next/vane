@@ -327,6 +327,20 @@ export interface Meta {
    */
   pendingFork?: boolean;
   /**
+   * PendingImport marks a conversation brought in from an .xchat package.
+   * Its ACP session is new, so the first prompt prepends a bounded history
+   * summary as <import-context> and then clears this marker.
+   */
+  pendingImport?: boolean;
+  /**
+   * ImportedAt/ImportedFrom mark imported history for the sidebar and for
+   * import provenance. ImportedCwd remembers the source working directory
+   * even when it could not be mapped on this machine.
+   */
+  importedAt?: number;
+  importedFrom?: string;
+  importedCwd?: string;
+  /**
    * ForkedFrom is the parent conversation id and ForkedFromTurnID the turn
    * (user_message id) the fork was cut at. The parent is never modified, so
    * the pair survives even after the parent is deleted.
@@ -391,7 +405,7 @@ export interface PendingPermission {
 
 /** Push is what the host tells the pages, as the "push" event. */
 export interface Push {
-  /** events | live | meta | removed | focus | settings | agent_update | term_out | term_exit | space_events | space_meta | space_live | space_done | space_session_removed | space_removed | editor_open | editor_sync | remote_status | schedule_update */
+  /** events | live | meta | removed | focus | settings | agent_update | term_out | term_exit | space_events | space_meta | space_live | space_done | space_session_removed | space_removed | editor_open | editor_sync | remote_status | schedule_update | transfer */
   kind: string;
   seq?: number;
   pushEpoch?: string;
@@ -417,6 +431,7 @@ export interface Push {
   remoteStatus?: RemoteStatus;
   scheduleJob?: ScheduledJob;
   scheduleRemovedId?: string;
+  transfer?: TransferJob;
 }
 
 /**
@@ -1034,6 +1049,179 @@ export interface TerminalSettings {
   shell?: string;
 }
 
+/**
+ * TransferArchiveInfo describes a finished export archive held in the temp
+ * area until it is saved or downloaded.
+ */
+export interface TransferArchiveInfo {
+  token: string;
+  fileName: string;
+  size: number;
+}
+
+/**
+ * TransferCandidate is one exportable x-chat conversation in the settings
+ * picker. It is intentionally only metadata: the transcript stays on disk.
+ */
+export interface TransferCandidate {
+  id: string;
+  title: string;
+  agentId: string;
+  agentName: string;
+  cwd?: string;
+  preview?: string;
+  createdAt: number;
+  updatedAt: number;
+  bytes: number;
+  archived?: boolean;
+  botName?: string;
+  agentAvailable: boolean;
+  exportable: boolean;
+  reason?: string;
+}
+
+/**
+ * TransferChunk is one base64 chunk of an export archive. The browser path
+ * uses it because it works identically on a local server and through remote
+ * control, whose RPC frames are JSON.
+ */
+export interface TransferChunk {
+  data: string;
+  size: number;
+  eof: boolean;
+}
+
+/**
+ * TransferConversationSummary is the manifest row shown by the import picker.
+ * It contains no transcript text beyond the sidebar-sized preview.
+ */
+export interface TransferConversationSummary {
+  id: string;
+  title: string;
+  agentId: string;
+  agentName: string;
+  cwd?: string;
+  preview?: string;
+  createdAt: number;
+  updatedAt: number;
+  bytes: number;
+  eventCount: number;
+  turnCount: number;
+  archived?: boolean;
+  botName?: string;
+  agentAvailable: boolean;
+  cwdAvailable: boolean;
+}
+
+/** TransferExportRequest selects local conversations to put in one package. */
+export interface TransferExportRequest {
+  ids: string[];
+}
+
+/**
+ * TransferFailure reports one selected conversation that could not be
+ * transferred. Other conversations in the same job may still have succeeded.
+ */
+export interface TransferFailure {
+  id: string;
+  title?: string;
+  error: string;
+}
+
+/**
+ * TransferFeatures tells the page which file transport it should use. Native
+ * file dialogs win on a local desktop; the browser upload/download path also
+ * works through remote control.
+ */
+export interface TransferFeatures {
+  nativeFiles: boolean;
+}
+
+/**
+ * TransferImportRequest selects package entries to import. CwdMap maps a
+ * source working directory to a directory on this machine; only mapped or
+ * already-existing source directories are used.
+ */
+export interface TransferImportRequest {
+  token: string;
+  ids: string[];
+  continue: boolean;
+  cwdMap?: Record<string, string>;
+}
+
+/** TransferInspection is a validated (but not yet imported) package index. */
+export interface TransferInspection {
+  token: string;
+  name: string;
+  size: number;
+  exportedAt: number;
+  appVersion: string;
+  conversations: TransferConversationSummary[];
+}
+
+/**
+ * TransferJob is a background import or export. Progress is also pushed as
+ * kind "transfer" so the settings pane can be closed and reopened safely.
+ */
+export interface TransferJob {
+  id: string;
+  /** import | export */
+  kind: string;
+  /** running | done | cancelled | error */
+  status: string;
+  completed: number;
+  total: number;
+  percent: number;
+  current?: string;
+  message?: string;
+  error?: string;
+  startedAt: number;
+  updatedAt: number;
+  importedIds?: string[];
+  importedTitles?: string[];
+  failures?: TransferFailure[];
+  downloadToken?: string;
+  fileName?: string;
+  fileSize?: number;
+}
+
+/**
+ * TransferPreview is the small preview dialog for a selected package entry or
+ * local export candidate.
+ */
+export interface TransferPreview {
+  id: string;
+  title: string;
+  agentId: string;
+  agentName: string;
+  cwd?: string;
+  turnCount: number;
+  messages: TransferPreviewMessage[];
+  truncated?: boolean;
+  sourceName?: string;
+}
+
+/**
+ * TransferPreviewMessage is one short line of a lazily opened transcript
+ * preview. The full conversation is never rendered inside the settings list.
+ */
+export interface TransferPreviewMessage {
+  /** user | assistant */
+  role: string;
+  agentName?: string;
+  text: string;
+}
+
+/**
+ * TransferPreviewRequest identifies one preview source. Package requests use
+ * the inspected token; local requests read only from the current store.
+ */
+export interface TransferPreviewRequest {
+  token?: string;
+  conversationId: string;
+  package: boolean;
+}
+
 /** WorkspaceFileInfo describes a workspace file and its streaming HTTP preview URL. */
 export interface WorkspaceFileInfo {
   url: string;
@@ -1133,6 +1321,7 @@ export const Host = {
   /** ArchiveSpaceSession archives or unarchives one session of a space. */
   archiveSpaceSession: bind<[string, string, boolean], void>("Host.ArchiveSpaceSession", (id: string, sessionID: string, archived: boolean) => [id, sessionID, archived]),
   attachWorktree: bind<[string, string], Meta>("Host.AttachWorktree", (agentID: string, path: string) => [agentID, path]),
+  beginTransferUpload: bind<[string, number], string>("Host.BeginTransferUpload", (name: string, size: number) => [name, size]),
   /** Bootstrap returns everything the first frame needs. */
   bootstrap: bind<[], Bootstrap>("Host.Bootstrap", () => []),
   /**
@@ -1165,6 +1354,7 @@ export const Host = {
    * its pending Lead callbacks.
    */
   cancelSpaceSession: bind<[string, string], void>("Host.CancelSpaceSession", (id: string, sessionID: string) => [id, sessionID]),
+  cancelTransferJob: bind<[string], void>("Host.CancelTransferJob", (id: string) => [id]),
   /**
    * CheckUpdates opens the app's update window; the check itself runs in the
    * background and the window reports the result. Only desktop builds have
@@ -1200,6 +1390,18 @@ export const Host = {
    * If no active session remains, a fresh empty session is created automatically.
    */
   deleteSpaceSession: bind<[string, string], void>("Host.DeleteSpaceSession", (id: string, sessionID: string) => [id, sessionID]),
+  /** DiscardTransferArchive releases a finished export after saving/downloading. */
+  discardTransferArchive: bind<[string], void>("Host.DiscardTransferArchive", (token: string) => [token]),
+  /**
+   * DiscardTransferSource releases an uploaded temp file. A natively picked file
+   * belongs to the user and is never deleted.
+   */
+  discardTransferSource: bind<[string], void>("Host.DiscardTransferSource", (token: string) => [token]),
+  /**
+   * DiscardTransferUpload aborts an incomplete browser upload and removes its
+   * temporary file.
+   */
+  discardTransferUpload: bind<[string], void>("Host.DiscardTransferUpload", (id: string) => [id]),
   /** EditorClose closes the detached editor window if open. */
   editorClose: bind<[], void>("Host.EditorClose", () => []),
   /** EditorOpen opens or focuses a file in the detached desktop editor window. */
@@ -1220,6 +1422,7 @@ export const Host = {
    * open requests queued while it was launching.
    */
   editorTakePending: bind<[], EditorOpenRequest[]>("Host.EditorTakePending", () => []),
+  finishTransferUpload: bind<[string], TransferInspection>("Host.FinishTransferUpload", (id: string) => [id]),
   /**
    * ForkConversation copies a conversation up to the given turn into a new
    * conversation and leaves the original untouched. turnID is the user_message
@@ -1277,6 +1480,12 @@ export const Host = {
   listSchedules: bind<[string], ScheduledJob[]>("Host.ListSchedules", (botID: string) => [botID]),
   /** ListSkills returns local skills discovered in project and user skill directories. */
   listSkills: bind<[string], SkillInfo[]>("Host.ListSkills", (cwd: string) => [cwd]),
+  /**
+   * ListTransferCandidates returns sidebar metadata for every persistent chat.
+   * Space sessions are intentionally not part of v1.
+   */
+  listTransferCandidates: bind<[], TransferCandidate[]>("Host.ListTransferCandidates", () => []),
+  listTransferJobs: bind<[], TransferJob[]>("Host.ListTransferJobs", () => []),
   listWorktrees: bind<[string], WorktreeInfo[]>("Host.ListWorktrees", (repoDir: string) => [repoDir]),
   /**
    * MergeSpaceWorktree merges one Space worker's isolated worktree branch back
@@ -1309,12 +1518,23 @@ export const Host = {
   openSpace: bind<[string, string], SpaceDetail>("Host.OpenSpace", (id: string, sessionID: string) => [id, sessionID]),
   /** PickFolder shows the system's folder dialog; "" when canceled or unavailable. */
   pickFolder: bind<[], string>("Host.PickFolder", () => []),
+  pickTransferFile: bind<[], TransferInspection>("Host.PickTransferFile", () => []),
   /** Pin pins or unpins a conversation to the top of the sidebar. */
   pin: bind<[string, boolean], Meta>("Host.Pin", (id: string, pinned: boolean) => [id, pinned]),
   /** PinSpace pins or unpins a space in the sidebar. */
   pinSpace: bind<[string, boolean], Space>("Host.PinSpace", (id: string, pinned: boolean) => [id, pinned]),
+  /**
+   * PreviewTransferConversation loads one short preview. It is never called by
+   * the selection list itself; the full conversation is not sent to the page.
+   */
+  previewTransferConversation: bind<[TransferPreviewRequest], TransferPreview>("Host.PreviewTransferConversation", (req: TransferPreviewRequest) => [req]),
   /** ProbeModels briefly connects to an agent to read its available configOptions (including models) without creating a conversation. */
   probeModels: bind<[string, string], unknown[]>("Host.ProbeModels", (agentID: string, cwd: string) => [agentID, cwd]),
+  /**
+   * ReadTransferArchive returns a bounded base64 chunk. Five hundred twelve KiB
+   * keeps every JSON RPC frame comfortably under the remote-control frame cap.
+   */
+  readTransferArchive: bind<[string, number, number], TransferChunk>("Host.ReadTransferArchive", (token: string, offset: number, maxBytes: number) => [token, offset, maxBytes]),
   /**
    * RefreshModels re-reads configOptions from a freshly spawned agent process,
    * so models added outside (dsh profile, npm install, provider config, or
@@ -1384,6 +1604,11 @@ export const Host = {
   /** SaveSpaceFiles saves edits to a space's SOUL.md and MEMORY.md. */
   saveSpaceFiles: bind<[string, string, string], SpaceFiles>("Host.SaveSpaceFiles", (id: string, soul: string, memory: string) => [id, soul, memory]),
   /**
+   * SaveTransferArchive writes a finished export to the path chosen in the
+   * native save dialog. It returns the selected absolute path for the result UI.
+   */
+  saveTransferArchive: bind<[string], string>("Host.SaveTransferArchive", (token: string) => [token]),
+  /**
    * Send sends the user's message. The reply streams in as push events.
    * Send appends a user message and starts a turn. When idempotencyKey is
    * non-empty, duplicate or retried calls with the same key return the original
@@ -1408,6 +1633,18 @@ export const Host = {
   spaceWorktrees: bind<[string, string], SpaceWorkerWorktree[]>("Host.SpaceWorktrees", (id: string, sessionID: string) => [id, sessionID]),
   /** StartBot wakes a bot in a fresh conversation and immediately sends its prompt with SOUL + MEMORY. */
   startBot: bind<[string, string], Meta>("Host.StartBot", (botID: string, promptOverride: string) => [botID, promptOverride]),
+  /**
+   * StartTransferExport validates the selected IDs and packages them in the
+   * background. Idle conversations are snapshotted one at a time, so selecting
+   * a large history never requires building one giant intermediate array.
+   */
+  startTransferExport: bind<[TransferExportRequest], TransferJob>("Host.StartTransferExport", (req: TransferExportRequest) => [req]),
+  /**
+   * StartTransferImport validates the request, then imports the selected entries
+   * in the background. Every entry is written independently, so a corrupt entry
+   * cannot leave a half-written conversation behind.
+   */
+  startTransferImport: bind<[TransferImportRequest], TransferJob>("Host.StartTransferImport", (req: TransferImportRequest) => [req]),
   /**
    * Steer injects guidance into a running conversation at the earliest in-turn or
    * turn boundary without cancelling the active turn.
@@ -1440,6 +1677,9 @@ export const Host = {
   termWrite: bind<[string, string], void>("Host.TermWrite", (id: string, data: string) => [id, data]),
   /** ToggleSchedule enables or disables a scheduled job. */
   toggleSchedule: bind<[string, boolean], ScheduledJob>("Host.ToggleSchedule", (id: string, enabled: boolean) => [id, enabled]),
+  /** TransferArchiveInfo returns the download metadata for a finished export. */
+  transferArchiveInfo: bind<[string], TransferArchiveInfo>("Host.TransferArchiveInfo", (token: string) => [token]),
+  transferFeatures: bind<[], TransferFeatures>("Host.TransferFeatures", () => []),
   /** UninstallAgent removes an installed agent via its detected original channel. */
   uninstallAgent: bind<[string], AgentUpdateResult | null>("Host.UninstallAgent", (agentID: string) => [agentID]),
   /** UpdateSpace updates a space's name, members, lead, directory, or permission policy and refreshes ROSTER.md. */
@@ -1464,6 +1704,7 @@ export const Host = {
   /** WorkspaceWriteFile saves UTF-8 text content to a file inside cwd. */
   workspaceWriteFile: bind<[string, string, string], void>("Host.WorkspaceWriteFile", (cwd: string, relPath: string, content: string) => [cwd, relPath, content]),
   worktreeStatus: bind<[string], WorktreeStatus>("Host.WorktreeStatus", (id: string) => [id]),
+  writeTransferUpload: bind<[string, number, string], void>("Host.WriteTransferUpload", (id: string, offset: number, data: string) => [id, offset, data]),
 } as const;
 
 // ---- Events ----

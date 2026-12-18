@@ -46,7 +46,11 @@ func (h *Host) forkConversation(id, turnID string) (Meta, error) {
 	}
 	child.AcpSessionID = ""
 	child.PendingHandoff = false
+	child.PendingImport = false
 	child.PendingFork = true
+	child.ImportedAt = 0
+	child.ImportedFrom = ""
+	child.ImportedCwd = ""
 	child.ForkedFrom = parent.ID
 	child.ForkedFromTurnID = boundaryTurnID
 	child.CreatedAt = t

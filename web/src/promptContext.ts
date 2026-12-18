@@ -1,8 +1,9 @@
 /**
  * The host prepends context blocks to the user's prompt before it reaches an
- * agent: <bot-context> (Bot identity), <handoff-context> (switched agent) and
- * <fork-context> (copied transcript of a forked chat). They nest in the order
- * they were injected, so a forked Bot chat arrives as
+ * agent: <bot-context> (Bot identity), <handoff-context> (switched agent),
+ * <fork-context> (copied transcript of a forked chat) and <import-context>
+ * (transcript brought in from an .xchat package). They nest in the order they
+ * were injected, so a forked Bot chat arrives as
  *
  *   <fork-context>…</fork-context>
  *
@@ -14,7 +15,7 @@
  * before rendering the bubble; leaving one behind shows the injected block
  * (SOUL.md, MEMORY.md, …) as if the user had typed it.
  */
-export type InjectedContextKind = "fork" | "handoff" | "bot";
+export type InjectedContextKind = "import" | "fork" | "handoff" | "bot";
 
 export interface ParsedPrompt {
   /** Outermost injected block, used to label the context divider. */
@@ -26,7 +27,7 @@ export interface ParsedPrompt {
 }
 
 /** Same depth bound as the host's stripDisplayContext, so both sides agree. */
-const MAX_INJECTED_DEPTH = 3;
+const MAX_INJECTED_DEPTH = 64;
 
 export function parseInjectedPrompt(raw: string): ParsedPrompt {
   let rest = raw.trim();
@@ -42,7 +43,7 @@ export function parseInjectedPrompt(raw: string): ParsedPrompt {
     return true;
   };
   for (let i = 0; i < MAX_INJECTED_DEPTH; i++) {
-    if (!unwrap("fork") && !unwrap("handoff") && !unwrap("bot")) break;
+    if (!unwrap("import") && !unwrap("fork") && !unwrap("handoff") && !unwrap("bot")) break;
   }
   const kind = parts[0]?.kind ?? null;
   return {
