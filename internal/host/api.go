@@ -294,8 +294,11 @@ func (a *API) Connect(ctx context.Context, id string) (LiveState, error) {
 }
 
 // Send sends the user's message. The reply streams in as push events.
-func (a *API) Send(ctx context.Context, id string, blocks []Block) error {
-	return a.h.send(context.WithoutCancel(ctx), id, blocks)
+// Send appends a user message and starts a turn. When idempotencyKey is
+// non-empty, duplicate or retried calls with the same key return the original
+// outcome without duplicating the user_message or re-triggering the agent.
+func (a *API) Send(ctx context.Context, id string, blocks []Block, idempotencyKey string) error {
+	return a.h.sendWithKey(context.WithoutCancel(ctx), id, blocks, idempotencyKey)
 }
 
 // Cancel stops the running turn.
@@ -963,16 +966,17 @@ func (a *API) GetSpaceArtifact(id, sessionID, artifactID string) (SpaceArtifact,
 }
 
 // SendSpace sends a user message to one session of a space, routing to
-// explicitly @-mentioned bots or the Lead Agent.
-func (a *API) SendSpace(ctx context.Context, id, sessionID string, blocks []Block) error {
-	return a.h.sendSpaceMessage(context.WithoutCancel(ctx), id, sessionID, blocks)
+// explicitly @-mentioned bots or the Lead Agent. When idempotencyKey is
+// non-empty, duplicate/retried calls with the same key are deduplicated.
+func (a *API) SendSpace(ctx context.Context, id, sessionID string, blocks []Block, idempotencyKey string) error {
+	return a.h.sendSpaceMessageWithModeKey(context.WithoutCancel(ctx), id, sessionID, blocks, false, idempotencyKey)
 }
 
 // InterruptSpace aborts the current orchestration, running bots, pending
 // dispatches and queued tasks in one space session, then immediately sends the
 // user's steering message as a high-priority override.
-func (a *API) InterruptSpace(ctx context.Context, id, sessionID string, blocks []Block) error {
-	return a.h.interruptSpaceMessage(context.WithoutCancel(ctx), id, sessionID, blocks)
+func (a *API) InterruptSpace(ctx context.Context, id, sessionID string, blocks []Block, idempotencyKey string) error {
+	return a.h.sendSpaceMessageWithModeKey(context.WithoutCancel(ctx), id, sessionID, blocks, true, idempotencyKey)
 }
 
 // ApproveSpaceDispatch approves a pending Leader dispatch proposal (all entries

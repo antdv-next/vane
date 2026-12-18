@@ -314,7 +314,7 @@ describe("Space load selection and lifetime", () => {
     expect(mod.store.activeSpaceSessionId).toBe("B-session");
     expect(mod.activeSpaceSession.value?.id).toBe("B-session");
     await mod.sendSpace("B", mod.store.activeSpaceSessionId!, [{ type: "text", text: "test" }]);
-    expect(mocks.api.sendSpace).toHaveBeenLastCalledWith("B", "B-session", [{ type: "text", text: "test" }]);
+    expect(mocks.api.sendSpace).toHaveBeenLastCalledWith("B", "B-session", [{ type: "text", text: "test" }], expect.any(String));
   });
 
   it("rechecks selection after a warm resume, including switches within the same space", async () => {
@@ -802,7 +802,7 @@ describe("btw ephemeral side chats", () => {
     mocks.api.send.mockResolvedValueOnce(undefined);
     await mod.sendBtw("chat", [{ type: "text", text: "hi" }]);
     expect(mocks.api.btwOpen).toHaveBeenCalledTimes(2);
-    expect(mocks.api.send).toHaveBeenCalledWith("btw-2", [{ type: "text", text: "hi" }]);
+    expect(mocks.api.send).toHaveBeenCalledWith("btw-2", [{ type: "text", text: "hi" }], expect.any(String));
     expect(mod.store.btwThreads.chat).toBe("btw-2");
   });
 

@@ -109,7 +109,7 @@ export const api = {
     call<void>("RemoveWorktreeByPath", wtPath, deleteBranch),
   open: (id: string) => call<Conversation>("Open", id),
   connect: (id: string) => call<LiveState>("Connect", id),
-  send: (id: string, blocks: Block[]) => call<void>("Send", id, blocks),
+  send: (id: string, blocks: Block[], idempotencyKey = "") => call<void>("Send", id, blocks, idempotencyKey),
   cancel: (id: string) => call<void>("Cancel", id),
   respond: (id: string, requestId: string, optionId: string) => call<void>("Respond", id, requestId, optionId),
   setMode: (id: string, modeId: string) => call<void>("SetMode", id, modeId),
@@ -148,8 +148,10 @@ export const api = {
     call<SpaceResumeResult>("ResumeSpaceStream", spaceId, sessionId, afterSeq),
   getSpaceArtifact: (id: string, sessionId: string, artifactId: string) =>
     call<SpaceArtifact>("GetSpaceArtifact", id, sessionId, artifactId),
-  sendSpace: (id: string, sessionId: string, blocks: Block[]) => call<void>("SendSpace", id, sessionId, blocks),
-  interruptSpace: (id: string, sessionId: string, blocks: Block[]) => call<void>("InterruptSpace", id, sessionId, blocks),
+  sendSpace: (id: string, sessionId: string, blocks: Block[], idempotencyKey = "") =>
+    call<void>("SendSpace", id, sessionId, blocks, idempotencyKey),
+  interruptSpace: (id: string, sessionId: string, blocks: Block[], idempotencyKey = "") =>
+    call<void>("InterruptSpace", id, sessionId, blocks, idempotencyKey),
   approveSpaceDispatch: (id: string, sessionId: string, dispatchId: string, runIds: string[] = []) =>
     call<void>("ApproveSpaceDispatch", id, sessionId, dispatchId, runIds),
   rejectSpaceDispatch: (id: string, sessionId: string, dispatchId: string, reason = "") =>

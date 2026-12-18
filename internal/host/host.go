@@ -50,11 +50,12 @@ type Options struct {
 
 // Host owns the conversations and the sidecar.
 type Host struct {
-	opts    Options
-	journal *txJournal
-	bootID  string
-	store   *store
-	spaces  *spaceStore
+	opts        Options
+	journal     *txJournal
+	idempotency *idempotencyStore
+	bootID      string
+	store       *store
+	spaces      *spaceStore
 
 	envMu        sync.Mutex
 	envLoaded    bool
@@ -319,9 +320,10 @@ func New(opts Options) (*Host, error) {
 		return nil, err
 	}
 	h := &Host{
-		opts:          opts,
-		journal:       journal,
-		bootID:        newID(),
+		opts:              opts,
+		journal:           journal,
+		idempotency:       openIdempotencyStore(opts.DataDir, journal),
+		bootID:            newID(),
 		localPush:     localPush,
 		store:         st,
 		spaces:        spSt,
@@ -1309,6 +1311,10 @@ func friendlyError(a AgentInfo, err error) error {
 }
 
 func (h *Host) send(ctx context.Context, id string, blocks []Block) error {
+	return h.sendWithKey(ctx, id, blocks, "")
+}
+
+func (h *Host) sendWithKey(ctx context.Context, id string, blocks []Block, idempotencyKey string) error {
 	m, ok := h.store.meta(id)
 	if !ok {
 		return errors.New("对话不存在")
@@ -1316,11 +1322,23 @@ func (h *Host) send(ctx context.Context, id string, blocks []Block) error {
 	if len(blocks) == 0 {
 		return errors.New("消息不能为空")
 	}
+	trimmedKey := strings.TrimSpace(idempotencyKey)
+	msgID, duplicate, waitErr, finishIdemp := h.idempotency.begin("chat", id, trimmedKey)
+	if duplicate {
+		return waitErr
+	}
+	committed := false
+	var sendErr error
+	defer func() {
+		finishIdemp(sendErr, committed)
+	}()
+
 	h.liveMu.Lock()
 	current := h.lives[id]
 	if h.sending[id] || (current != nil && current.state.Status == "running") {
 		h.liveMu.Unlock()
-		return errors.New("上一轮还没结束，先停止它或等它完成")
+		sendErr = errors.New("上一轮还没结束，先停止它或等它完成")
+		return sendErr
 	}
 	if h.sending == nil {
 		h.sending = make(map[string]bool)
@@ -1334,7 +1352,8 @@ func (h *Host) send(ctx context.Context, id string, blocks []Block) error {
 	}()
 	blocks = stripInjectedBlocks(blocks)
 	if len(blocks) == 0 {
-		return errors.New("消息不能为空")
+		sendErr = errors.New("消息不能为空")
+		return sendErr
 	}
 	blocks = h.injectBotContextIfNeeded(m, blocks)
 	blocks, usedHandoff := h.injectHandoffContextIfNeeded(m, blocks)
@@ -1353,14 +1372,19 @@ func (h *Host) send(ctx context.Context, id string, blocks []Block) error {
 			text += s
 		}
 	}
-	h.emit(id, Event{
+	userEv := Event{
 		"type":      "user_message",
-		"id":        newID(),
+		"id":        msgID,
 		"blocks":    blocks,
 		"agentId":   m.AgentID,
 		"agentName": m.AgentName,
 		"t":         now(),
-	})
+	}
+	if trimmedKey != "" {
+		userEv["idempotencyKey"] = trimmedKey
+	}
+	h.emit(id, userEv)
+	committed = true
 	first := m.Preview == ""
 	displayText := stripDisplayContext(text)
 	fallbackPreview := ""

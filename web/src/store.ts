@@ -1850,6 +1850,15 @@ export function popQueuedToDraft(id: string, queueId: string) {
   }
 }
 
+let idempotencySeq = 0;
+
+function newIdempotencyKey(prefix: string): string {
+  const rand = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${++idempotencySeq}-${Math.random().toString(36).slice(2, 10)}`;
+  return `${prefix}-${rand}`;
+}
+
 async function drainQueue(id: string) {
   if (draining.has(id)) return;
   const list = store.queues[id];
@@ -1859,9 +1868,9 @@ async function drainQueue(id: string) {
   store.queues[id] = rest;
   draining.add(id);
   try {
-    await api.send(id, next.blocks);
+    await api.send(id, next.blocks, next.id);
   } catch {
-    // Restore failed item to the front so the user doesn't lose it.
+    // Restore failed item to the front so the user doesn't lose it; retrying reuses next.id.
     store.queues[id] = [next, ...(store.queues[id] ?? [])];
   } finally {
     draining.delete(id);
@@ -1884,9 +1893,9 @@ export async function steerQueued(id: string, queueId: string) {
   }
 }
 
-export async function send(id: string, blocks: Block[]) {
+export async function send(id: string, blocks: Block[], idempotencyKey?: string) {
   store.drafts[id] = "";
-  await api.send(id, blocks);
+  await api.send(id, blocks, idempotencyKey || newIdempotencyKey("msg"));
 }
 
 export const cancel = (id: string) => {
@@ -1958,9 +1967,9 @@ export async function ensureBtwThread(parentId: string): Promise<string> {
 }
 
 /** Sends one user message into the parent conversation's ephemeral thread. */
-export async function sendBtw(parentId: string, blocks: Block[]): Promise<void> {
+export async function sendBtw(parentId: string, blocks: Block[], idempotencyKey?: string): Promise<void> {
   const id = await ensureBtwThread(parentId);
-  await api.send(id, blocks);
+  await api.send(id, blocks, idempotencyKey || newIdempotencyKey("btw"));
 }
 
 /** Discards one conversation's btw thread (the next send starts a fresh one). */
@@ -2565,14 +2574,14 @@ export async function deleteSpace(id: string) {
   }
 }
 
-export async function sendSpace(spaceId: string, sessionId: string, blocks: Block[]) {
+export async function sendSpace(spaceId: string, sessionId: string, blocks: Block[], idempotencyKey?: string) {
   store.spaceDrafts[sessionId] = "";
-  await api.sendSpace(spaceId, sessionId, blocks);
+  await api.sendSpace(spaceId, sessionId, blocks, idempotencyKey || newIdempotencyKey("smsg"));
 }
 
-export async function interruptSpace(spaceId: string, sessionId: string, blocks: Block[]) {
+export async function interruptSpace(spaceId: string, sessionId: string, blocks: Block[], idempotencyKey?: string) {
   store.spaceDrafts[sessionId] = "";
-  await api.interruptSpace(spaceId, sessionId, blocks);
+  await api.interruptSpace(spaceId, sessionId, blocks, idempotencyKey || newIdempotencyKey("sint"));
 }
 
 export const approveSpaceDispatch = (spaceId: string, sessionId: string, dispatchId: string, runIds: string[] = []) =>

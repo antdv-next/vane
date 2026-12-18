@@ -3917,14 +3917,18 @@ func spaceAttachmentFallbackPreview(extraBlocks []Block) string {
 }
 
 func (h *Host) sendSpaceMessage(ctx context.Context, spaceID, sessionID string, blocks []Block) error {
-	return h.sendSpaceMessageWithMode(ctx, spaceID, sessionID, blocks, false)
+	return h.sendSpaceMessageWithModeKey(ctx, spaceID, sessionID, blocks, false, "")
 }
 
 func (h *Host) interruptSpaceMessage(ctx context.Context, spaceID, sessionID string, blocks []Block) error {
-	return h.sendSpaceMessageWithMode(ctx, spaceID, sessionID, blocks, true)
+	return h.sendSpaceMessageWithModeKey(ctx, spaceID, sessionID, blocks, true, "")
 }
 
 func (h *Host) sendSpaceMessageWithMode(ctx context.Context, spaceID, sessionID string, blocks []Block, interrupt bool) error {
+	return h.sendSpaceMessageWithModeKey(ctx, spaceID, sessionID, blocks, interrupt, "")
+}
+
+func (h *Host) sendSpaceMessageWithModeKey(ctx context.Context, spaceID, sessionID string, blocks []Block, interrupt bool, idempotencyKey string) error {
 	sp, ok := h.spaces.get(spaceID)
 	if !ok {
 		return errors.New("协作空间不存在")
@@ -3938,6 +3942,21 @@ func (h *Host) sendSpaceMessageWithMode(ctx context.Context, spaceID, sessionID 
 	}
 	sessionID = sess.ID
 	runKey := spaceRunKey(spaceID, sessionID)
+
+	trimmedKey := strings.TrimSpace(idempotencyKey)
+	scope := "space"
+	if interrupt {
+		scope = "space_interrupt"
+	}
+	msgID, duplicate, waitErr, finishIdemp := h.idempotency.begin(scope, runKey, trimmedKey)
+	if duplicate {
+		return waitErr
+	}
+	committed := false
+	var sendErr error
+	defer func() {
+		finishIdemp(sendErr, committed)
+	}()
 	var textParts []string
 	var extraBlocks []Block
 	for _, b := range blocks {
@@ -3981,17 +4000,22 @@ func (h *Host) sendSpaceMessageWithMode(ctx context.Context, spaceID, sessionID 
 
 	userEv := Event{
 		"type":   "user_message",
-		"id":     newID(),
+		"id":     msgID,
 		"blocks": blocks,
 		"t":      now(),
+	}
+	if trimmedKey != "" {
+		userEv["idempotencyKey"] = trimmedKey
 	}
 	if len(mentions) > 0 {
 		userEv["mentions"] = mentions
 	}
 	stamped, err := h.emitSpace(runKey, userEv)
 	if err != nil {
+		sendErr = err
 		return err
 	}
+	committed = true
 	var msgSeq int64
 	if len(stamped) > 0 {
 		msgSeq = eventSeq(stamped[len(stamped)-1])

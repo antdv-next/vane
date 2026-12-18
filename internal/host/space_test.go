@@ -901,7 +901,7 @@ func TestSpaceSessionMigrationAndIsolation(t *testing.T) {
 	if events := spaceTestTranscript(t, api, d2); len(events) != 0 {
 		t.Fatalf("new session should be empty, got %+v", events)
 	}
-	if err := api.SendSpace(context.Background(), sp.ID, sess2.ID, []Block{{"type": "text", "text": "第二轮任务"}}); err != nil {
+	if err := api.SendSpace(context.Background(), sp.ID, sess2.ID, []Block{{"type": "text", "text": "第二轮任务"}}, ""); err != nil {
 		t.Fatal(err)
 	}
 	d2b, _ := api.OpenSpace(sp.ID, sess2.ID)
@@ -1083,7 +1083,7 @@ func TestNewSpaceSessionReusesEmptyAndPopulatesPreview(t *testing.T) {
 	}
 
 	// Sending a message immediately stamps the session preview and auto-renames it
-	if err := api.SendSpace(context.Background(), sp.ID, initialID, []Block{{"type": "text", "text": "优化终端高度问题"}}); err != nil {
+	if err := api.SendSpace(context.Background(), sp.ID, initialID, []Block{{"type": "text", "text": "优化终端高度问题"}}, ""); err != nil {
 		t.Fatal(err)
 	}
 	detail, err := api.OpenSpace(sp.ID, initialID)
