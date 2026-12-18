@@ -50,9 +50,11 @@ type Options struct {
 
 // Host owns the conversations and the sidecar.
 type Host struct {
-	opts   Options
-	store  *store
-	spaces *spaceStore
+	opts    Options
+	journal *txJournal
+	bootID  string
+	store   *store
+	spaces  *spaceStore
 
 	envMu        sync.Mutex
 	envLoaded    bool
@@ -291,13 +293,23 @@ func New(opts Options) (*Host, error) {
 		opts.Push = func(Push) {}
 	}
 	localPush := opts.Push
-	st, err := openStore(opts.DataDir)
+	journal, journalReport, err := openTxJournal(opts.DataDir)
 	if err != nil {
 		return nil, err
 	}
-	spSt, err := openSpaceStore(opts.DataDir)
+	if journalReport.ReplayedTransactions > 0 || journalReport.RolledBackTransactions > 0 {
+		logf("事务日志恢复完成: replayed=%d rolledBack=%d", journalReport.ReplayedTransactions, journalReport.RolledBackTransactions)
+	}
+	st, err := openStoreWithJournal(opts.DataDir, journal)
 	if err != nil {
 		return nil, err
+	}
+	spSt, err := openSpaceStoreWithJournal(opts.DataDir, journal)
+	if err != nil {
+		return nil, err
+	}
+	if report := verifyStorageConsistency(st, spSt); report.ClampedMemberCursors > 0 || len(report.Warnings) > 0 {
+		logf("存储一致性校验: clamped=%d warnings=%d", report.ClampedMemberCursors, len(report.Warnings))
 	}
 	schedSt, err := openScheduleStore(opts.DataDir)
 	if err != nil {
@@ -305,6 +317,8 @@ func New(opts Options) (*Host, error) {
 	}
 	h := &Host{
 		opts:          opts,
+		journal:       journal,
+		bootID:        newID(),
 		localPush:     localPush,
 		store:         st,
 		spaces:        spSt,

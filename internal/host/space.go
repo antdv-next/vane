@@ -145,7 +145,8 @@ func splitSpaceRunKey(runKey string) (spaceID, sessionID string) {
 // per-session transcript.json / state.json with atomic writes and 400ms
 // coalescing.
 type spaceStore struct {
-	dir string
+	dir     string
+	journal *txJournal
 
 	flushMu        sync.Mutex
 	mu             sync.Mutex
@@ -173,11 +174,20 @@ type spaceStore struct {
 }
 
 func openSpaceStore(dir string) (*spaceStore, error) {
+	j, _, err := openTxJournal(dir)
+	if err != nil {
+		return nil, err
+	}
+	return openSpaceStoreWithJournal(dir, j)
+}
+
+func openSpaceStoreWithJournal(dir string, journal *txJournal) (*spaceStore, error) {
 	if err := os.MkdirAll(filepath.Join(dir, "spaces"), 0o755); err != nil {
 		return nil, err
 	}
 	s := &spaceStore{
 		dir:            dir,
+		journal:        journal,
 		spaces:         map[string]*Space{},
 		sessions:       map[string][]*SpaceSession{},
 		events:         map[string][]Event{},
@@ -192,7 +202,7 @@ func openSpaceStore(dir string) (*spaceStore, error) {
 		dirty:          map[string]bool{},
 		dirtyRev:       map[string]uint64{},
 		gone:           map[string]bool{},
-		write:          writeAtomic,
+		write:          nil,
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "spaces_index.json"))
 	if err == nil {
@@ -956,6 +966,7 @@ func (s *spaceStore) flushPending(gen uint64) {
 		jobs[key] = job
 	}
 	writeFn := s.write
+	useJournal := s.journal != nil && writeFn == nil
 	if writeFn == nil {
 		writeFn = writeAtomic
 	}
@@ -963,6 +974,7 @@ func (s *spaceStore) flushPending(gen uint64) {
 
 	failed := map[string]bool{}
 	var failures []error
+	encoded := make(map[string][]byte, len(jobs))
 	for key, job := range jobs {
 		var data []byte
 		var err error
@@ -976,14 +988,34 @@ func (s *spaceStore) flushPending(gen uint64) {
 			failures = append(failures, fmt.Errorf("encode %s: %w", job.path, err))
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(job.path), 0o755); err != nil {
-			failed[key] = true
-			failures = append(failures, fmt.Errorf("write %s: %w", job.path, err))
-			continue
+		encoded[key] = data
+	}
+	if useJournal && len(encoded) > 0 {
+		ops := make([]txOp, 0, len(encoded))
+		for key, data := range encoded {
+			ops = append(ops, txOp{
+				Key:  key,
+				Path: jobs[key].path,
+				Data: data,
+				Mode: 0o644,
+			})
 		}
-		if err := writeFn(job.path, data); err != nil {
+		for key, err := range s.journal.CommitPartial(ops) {
 			failed[key] = true
-			failures = append(failures, fmt.Errorf("write %s: %w", job.path, err))
+			failures = append(failures, fmt.Errorf("write %s: %w", jobs[key].path, err))
+		}
+	} else {
+		for key, data := range encoded {
+			job := jobs[key]
+			if err := os.MkdirAll(filepath.Dir(job.path), 0o755); err != nil {
+				failed[key] = true
+				failures = append(failures, fmt.Errorf("write %s: %w", job.path, err))
+				continue
+			}
+			if err := writeFn(job.path, data); err != nil {
+				failed[key] = true
+				failures = append(failures, fmt.Errorf("write %s: %w", job.path, err))
+			}
 		}
 	}
 

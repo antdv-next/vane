@@ -234,13 +234,7 @@ func (rm *RemoteManager) saveStateLocked() {
 		return
 	}
 	_ = os.MkdirAll(filepath.Dir(rm.statePath), 0o755)
-	tmp := fmt.Sprintf("%s.tmp.%d", rm.statePath, time.Now().UnixNano())
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return
-	}
-	if err := os.Rename(tmp, rm.statePath); err != nil {
-		_ = os.Remove(tmp)
-	}
+	_ = writeAtomicMode(rm.statePath, b, 0o600)
 }
 
 func (rm *RemoteManager) deviceName() string {
