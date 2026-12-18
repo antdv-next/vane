@@ -35,6 +35,7 @@ import {
   selectedCountForGroup,
   selectedTransferIDs,
   setTransferSelection,
+  transferMatchesQuery,
   visibleTransferRows,
   type TransferPickItem,
   type TransferRow,
@@ -88,6 +89,7 @@ const uploadPercent = ref(0);
 const uploadError = ref("");
 const startingImport = ref(false);
 const startingExport = ref(false);
+let pendingImportCleanupJobId = "";
 // Import and export keep independent latest-job slots. A background push for
 // one direction must never replace the result being viewed in the other.
 const importJob = ref<TransferJob | null>(null);
@@ -122,15 +124,7 @@ const queryBaseItems = computed(() => {
     direction.value === "export" && exportOnlyUsable.value
       ? currentItems.value.filter((item) => item.exportable !== false)
       : currentItems.value;
-  return source.filter((item) => {
-    const q = query.value.trim().toLowerCase();
-    if (!q) return true;
-    return [item.title, item.preview, item.cwd, item.agentId, item.agentName, item.botName]
-      .filter(Boolean)
-      .join("\n")
-      .toLowerCase()
-      .includes(q);
-  });
+  return source.filter((item) => transferMatchesQuery(item, query.value));
 });
 
 const agentChips = computed(() =>
@@ -171,7 +165,21 @@ const jobVisible = computed(() => {
 const missingCwdGroups = computed(() => {
   const counts = new Map<string, number>();
   for (const item of selectedImportItems.value) {
-    if (item.cwd && item.cwdAvailable === false) counts.set(item.cwd, (counts.get(item.cwd) || 0) + 1);
+    const cwd = item.cwd?.trim() || "";
+    if (cwd && item.cwdAvailable === false) counts.set(cwd, (counts.get(cwd) || 0) + 1);
+  }
+  return [...counts.entries()].map(([cwd, count]) => ({
+    cwd,
+    count,
+    countLabel: `${count} 条`,
+    mapped: cwdMap[cwd] || "",
+  }));
+});
+const existingCwdGroups = computed(() => {
+  const counts = new Map<string, number>();
+  for (const item of selectedImportItems.value) {
+    const cwd = item.cwd?.trim() || "";
+    if (cwd && item.cwdAvailable !== false) counts.set(cwd, (counts.get(cwd) || 0) + 1);
   }
   return [...counts.entries()].map(([cwd, count]) => ({
     cwd,
@@ -184,9 +192,11 @@ const unmappedCwdCount = computed(() => missingCwdGroups.value.filter((g) => !g.
 const canStartImport = computed(
   () => selectedImportItems.value.length > 0 && !startingImport.value && !(continueImport.value && unmappedCwdCount.value > 0),
 );
-const existingCwdCount = computed(
-  () => selectedImportItems.value.filter((item) => item.cwd && item.cwdAvailable !== false).length,
-);
+const exportedCount = computed(() => {
+  const j = activeJob.value;
+  if (!j) return 0;
+  return Math.max(0, j.total - (j.failures?.length || 0));
+});
 
 const jobHasFailures = computed(() => Boolean(activeJob.value?.failures?.length));
 const jobTitle = computed(() => {
@@ -486,6 +496,10 @@ function onCwdPicked(path: string) {
   if (source && path) cwdMap[source] = path;
 }
 
+function clearCwdMapping(cwd: string) {
+  delete cwdMap[cwd];
+}
+
 async function startImport() {
   if (!inspection.value || !canStartImport.value) return;
   startingImport.value = true;
@@ -496,7 +510,12 @@ async function startImport() {
       continue: continueImport.value,
       cwdMap: { ...cwdMap },
     });
+    pendingImportCleanupJobId = job.id;
     adoptJob(job);
+    if (importJob.value?.id === pendingImportCleanupJobId && importJob.value.status !== "running") {
+      pendingImportCleanupJobId = "";
+      discardInspectionSource();
+    }
     cancelling.value = false;
     savedPath.value = "";
     savedError.value = "";
@@ -708,13 +727,23 @@ watch(
 );
 
 watch(
-  () => activeJob.value?.status,
+  () => importJob.value?.status,
   (status) => {
-    if (status && status !== "running") {
-      cancelling.value = false;
-      if (activeJob.value?.kind === "import") discardInspectionSource();
+    if (!status || status === "running") return;
+    if (direction.value === "import") cancelling.value = false;
+    if (pendingImportCleanupJobId && importJob.value?.id === pendingImportCleanupJobId) {
+      pendingImportCleanupJobId = "";
+      discardInspectionSource();
     }
-    if (status === "done" && activeJob.value?.kind === "export") {
+  },
+);
+
+watch(
+  () => exportJob.value?.status,
+  (status, prev) => {
+    if (!status || status === "running") return;
+    if (direction.value === "export") cancelling.value = false;
+    if (status === "done" && prev === "running") {
       void loadCandidates();
     }
   },
@@ -994,9 +1023,31 @@ onBeforeUnmount(() => {
             </div>
           </section>
 
-          <div v-if="existingCwdCount > 0" class="text-[11px] text-ink-3 leading-[1.55]">
-            另有 {{ existingCwdCount }} 条所选对话的原工作目录在本机存在，将直接沿用。
-          </div>
+          <section v-if="existingCwdGroups.length" class="flex flex-col gap-2">
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-[12px] fw-560 text-ink">本机已存在的工作目录</div>
+              <div class="text-[11px] text-ink-3">默认沿用原目录，也可改映射到其他目录</div>
+            </div>
+            <div
+              v-for="group in existingCwdGroups"
+              :key="group.cwd"
+              class="rounded-[10px] border border-solid border-line bg-hover px-3 py-2.5 flex items-center gap-2.5"
+            >
+              <FolderOpenOutlined class="text-ink-3 flex-none" />
+              <div class="min-w-0 flex-1">
+                <div class="text-[11.5px] text-ink-2 font-mono truncate" :title="group.cwd">{{ group.cwd }}</div>
+                <div class="text-[11px] text-ink-3 mt-[2px]">
+                  {{ group.count }} 条已选对话 ·
+                  <span v-if="group.mapped" class="text-ok">已改映射到 <span class="font-mono">{{ group.mapped }}</span></span>
+                  <span v-else>将沿用本机同名目录</span>
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5 flex-none">
+                <Button v-if="group.mapped" size="small" @click="clearCwdMapping(group.cwd)">恢复原目录</Button>
+                <Button size="small" @click="openCwdPicker(group.cwd)">{{ group.mapped ? "更换目录" : "改映射" }}</Button>
+              </div>
+            </div>
+          </section>
 
           <div class="rounded-[10px] bg-hover border border-solid border-line px-3 py-2.5 text-[11.5px] text-ink-3 leading-[1.6]">
             原文件的附件路径、工具输出和代码引用都会完整保留为历史文本；工作区里的文件本身不会被打包。需要文件的话，请另行迁移仓库。
@@ -1365,7 +1416,7 @@ onBeforeUnmount(() => {
               <div class="min-w-0 flex-1">
                 <div class="text-[12px] fw-560 text-ink truncate" :title="activeJob.fileName">{{ activeJob.fileName }}</div>
                 <div class="mt-[2px] text-[11px] text-ink-3 font-mono">
-                  {{ formatTransferBytes(activeJob.fileSize || 0) }} · {{ activeJob.total }} 条会话
+                  {{ formatTransferBytes(activeJob.fileSize || 0) }} · {{ exportedCount }} 条会话
                 </div>
               </div>
               <Button

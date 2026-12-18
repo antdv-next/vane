@@ -911,3 +911,165 @@ func TestReplaceTransferFileKeepsNewContentsAndCleansBackup(t *testing.T) {
 		}
 	}
 }
+
+func TestTransferRejectsRelativeCwdAndSupportsRemap(t *testing.T) {
+	h := newTransferTestHost(t)
+	existingDir := t.TempDir()
+	remappedDir := t.TempDir()
+
+	for _, rel := range []string{".", "..", "relative/subdir"} {
+		entry := transferManifestEntry{
+			ID:        "rel",
+			Path:      "conversations/rel.json",
+			SHA256:    strings.Repeat("0", 64),
+			Title:     "relative cwd",
+			AgentID:   "codex",
+			AgentName: "Codex",
+			Cwd:       rel,
+		}
+		if _, err := h.importTransferMeta(Meta{}, entry, TransferImportRequest{Continue: true}, now()); err == nil {
+			t.Fatalf("relative cwd %q was accepted with continue=true", rel)
+		}
+		got, err := h.importTransferMeta(Meta{}, entry, TransferImportRequest{Continue: false}, now())
+		if err != nil {
+			t.Fatalf("relative cwd %q with continue=false failed: %v", rel, err)
+		}
+		if got.Cwd != "" {
+			t.Fatalf("relative cwd %q resolved to %q, want empty", rel, got.Cwd)
+		}
+		if got.ImportedCwd != rel {
+			t.Fatalf("ImportedCwd = %q, want %q", got.ImportedCwd, rel)
+		}
+	}
+
+	// Relative mapped directory must also be rejected.
+	if _, err := h.importTransferMeta(Meta{}, transferManifestEntry{
+		ID: "id1", Title: "t", AgentID: "codex", Cwd: "/nonexistent/source",
+	}, TransferImportRequest{
+		Continue: true,
+		CwdMap:   map[string]string{"/nonexistent/source": ".."},
+	}, now()); err == nil {
+		t.Fatal("relative mapped directory was accepted")
+	}
+
+	// Existing local directory can still be remapped, and whitespace-padded source cwds match trimmed keys.
+	paddedCwd := "  " + existingDir + "  "
+	got, err := h.importTransferMeta(Meta{}, transferManifestEntry{
+		ID: "id2", Title: "t", AgentID: "codex", Cwd: paddedCwd,
+	}, TransferImportRequest{
+		Continue: true,
+		CwdMap:   map[string]string{existingDir: remappedDir},
+	}, now())
+	if err != nil {
+		t.Fatalf("remap existing cwd failed: %v", err)
+	}
+	if got.Cwd != filepath.Clean(remappedDir) {
+		t.Fatalf("remapped cwd = %q, want %q", got.Cwd, filepath.Clean(remappedDir))
+	}
+
+	// inspectTransferPackage must mark relative cwds unavailable.
+	pkgPath := filepath.Join(t.TempDir(), "rel-cwd.xchat")
+	f, err := os.Create(pkgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	manifest := transferManifest{
+		Format:  transferFormat,
+		Version: transferFormatVersion,
+		Conversations: []transferManifestEntry{{
+			ID: "rel1", Path: "conversations/rel1.json", SHA256: strings.Repeat("0", 64),
+			Title: "dotdot", AgentID: "codex", Cwd: "..",
+		}, {
+			ID: "abs1", Path: "conversations/abs1.json", SHA256: strings.Repeat("0", 64),
+			Title: "existing", AgentID: "codex", Cwd: paddedCwd,
+		}},
+	}
+	mb, _ := json.Marshal(manifest)
+	for _, name := range []string{"conversations/rel1.json", "conversations/abs1.json"} {
+		w, _ := zw.Create(name)
+		_, _ = w.Write([]byte(`{"meta":{"id":"x"},"events":[]}`))
+	}
+	w, _ := zw.Create("manifest.json")
+	_, _ = w.Write(mb)
+	_ = zw.Close()
+	_ = f.Close()
+
+	insp, err := h.inspectTransferPackage(pkgPath, "rel-cwd.xchat", 128)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if insp.Conversations[0].CwdAvailable {
+		t.Fatal("relative cwd '..' marked CwdAvailable=true")
+	}
+	if !insp.Conversations[1].CwdAvailable || insp.Conversations[1].Cwd != existingDir {
+		t.Fatalf("existing abs cwd summary = %+v, want CwdAvailable=true and trimmed Cwd=%q", insp.Conversations[1], existingDir)
+	}
+}
+
+func TestTransferManagerFallbackTempDirUsesAppSubdir(t *testing.T) {
+	tm := newTransferManager(&Host{})
+	want := filepath.Join(os.TempDir(), "x-chat", "transfer")
+	if tm.dir != want {
+		t.Fatalf("fallback transfer dir = %q, want %q", tm.dir, want)
+	}
+}
+
+func TestTransferRejectsOversizedManifestBotName(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "huge-bot.xchat")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	manifest := transferManifest{
+		Format:  transferFormat,
+		Version: transferFormatVersion,
+		Conversations: []transferManifestEntry{{
+			ID: "id", Path: "conversations/id.json", SHA256: strings.Repeat("0", 64),
+			Title: "ok", AgentID: "codex", BotName: strings.Repeat("b", 121),
+		}},
+	}
+	body, _ := json.Marshal(manifest)
+	w, _ := zw.Create("conversations/id.json")
+	_, _ = w.Write([]byte(`{"meta":{"id":"id"},"events":[]}`))
+	w, _ = zw.Create("manifest.json")
+	_, _ = w.Write(body)
+	_ = zw.Close()
+	_ = f.Close()
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	if _, err := readTransferManifest(zr); err == nil {
+		t.Fatal("oversized manifest botName was accepted")
+	}
+}
+
+func TestDiscardTransferArchiveDefersDeletionUntilReadReleases(t *testing.T) {
+	h := newTransferTestHost(t)
+	api := NewAPI(h)
+	tm := h.transferManager()
+	path := filepath.Join(t.TempDir(), "export.xchat")
+	if err := os.WriteFile(path, []byte("zipdata"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tm.mu.Lock()
+	tm.archives["arch-tok"] = &transferArchive{path: path, name: "export.xchat", size: 7}
+	tm.mu.Unlock()
+	if _, err := tm.acquireArchive("arch-tok"); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.DiscardTransferArchive("arch-tok"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("archive file deleted while reader still holds it: %v", err)
+	}
+	tm.releaseArchiveUse("arch-tok")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("archive file not deleted after reader released it: %v", err)
+	}
+}

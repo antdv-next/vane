@@ -256,17 +256,19 @@ type transferJobState struct {
 type transferManager struct {
 	h *Host
 
-	mu            sync.Mutex
-	dir           string
-	uploads       map[string]*transferUpload
-	sources       map[string]*transferSource
-	sourceUses    map[string]int
-	sourceDeletes map[string]string
-	archives      map[string]*transferArchive
-	jobs          map[string]*transferJobState
-	jobOrder      []string
-	wg            sync.WaitGroup
-	closed        bool
+	mu             sync.Mutex
+	dir            string
+	uploads        map[string]*transferUpload
+	sources        map[string]*transferSource
+	sourceUses     map[string]int
+	sourceDeletes  map[string]string
+	archives       map[string]*transferArchive
+	archiveUses    map[string]int
+	archiveDeletes map[string]string
+	jobs           map[string]*transferJobState
+	jobOrder       []string
+	wg             sync.WaitGroup
+	closed         bool
 }
 
 func newTransferManager(h *Host) *transferManager {
@@ -275,7 +277,7 @@ func newTransferManager(h *Host) *transferManager {
 		base = strings.TrimSpace(h.opts.DataDir)
 	}
 	if base == "" {
-		base = os.TempDir()
+		base = filepath.Join(os.TempDir(), "x-chat")
 	}
 	dir := filepath.Join(base, "transfer")
 	// Transfer temp files are disposable and jobs do not survive a restart.
@@ -284,14 +286,16 @@ func newTransferManager(h *Host) *transferManager {
 	_ = os.RemoveAll(dir)
 	_ = os.MkdirAll(dir, 0o700)
 	return &transferManager{
-		h:             h,
-		dir:           dir,
-		uploads:       map[string]*transferUpload{},
-		sources:       map[string]*transferSource{},
-		sourceUses:    map[string]int{},
-		sourceDeletes: map[string]string{},
-		archives:      map[string]*transferArchive{},
-		jobs:          map[string]*transferJobState{},
+		h:              h,
+		dir:            dir,
+		uploads:        map[string]*transferUpload{},
+		sources:        map[string]*transferSource{},
+		sourceUses:     map[string]int{},
+		sourceDeletes:  map[string]string{},
+		archives:       map[string]*transferArchive{},
+		archiveUses:    map[string]int{},
+		archiveDeletes: map[string]string{},
+		jobs:           map[string]*transferJobState{},
 	}
 }
 
@@ -406,8 +410,14 @@ func (m *transferManager) beginJob(kind string, total int, message string) (stri
 		}
 		if token := st.job.DownloadToken; token != "" {
 			if ar := m.archives[token]; ar != nil {
-				evictedArchives = append(evictedArchives, ar.path)
 				delete(m.archives, token)
+				if ar.path != "" {
+					if m.archiveUses[token] > 0 {
+						m.archiveDeletes[token] = ar.path
+					} else {
+						evictedArchives = append(evictedArchives, ar.path)
+					}
+				}
 			}
 		}
 	}
@@ -424,6 +434,12 @@ func (m *transferManager) beginJob(kind string, total int, message string) (stri
 	return id, ctx
 }
 
+func (m *transferManager) pushJob(job TransferJob) {
+	if m.h != nil && m.h.opts.Push != nil {
+		m.h.opts.Push(Push{Kind: "transfer", Transfer: &job})
+	}
+}
+
 func (m *transferManager) updateJob(id string, fn func(*TransferJob), push bool) {
 	m.mu.Lock()
 	st, ok := m.jobs[id]
@@ -436,7 +452,7 @@ func (m *transferManager) updateJob(id string, fn func(*TransferJob), push bool)
 	job := cloneTransferJob(st.job)
 	m.mu.Unlock()
 	if push {
-		m.h.opts.Push(Push{Kind: "transfer", Transfer: &job})
+		m.pushJob(job)
 	}
 }
 
@@ -664,6 +680,38 @@ func (m *transferManager) archive(token string) (transferArchive, error) {
 	return *a, nil
 }
 
+// acquireArchive pins an export archive while it is being read or saved so
+// concurrent discard/eviction defers removing its temp file until done.
+func (m *transferManager) acquireArchive(token string) (transferArchive, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a := m.archives[token]
+	if a == nil {
+		return transferArchive{}, errors.New("导出文件已失效，请重新导出")
+	}
+	m.archiveUses[token]++
+	return *a, nil
+}
+
+func (m *transferManager) releaseArchiveUse(token string) {
+	var removePath string
+	m.mu.Lock()
+	if m.archiveUses[token] > 0 {
+		m.archiveUses[token]--
+		if m.archiveUses[token] == 0 {
+			delete(m.archiveUses, token)
+			if path, ok := m.archiveDeletes[token]; ok {
+				delete(m.archiveDeletes, token)
+				removePath = path
+			}
+		}
+	}
+	m.mu.Unlock()
+	if removePath != "" {
+		_ = os.Remove(removePath)
+	}
+}
+
 func (a *API) TransferFeatures() TransferFeatures {
 	h := a.h
 	return TransferFeatures{NativeFiles: h.opts.PickFile != nil && h.opts.SaveFile != nil}
@@ -727,7 +775,7 @@ func (h *Host) transferConversationBusy(id string) bool {
 	if h.sending[id] {
 		return true
 	}
-	if l := h.lives[id]; l != nil && l.state.Status == "running" {
+	if l := h.lives[id]; l != nil && (l.state.Status == "running" || l.pendingSteer != nil) {
 		return true
 	}
 	return false
@@ -1028,20 +1076,49 @@ func (h *Host) runTransferImport(ctx context.Context, jobID, sourcePath string, 
 	}, true)
 }
 
+// transferUsableLocalDir reports whether a package-supplied working directory
+// is an absolute path that already exists as a directory on this machine.
+// Relative paths (such as "." or "..") are never trusted against the host
+// process cwd and must be mapped explicitly or imported as history-only.
+func transferUsableLocalDir(p string) (string, bool) {
+	p = strings.TrimSpace(p)
+	if p == "" || !filepath.IsAbs(p) || !isDir(p) {
+		return "", false
+	}
+	return filepath.Clean(p), true
+}
+
+func transferLookupCwdMap(cwdMap map[string]string, rawCwd, sourceCwd string) (string, bool) {
+	if len(cwdMap) == 0 {
+		return "", false
+	}
+	if mapped, ok := cwdMap[sourceCwd]; ok && strings.TrimSpace(mapped) != "" {
+		return mapped, true
+	}
+	if rawCwd != sourceCwd {
+		if mapped, ok := cwdMap[rawCwd]; ok && strings.TrimSpace(mapped) != "" {
+			return mapped, true
+		}
+	}
+	return "", false
+}
+
 func (h *Host) importTransferMeta(src Meta, entry transferManifestEntry, req TransferImportRequest, at int64) (Meta, error) {
 	// Use the validated manifest row for portable metadata. The payload's own
 	// Meta is inside the same user-selected archive and could disagree with the
 	// index; only bools such as TitleLocked need to be carried from there.
 	sourceCwd := strings.TrimSpace(entry.Cwd)
-	resolvedCwd := sourceCwd
-	if mapped, ok := req.CwdMap[sourceCwd]; ok && strings.TrimSpace(mapped) != "" {
-		cwd, err := canonicalDir(mapped)
+	resolvedCwd, _ := transferUsableLocalDir(sourceCwd)
+	if mapped, ok := transferLookupCwdMap(req.CwdMap, entry.Cwd, sourceCwd); ok {
+		expanded := expandHome(strings.TrimSpace(mapped))
+		if !filepath.IsAbs(expanded) {
+			return Meta{}, fmt.Errorf("映射的工作目录必须是绝对路径：%s", mapped)
+		}
+		cwd, err := canonicalDir(expanded)
 		if err != nil || cwd == "" || !isDir(cwd) {
 			return Meta{}, fmt.Errorf("映射的工作目录不存在：%s", mapped)
 		}
 		resolvedCwd = cwd
-	} else if sourceCwd != "" && !isDir(sourceCwd) {
-		resolvedCwd = ""
 	}
 	if req.Continue && sourceCwd != "" && resolvedCwd == "" {
 		return Meta{}, errors.New("原工作目录在本机不存在，请为它选择目录，或改用“仅保存历史”")
@@ -1142,6 +1219,7 @@ func (h *Host) runTransferExport(ctx context.Context, jobID string, ids []string
 					cleanup()
 					return
 				} else if werr := writeTransferZipEntry(zw, "conversations/"+m.ID+".json", data); werr != nil {
+					_ = zw.Close()
 					tm.failJob(jobID, "写入迁移包失败："+werr.Error())
 					cleanup()
 					return
@@ -1371,7 +1449,8 @@ func readTransferManifest(zr *zip.ReadCloser) (transferManifest, error) {
 		// own store. Bound the strings that end up in Meta/UI and reject
 		// impossible counters before they can create an unusable conversation.
 		if utf8.RuneCountInString(entry.Title) > 300 || utf8.RuneCountInString(entry.AgentName) > 120 ||
-			len(entry.AgentID) > 128 || len(entry.Cwd) > 32768 || utf8.RuneCountInString(entry.Preview) > 300 {
+			utf8.RuneCountInString(entry.BotName) > 120 || len(entry.AgentID) > 128 || len(entry.Cwd) > 32768 ||
+			utf8.RuneCountInString(entry.Preview) > 300 {
 			return zero, errors.New("迁移包里的对话摘要字段超出限制")
 		}
 		if entry.CreatedAt < 0 || entry.UpdatedAt < 0 || entry.EventCount < 0 || entry.TurnCount < 0 {
@@ -1713,12 +1792,14 @@ func (h *Host) inspectTransferPackage(path, name string, size int64) (TransferIn
 		// here would let a crafted package stall the picker by hash-checking
 		// thousands of large entries; previews/imports verify bodies lazily.
 		turnCount := entry.TurnCount
+		sourceCwd := strings.TrimSpace(entry.Cwd)
+		_, cwdOK := transferUsableLocalDir(sourceCwd)
 		summaries = append(summaries, TransferConversationSummary{
 			ID:             entry.ID,
 			Title:          entry.Title,
 			AgentID:        entry.AgentID,
 			AgentName:      entry.AgentName,
-			Cwd:            entry.Cwd,
+			Cwd:            sourceCwd,
 			Preview:        entry.Preview,
 			CreatedAt:      entry.CreatedAt,
 			UpdatedAt:      entry.UpdatedAt,
@@ -1728,7 +1809,7 @@ func (h *Host) inspectTransferPackage(path, name string, size int64) (TransferIn
 			Archived:       entry.Archived,
 			BotName:        entry.BotName,
 			AgentAvailable: avail[entry.AgentID],
-			CwdAvailable:   entry.Cwd == "" || isDir(entry.Cwd),
+			CwdAvailable:   sourceCwd == "" || cwdOK,
 		})
 	}
 	return TransferInspection{
@@ -1836,10 +1917,12 @@ func (a *API) TransferArchiveInfo(token string) (TransferArchiveInfo, error) {
 // ReadTransferArchive returns a bounded base64 chunk. Five hundred twelve KiB
 // keeps every JSON RPC frame comfortably under the remote-control frame cap.
 func (a *API) ReadTransferArchive(token string, offset int64, maxBytes int) (TransferChunk, error) {
-	ar, err := a.h.transferManager().archive(token)
+	tm := a.h.transferManager()
+	ar, err := tm.acquireArchive(token)
 	if err != nil {
 		return TransferChunk{}, err
 	}
+	defer tm.releaseArchiveUse(token)
 	if offset < 0 || offset > ar.size {
 		return TransferChunk{}, errors.New("导出文件读取位置不正确")
 	}
@@ -1875,10 +1958,12 @@ func (a *API) ReadTransferArchive(token string, offset int64, maxBytes int) (Tra
 // native save dialog. It returns the selected absolute path for the result UI.
 func (a *API) SaveTransferArchive(ctx context.Context, token string) (string, error) {
 	h := a.h
-	ar, err := h.transferManager().archive(token)
+	tm := h.transferManager()
+	ar, err := tm.acquireArchive(token)
 	if err != nil {
 		return "", err
 	}
+	defer tm.releaseArchiveUse(token)
 	if h.opts.SaveFile == nil {
 		return "", errors.New("当前环境不支持系统保存对话框，请使用页面上的下载按钮")
 	}
@@ -2025,6 +2110,11 @@ func (a *API) DiscardTransferArchive(token string) error {
 		return nil
 	}
 	delete(m.archives, token)
+	path := ar.path
+	if path != "" && m.archiveUses[token] > 0 {
+		m.archiveDeletes[token] = path
+		path = ""
+	}
 	var changed *TransferJob
 	for _, st := range m.jobs {
 		if st != nil && st.job.DownloadToken == token {
@@ -2035,11 +2125,11 @@ func (a *API) DiscardTransferArchive(token string) error {
 		}
 	}
 	m.mu.Unlock()
-	if ar.path != "" {
-		_ = os.Remove(ar.path)
+	if path != "" {
+		_ = os.Remove(path)
 	}
 	if changed != nil {
-		m.h.opts.Push(Push{Kind: "transfer", Transfer: changed})
+		m.pushJob(*changed)
 	}
 	return nil
 }
