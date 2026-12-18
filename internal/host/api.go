@@ -58,12 +58,15 @@ func (a *API) Bootstrap() Bootstrap {
 	if h.scheduler != nil {
 		schedules = h.scheduler.listJobs("")
 	}
+	pushSeq, pushEpoch := h.pushLog.cursor()
 	return Bootstrap{
 		Version:            h.opts.Version,
 		Platform:           runtime.GOOS,
 		Mode:               h.opts.Mode,
 		Hostname:           hostname,
 		Home:               home,
+		PushSeq:            pushSeq,
+		PushEpoch:          pushEpoch,
 		Settings:           h.getSettings(),
 		Agents:             agents,
 		Conversations:      metas,
@@ -77,6 +80,15 @@ func (a *API) Bootstrap() Bootstrap {
 
 // Agents probes the agents again (after the user installed one, say).
 func (a *API) Agents() []AgentInfo { return a.h.agents() }
+
+// ReplayPushes replays missed global Push events strictly after afterSeq for
+// clients reconnecting over Remote WS, HTTP, or desktop transports.
+func (a *API) ReplayPushes(afterSeq uint64, pushEpoch string) PushReplayResult {
+	if a.h == nil || a.h.pushLog == nil {
+		return PushReplayResult{Truncated: true, Pushes: []Push{}}
+	}
+	return a.h.pushLog.replay(afterSeq, pushEpoch)
+}
 
 // InspectAgentUpdates checks installed coding agents, their install channels,
 // and available updates without modifying anything on disk. Results stream

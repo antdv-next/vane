@@ -788,6 +788,8 @@ type SpaceSessionDone struct {
 // Push is what the host tells the pages, as the "push" event.
 type Push struct {
 	Kind                   string                 `json:"kind"` // events | live | meta | removed | focus | settings | agent_update | term_out | term_exit | space_events | space_meta | space_live | space_done | space_session_removed | space_removed | editor_open | editor_sync | remote_status | schedule_update
+	Seq                    uint64                 `json:"seq,omitempty"`
+	PushEpoch              string                 `json:"pushEpoch,omitempty"`
 	ConversationID         string                 `json:"conversationId,omitempty"`
 	Epoch                  string                 `json:"epoch,omitempty"`
 	Revision               uint64                 `json:"revision,omitempty"`
@@ -904,6 +906,16 @@ type TermExit struct {
 	ExitCode int    `json:"exitCode"`
 }
 
+// PushReplayResult is returned by ReplayPushes when a reconnecting client catches
+// up from a global Push seq cursor.
+type PushReplayResult struct {
+	PushEpoch string `json:"pushEpoch"`
+	LatestSeq uint64 `json:"latestSeq"`
+	OldestSeq uint64 `json:"oldestSeq"`
+	Truncated bool   `json:"truncated"`
+	Pushes    []Push `json:"pushes"`
+}
+
 // Bootstrap is everything the page needs to draw its first frame.
 type Bootstrap struct {
 	Version            string              `json:"version"`
@@ -911,6 +923,8 @@ type Bootstrap struct {
 	Mode               string              `json:"mode"` // desktop | web
 	Hostname           string              `json:"hostname,omitempty"`
 	Home               string              `json:"home"`
+	PushSeq            uint64              `json:"pushSeq,omitempty"`
+	PushEpoch          string              `json:"pushEpoch,omitempty"`
 	Settings           Settings            `json:"settings"`
 	Agents             []AgentInfo         `json:"agents"`
 	Conversations      []Meta              `json:"conversations"`

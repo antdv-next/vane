@@ -870,7 +870,32 @@ function forgetChatStream(id: string) {
   delete store.loading[id];
 }
 
+let hostPushSeq = 0;
+let hostPushEpoch = "";
+
+function resetPushCursor() {
+  hostPushSeq = 0;
+  hostPushEpoch = "";
+}
+
+function notePushCursor(seq?: number, epoch?: string) {
+  if (typeof seq !== "number" || seq <= 0) return;
+  if (epoch && hostPushEpoch && epoch !== hostPushEpoch) {
+    hostPushSeq = 0;
+  }
+  if (epoch) hostPushEpoch = epoch;
+  if (seq > hostPushSeq) hostPushSeq = seq;
+}
+
 function onPush(p: Push) {
+  if (typeof p.seq === "number" && p.seq > 0) {
+    if (p.pushEpoch && hostPushEpoch && p.pushEpoch !== hostPushEpoch) {
+      hostPushSeq = 0;
+    }
+    if (p.pushEpoch) hostPushEpoch = p.pushEpoch;
+    if (p.seq <= hostPushSeq) return;
+    hostPushSeq = p.seq;
+  }
   switch (p.kind) {
     case "events": {
       if (!acceptChatPush(p)) return;
@@ -1147,6 +1172,7 @@ async function reload() {
   const boot = await api.bootstrap();
   if (generation !== hostGeneration || request !== reloadGeneration) return;
   store.boot = boot;
+  notePushCursor(boot.pushSeq, boot.pushEpoch);
   if (settingsVersion === settingsAtStart) store.settings = boot.settings;
   store.agents = boot.agents ?? [];
   const ephemeralMetas: Record<string, Meta> = {};
@@ -1327,14 +1353,36 @@ function resetHostStateForSwitch() {
   store.spaceOutcome = {};
 }
 
+async function resumeOrReloadAfterReconnect(generation: number, subscription: number) {
+  const isCurrent = () => generation === hostGeneration && subscription === subscriptionGeneration;
+  if (hostPushSeq > 0 && typeof api.replayPushes === "function") {
+    try {
+      const res = await api.replayPushes(hostPushSeq, hostPushEpoch);
+      if (!isCurrent()) return;
+      if (res && !res.truncated) {
+        for (const p of res.pushes ?? []) {
+          if (!isCurrent()) return;
+          onPush(p);
+        }
+        notePushCursor(res.latestSeq, res.pushEpoch);
+        return;
+      }
+    } catch {
+      // Fall back to full snapshot reload when replay fails.
+    }
+  }
+  if (isCurrent()) await reload();
+}
+
 async function bootCurrentTransport(targetConvId = "") {
   clearPushSubscription();
+  resetPushCursor();
   const generation = hostGeneration;
   const subscription = subscriptionGeneration;
   const current = () => generation === hostGeneration && subscription === subscriptionGeneration;
   const unsub = subscribe(
     (p) => { if (current()) onPush(p); },
-    () => { if (current()) void reload().catch(() => {}); },
+    () => { if (current()) void resumeOrReloadAfterReconnect(generation, subscription).catch(() => {}); },
   );
   (globalThis as Record<PropertyKey, unknown>)[PUSH_UNSUB_KEY] = unsub;
   await reload();

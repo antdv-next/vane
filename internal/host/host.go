@@ -117,6 +117,7 @@ type Host struct {
 	scheduler  *botScheduler
 
 	localPush func(Push)
+	pushLog   *pushLog
 	remote    *RemoteManager
 }
 
@@ -324,8 +325,9 @@ func New(opts Options) (*Host, error) {
 		journal:           journal,
 		idempotency:       openIdempotencyStore(opts.DataDir, journal),
 		bootID:            newID(),
-		localPush:     localPush,
-		store:         st,
+		localPush:         localPush,
+		pushLog:           newPushLog(defaultPushReplayCapacity),
+		store:             st,
 		spaces:        spSt,
 		settings:      loadSettings(opts.DataDir),
 		lives:             map[string]*live{},
@@ -339,6 +341,7 @@ func New(opts Options) (*Host, error) {
 	h.remote = newRemoteManager(h)
 	h.scheduler = newBotScheduler(h, schedSt)
 	h.opts.Push = func(p Push) {
+		p = h.pushLog.record(p)
 		localPush(p)
 		if h.remote != nil {
 			h.remote.Push(p)

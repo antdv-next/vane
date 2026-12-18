@@ -763,12 +763,22 @@ export interface Conversation {
   live: LiveState;
 }
 
+export interface PushReplayResult {
+  pushEpoch: string;
+  latestSeq: number;
+  oldestSeq: number;
+  truncated: boolean;
+  pushes: Push[];
+}
+
 export interface Bootstrap {
   version: string;
   platform: string;
   mode: "desktop" | "web";
   hostname?: string;
   home: string;
+  pushSeq?: number;
+  pushEpoch?: string;
   settings: Settings;
   agents: AgentInfo[];
   conversations: Meta[] | null;
@@ -914,7 +924,12 @@ export interface SpaceSessionDone {
   error?: string;
 }
 
-export type Push =
+type PushEnvelope = {
+  seq?: number;
+  pushEpoch?: string;
+};
+
+export type Push = PushEnvelope & (
   | { kind: "events"; conversationId: string; epoch: string; revision: number; events: HostEvent[] }
   | { kind: "live"; conversationId: string; live: LiveState }
   | { kind: "meta"; conversationId: string; meta: Meta }
@@ -940,7 +955,8 @@ export type Push =
   | { kind: "editor_open"; editorOpen: EditorOpenRequest }
   | { kind: "editor_sync"; editorSync: EditorSyncEvent }
   | { kind: "remote_status"; remoteStatus: RemoteStatus }
-  | { kind: "schedule_update"; scheduleJob?: ScheduledJob; scheduleRemovedId?: string };
+  | { kind: "schedule_update"; scheduleJob?: ScheduledJob; scheduleRemovedId?: string }
+);
 
 export type AgentUpdateChannel = "mise" | "npm" | "bun" | "pnpm" | "brew" | "native" | "unknown";
 

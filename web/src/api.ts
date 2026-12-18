@@ -27,6 +27,7 @@ import type {
   LiveState,
   Meta,
   Push,
+  PushReplayResult,
   RemoteStatus,
   RemoteWebhook,
   ScheduledJob,
@@ -82,6 +83,7 @@ async function call<T>(method: string, ...args: unknown[]): Promise<T> {
 
 export const api = {
   bootstrap: () => call<Bootstrap>("Bootstrap"),
+  replayPushes: (afterSeq: number, pushEpoch = "") => call<PushReplayResult>("ReplayPushes", afterSeq, pushEpoch),
   agents: () => call<AgentInfo[]>("Agents"),
   inspectAgentUpdates: (opts: AgentUpdateOptions = {}) => call<AgentUpdateReport>("InspectAgentUpdates", opts),
   upgradeAgents: (opts: AgentUpdateOptions = {}) => call<AgentUpdateReport>("UpgradeAgents", opts),
@@ -234,7 +236,7 @@ export const api = {
   remoteTestWebhook: (w: RemoteWebhook) => call<void>("RemoteTestWebhook", w),
 };
 
-/** Subscribes to the host's pushes. `onReconnect` runs after a dropped stream comes back. */
+/** Subscribes to the host's pushes. `onReconnect` runs when a dropped stream requires full snapshot reload. */
 export function subscribe(listener: (p: Push) => void, onReconnect: () => void): () => void {
   if (isRemoteActive()) return subscribeRemotePush(listener, onReconnect);
   if (inApp) return mygoOn<Push>("push", listener);
@@ -242,10 +244,18 @@ export function subscribe(listener: (p: Push) => void, onReconnect: () => void):
   let closed = false;
   let retry = 500;
   let opened = false;
+  let lastSeq = 0;
+  let lastEpoch = "";
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   const connect = () => {
     if (closed) return;
-    const current = new EventSource("api/push", { withCredentials: true });
+    let url = "api/push";
+    if (lastSeq > 0) {
+      const qs = new URLSearchParams({ afterSeq: String(lastSeq) });
+      if (lastEpoch) qs.set("pushEpoch", lastEpoch);
+      url = `api/push?${qs.toString()}`;
+    }
+    const current = new EventSource(url, { withCredentials: true });
     source = current;
     const active = () => !closed && source === current;
     current.onopen = () => {
@@ -253,12 +263,31 @@ export function subscribe(listener: (p: Push) => void, onReconnect: () => void):
       const reconnect = opened;
       opened = true;
       retry = 500;
-      if (reconnect) onReconnect();
+      // When the stream has an active global seq cursor, the server replays
+      // missed frames automatically unless it emits an explicit `reset` event.
+      if (reconnect && lastSeq === 0) onReconnect();
     };
+    if (typeof current.addEventListener === "function") {
+      current.addEventListener("reset", () => {
+        if (!active()) return;
+        lastSeq = 0;
+        lastEpoch = "";
+        onReconnect();
+      });
+    }
     current.onmessage = (e) => {
       if (!active()) return;
       try {
-        listener(JSON.parse(e.data) as Push);
+        const p = JSON.parse(e.data) as Push;
+        if (typeof p.seq === "number" && p.seq > 0) {
+          if (p.pushEpoch && lastEpoch && p.pushEpoch !== lastEpoch) {
+            lastSeq = 0;
+          }
+          if (p.pushEpoch) lastEpoch = p.pushEpoch;
+          if (p.seq <= lastSeq) return;
+          lastSeq = p.seq;
+        }
+        listener(p);
       } catch {
         /* a malformed frame is skipped */
       }

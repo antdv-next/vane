@@ -9,42 +9,58 @@ import (
 	"net/http"
 	"path"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 )
 
-// Hub fans pushes out to the pages connected over HTTP (web mode).
+// Hub fans pushes out to the pages connected over HTTP (web mode) and retains
+// a bounded global-seq replay buffer so slow or reconnecting SSE clients can
+// resume from afterSeq / Last-Event-ID without losing real-time window events.
 type Hub struct {
 	mu       sync.Mutex
 	subs     map[chan []byte]struct{}
 	subCount atomic.Int32
+	log      *pushLog
 }
 
-func NewHub() *Hub { return &Hub{subs: map[chan []byte]struct{}{}} }
+func NewHub() *Hub {
+	return &Hub{
+		subs: map[chan []byte]struct{}{},
+		log:  newPushLog(defaultPushReplayCapacity),
+	}
+}
 
-// Push sends p to every connected page.
+// Push records p in the global replay log and fans it out to connected pages.
 func (h *Hub) Push(p Push) {
-	if h.subCount.Load() == 0 {
+	if h.log == nil {
+		h.log = newPushLog(defaultPushReplayCapacity)
+	}
+	h.mu.Lock()
+	p = h.log.record(p)
+	if len(h.subs) == 0 {
+		h.mu.Unlock()
 		return
 	}
 	b, err := json.Marshal(p)
 	if err != nil {
+		h.mu.Unlock()
 		return
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	for ch := range h.subs {
 		select {
 		case ch <- b:
 		default:
-			// A page that can't keep up is dropped; it reconnects and reloads.
+			// Slow subscriber is disconnected cleanly; its missed events stay
+			// in h.log so it catches up via ?afterSeq=<lastSeq> on reconnect.
 			close(ch)
 			delete(h.subs, ch)
 			h.subCount.Store(int32(len(h.subs)))
 		}
 	}
+	h.mu.Unlock()
 }
 
 func (h *Hub) subscribe() chan []byte {
@@ -54,6 +70,22 @@ func (h *Hub) subscribe() chan []byte {
 	h.subCount.Store(int32(len(h.subs)))
 	h.mu.Unlock()
 	return ch
+}
+
+// subscribeAfter atomically captures missed pushes after afterSeq and registers
+// a live subscription channel under the same lock so no push can be missed or
+// duplicated across the replay/live boundary.
+func (h *Hub) subscribeAfter(afterSeq uint64, pushEpoch string) (chan []byte, PushReplayResult) {
+	ch := make(chan []byte, 1024)
+	h.mu.Lock()
+	if h.log == nil {
+		h.log = newPushLog(defaultPushReplayCapacity)
+	}
+	replay := h.log.replay(afterSeq, pushEpoch)
+	h.subs[ch] = struct{}{}
+	h.subCount.Store(int32(len(h.subs)))
+	h.mu.Unlock()
+	return ch, replay
 }
 
 func (h *Hub) unsubscribe(ch chan []byte) {
@@ -123,9 +155,46 @@ func Handler(api *API, hub *Hub, frontend fs.FS, token string) http.Handler {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("X-Accel-Buffering", "no")
-		ch := hub.subscribe()
+
+		var afterSeq uint64
+		if raw := strings.TrimSpace(r.URL.Query().Get("afterSeq")); raw != "" {
+			if n, err := strconv.ParseUint(raw, 10, 64); err == nil {
+				afterSeq = n
+			}
+		} else if raw := strings.TrimSpace(r.Header.Get("Last-Event-ID")); raw != "" {
+			if n, err := strconv.ParseUint(raw, 10, 64); err == nil {
+				afterSeq = n
+			}
+		}
+		pushEpoch := strings.TrimSpace(r.URL.Query().Get("pushEpoch"))
+
+		ch, replay := hub.subscribeAfter(afterSeq, pushEpoch)
 		defer hub.unsubscribe(ch)
 		_, _ = fmt.Fprint(w, ": hello\n\n")
+		var lastSentSeq uint64
+		if afterSeq > 0 && replay.Truncated {
+			resetPayload, _ := json.Marshal(map[string]any{
+				"pushEpoch": replay.PushEpoch,
+				"latestSeq": replay.LatestSeq,
+				"oldestSeq": replay.OldestSeq,
+			})
+			_, _ = fmt.Fprintf(w, "event: reset\ndata: %s\n\n", resetPayload)
+		} else {
+			for _, p := range replay.Pushes {
+				b, err := json.Marshal(p)
+				if err != nil {
+					continue
+				}
+				if p.Seq > 0 {
+					_, _ = fmt.Fprintf(w, "id: %d\ndata: %s\n\n", p.Seq, b)
+					if p.Seq > lastSentSeq {
+						lastSentSeq = p.Seq
+					}
+				} else {
+					_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+				}
+			}
+		}
 		flusher.Flush()
 		tick := time.NewTicker(20 * time.Second)
 		defer tick.Stop()
@@ -137,7 +206,18 @@ func Handler(api *API, hub *Hub, frontend fs.FS, token string) http.Handler {
 				if !ok {
 					return
 				}
-				_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+				var env struct {
+					Seq uint64 `json:"seq"`
+				}
+				if json.Unmarshal(b, &env) == nil && env.Seq > 0 {
+					if env.Seq <= lastSentSeq {
+						continue
+					}
+					lastSentSeq = env.Seq
+					_, _ = fmt.Fprintf(w, "id: %d\ndata: %s\n\n", env.Seq, b)
+				} else {
+					_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+				}
 				flusher.Flush()
 			case <-tick.C:
 				_, _ = fmt.Fprint(w, ": ping\n\n")
