@@ -261,6 +261,44 @@ export interface EditorSyncEvent {
   active?: string;
 }
 
+/**
+ * ExternalImportRequest imports selected native sessions from local Agents into
+ * Vane's own conversation store.
+ */
+export interface ExternalImportRequest {
+  ids: string[];
+  continue: boolean;
+  targetAgentId?: string;
+  cwdMap?: Record<string, string>;
+}
+
+/**
+ * ExternalSessionSummary is a metadata row for one native session discovered in
+ * a local Agent's storage directory.
+ */
+export interface ExternalSessionSummary {
+  id: string;
+  sourceId: string;
+  nativeId: string;
+  title: string;
+  agentId: string;
+  agentName: string;
+  cwd?: string;
+  preview?: string;
+  createdAt: number;
+  updatedAt: number;
+  bytes: number;
+  turnCount: number;
+  agentAvailable: boolean;
+  cwdAvailable: boolean;
+}
+
+/** ExternalSessionsResult is returned by ListExternalSessions. */
+export interface ExternalSessionsResult {
+  sources: TransferAgentSource[];
+  sessions: ExternalSessionSummary[];
+}
+
 /** GitInfo describes the git repository and local branches for a directory. */
 export interface GitInfo {
   isRepo: boolean;
@@ -1050,6 +1088,20 @@ export interface TerminalSettings {
 }
 
 /**
+ * TransferAgentSource describes one local CLI Agent whose native session store
+ * can be imported into Vane and/or targeted for direct native export.
+ */
+export interface TransferAgentSource {
+  id: string;
+  name: string;
+  dir: string;
+  detected: boolean;
+  sessionCount: number;
+  canImport: boolean;
+  canExport: boolean;
+}
+
+/**
  * TransferArchiveInfo describes a finished export archive held in the temp
  * area until it is saved or downloaded.
  */
@@ -1113,9 +1165,30 @@ export interface TransferConversationSummary {
   cwdAvailable: boolean;
 }
 
-/** TransferExportRequest selects local conversations to put in one package. */
+/**
+ * TransferExportRequest selects local conversations to export either into a
+ * .xchat zip archive (target "" or "zip") or directly into a local Agent's
+ * native session store ("claude-code", "codex", "pi", "oh-my-pi", "codebuddy",
+ * "qoder", "command-code").
+ */
 export interface TransferExportRequest {
   ids: string[];
+  target?: string;
+}
+
+/**
+ * TransferExportedSession reports one conversation written directly into a
+ * local Agent's native session store (such as Claude Code or Codex).
+ */
+export interface TransferExportedSession {
+  sourceId: string;
+  title: string;
+  targetAgentId: string;
+  targetAgentName: string;
+  nativeSessionId: string;
+  path: string;
+  cwd?: string;
+  resumeCommand?: string;
 }
 
 /**
@@ -1167,6 +1240,10 @@ export interface TransferJob {
   id: string;
   /** import | export */
   kind: string;
+  /** zip | agent */
+  source?: string;
+  /** zip | claude-code | codex */
+  target?: string;
   /** running | done | cancelled | error */
   status: string;
   completed: number;
@@ -1179,6 +1256,7 @@ export interface TransferJob {
   updatedAt: number;
   importedIds?: string[];
   importedTitles?: string[];
+  exportedSessions?: TransferExportedSession[];
   failures?: TransferFailure[];
   downloadToken?: string;
   fileName?: string;
@@ -1474,6 +1552,11 @@ export const Host = {
   interruptSpaceQueuedTask: bind<[string, string, string, string], void>("Host.InterruptSpaceQueuedTask", (id: string, sessionID: string, botID: string, runID: string) => [id, sessionID, botID, runID]),
   /** ListDir lists the subdirectories of path, for the folder picker. */
   listDir: bind<[string], DirListing>("Host.ListDir", (path: string) => [path]),
+  /**
+   * ListExternalSessions scans native session directories of supported local
+   * Agents and returns summaries plus per-source detection status.
+   */
+  listExternalSessions: bind<[string], ExternalSessionsResult>("Host.ListExternalSessions", (sourceFilter: string) => [sourceFilter]),
   /** ListScheduleRuns returns recent execution history records for a scheduled job. */
   listScheduleRuns: bind<[string, number], ScheduleRun[]>("Host.ListScheduleRuns", (jobID: string, limit: number) => [jobID, limit]),
   /** ListSchedules returns all scheduled jobs (or only those targeting botID when non-empty). */
@@ -1523,6 +1606,11 @@ export const Host = {
   pin: bind<[string, boolean], Meta>("Host.Pin", (id: string, pinned: boolean) => [id, pinned]),
   /** PinSpace pins or unpins a space in the sidebar. */
   pinSpace: bind<[string, boolean], Space>("Host.PinSpace", (id: string, pinned: boolean) => [id, pinned]),
+  /**
+   * PreviewExternalSession parses one discovered native Agent session on demand
+   * and returns the bounded preview used by the settings modal.
+   */
+  previewExternalSession: bind<[string], TransferPreview>("Host.PreviewExternalSession", (id: string) => [id]),
   /**
    * PreviewTransferConversation loads one short preview. It is never called by
    * the selection list itself; the full conversation is not sent to the page.
@@ -1633,6 +1721,11 @@ export const Host = {
   spaceWorktrees: bind<[string, string], SpaceWorkerWorktree[]>("Host.SpaceWorktrees", (id: string, sessionID: string) => [id, sessionID]),
   /** StartBot wakes a bot in a fresh conversation and immediately sends its prompt with SOUL + MEMORY. */
   startBot: bind<[string, string], Meta>("Host.StartBot", (botID: string, promptOverride: string) => [botID, promptOverride]),
+  /**
+   * StartExternalImport imports selected native local Agent sessions into Vane
+   * in the background.
+   */
+  startExternalImport: bind<[ExternalImportRequest], TransferJob>("Host.StartExternalImport", (req: ExternalImportRequest) => [req]),
   /**
    * StartTransferExport validates the selected IDs and packages them in the
    * background. Idle conversations are snapshotted one at a time, so selecting

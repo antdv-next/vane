@@ -1022,8 +1022,69 @@ export interface TransferImportRequest {
   cwdMap?: Record<string, string>;
 }
 
+export type TransferExportTarget =
+  | "zip"
+  | "claude-code"
+  | "codex"
+  | "pi"
+  | "oh-my-pi"
+  | "codebuddy"
+  | "qoder"
+  | "command-code";
+
 export interface TransferExportRequest {
   ids: string[];
+  target?: TransferExportTarget;
+}
+
+export interface TransferExportedSession {
+  sourceId: string;
+  title: string;
+  targetAgentId: string;
+  targetAgentName: string;
+  nativeSessionId: string;
+  path: string;
+  cwd?: string;
+  resumeCommand?: string;
+}
+
+export interface TransferAgentSource {
+  id: string;
+  name: string;
+  dir: string;
+  detected: boolean;
+  sessionCount: number;
+  canImport: boolean;
+  canExport: boolean;
+}
+
+export interface ExternalSessionSummary {
+  id: string;
+  sourceId: string;
+  nativeId: string;
+  title: string;
+  agentId: string;
+  agentName: string;
+  cwd?: string;
+  preview?: string;
+  createdAt: number;
+  updatedAt: number;
+  bytes: number;
+  turnCount: number;
+  agentAvailable: boolean;
+  cwdAvailable: boolean;
+}
+
+export interface ExternalSessionsResult {
+  sources: TransferAgentSource[];
+  sessions: ExternalSessionSummary[];
+}
+
+export interface ExternalImportRequest {
+  ids: string[];
+  continue: boolean;
+  targetAgentId?: string;
+  cwdMap?: Record<string, string>;
 }
 
 export interface TransferFailure {
@@ -1035,6 +1096,8 @@ export interface TransferFailure {
 export interface TransferJob {
   id: string;
   kind: "import" | "export";
+  source?: "zip" | "agent";
+  target?: TransferExportTarget;
   status: "running" | "done" | "cancelled" | "error";
   completed: number;
   total: number;
@@ -1046,6 +1109,7 @@ export interface TransferJob {
   updatedAt: number;
   importedIds?: string[];
   importedTitles?: string[];
+  exportedSessions?: TransferExportedSession[];
   failures?: TransferFailure[];
   downloadToken?: string;
   fileName?: string;

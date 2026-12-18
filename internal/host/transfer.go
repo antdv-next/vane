@@ -114,9 +114,26 @@ type TransferImportRequest struct {
 	CwdMap   map[string]string `json:"cwdMap,omitempty"`
 }
 
-// TransferExportRequest selects local conversations to put in one package.
+// TransferExportRequest selects local conversations to export either into a
+// .xchat zip archive (target "" or "zip") or directly into a local Agent's
+// native session store ("claude-code", "codex", "pi", "oh-my-pi", "codebuddy",
+// "qoder", "command-code").
 type TransferExportRequest struct {
-	IDs []string `json:"ids"`
+	IDs    []string `json:"ids"`
+	Target string   `json:"target,omitempty"`
+}
+
+// TransferExportedSession reports one conversation written directly into a
+// local Agent's native session store (such as Claude Code or Codex).
+type TransferExportedSession struct {
+	SourceID        string `json:"sourceId"`
+	Title           string `json:"title"`
+	TargetAgentID   string `json:"targetAgentId"`
+	TargetAgentName string `json:"targetAgentName"`
+	NativeSessionID string `json:"nativeSessionId"`
+	Path            string `json:"path"`
+	Cwd             string `json:"cwd,omitempty"`
+	ResumeCommand   string `json:"resumeCommand,omitempty"`
 }
 
 // TransferFailure reports one selected conversation that could not be
@@ -130,23 +147,26 @@ type TransferFailure struct {
 // TransferJob is a background import or export. Progress is also pushed as
 // kind "transfer" so the settings pane can be closed and reopened safely.
 type TransferJob struct {
-	ID             string            `json:"id"`
-	Kind           string            `json:"kind"`   // import | export
-	Status         string            `json:"status"` // running | done | cancelled | error
-	Completed      int               `json:"completed"`
-	Total          int               `json:"total"`
-	Percent        int               `json:"percent"`
-	Current        string            `json:"current,omitempty"`
-	Message        string            `json:"message,omitempty"`
-	Error          string            `json:"error,omitempty"`
-	StartedAt      int64             `json:"startedAt"`
-	UpdatedAt      int64             `json:"updatedAt"`
-	ImportedIDs    []string          `json:"importedIds,omitempty"`
-	ImportedTitles []string          `json:"importedTitles,omitempty"`
-	Failures       []TransferFailure `json:"failures,omitempty"`
-	DownloadToken  string            `json:"downloadToken,omitempty"`
-	FileName       string            `json:"fileName,omitempty"`
-	FileSize       int64             `json:"fileSize,omitempty"`
+	ID               string                    `json:"id"`
+	Kind             string                    `json:"kind"`             // import | export
+	Source           string                    `json:"source,omitempty"` // zip | agent
+	Target           string                    `json:"target,omitempty"` // zip | claude-code | codex
+	Status           string                    `json:"status"`           // running | done | cancelled | error
+	Completed        int                       `json:"completed"`
+	Total            int                       `json:"total"`
+	Percent          int                       `json:"percent"`
+	Current          string                    `json:"current,omitempty"`
+	Message          string                    `json:"message,omitempty"`
+	Error            string                    `json:"error,omitempty"`
+	StartedAt        int64                     `json:"startedAt"`
+	UpdatedAt        int64                     `json:"updatedAt"`
+	ImportedIDs      []string                  `json:"importedIds,omitempty"`
+	ImportedTitles   []string                  `json:"importedTitles,omitempty"`
+	ExportedSessions []TransferExportedSession `json:"exportedSessions,omitempty"`
+	Failures         []TransferFailure         `json:"failures,omitempty"`
+	DownloadToken    string                    `json:"downloadToken,omitempty"`
+	FileName         string                    `json:"fileName,omitempty"`
+	FileSize         int64                     `json:"fileSize,omitempty"`
 }
 
 // TransferPreviewMessage is one short line of a lazily opened transcript
@@ -256,19 +276,20 @@ type transferJobState struct {
 type transferManager struct {
 	h *Host
 
-	mu             sync.Mutex
-	dir            string
-	uploads        map[string]*transferUpload
-	sources        map[string]*transferSource
-	sourceUses     map[string]int
-	sourceDeletes  map[string]string
-	archives       map[string]*transferArchive
-	archiveUses    map[string]int
-	archiveDeletes map[string]string
-	jobs           map[string]*transferJobState
-	jobOrder       []string
-	wg             sync.WaitGroup
-	closed         bool
+	mu               sync.Mutex
+	dir              string
+	uploads          map[string]*transferUpload
+	sources          map[string]*transferSource
+	sourceUses       map[string]int
+	sourceDeletes    map[string]string
+	archives         map[string]*transferArchive
+	archiveUses      map[string]int
+	archiveDeletes   map[string]string
+	externalSessions map[string]externalSessionRef
+	jobs             map[string]*transferJobState
+	jobOrder         []string
+	wg               sync.WaitGroup
+	closed           bool
 }
 
 func newTransferManager(h *Host) *transferManager {
@@ -286,16 +307,17 @@ func newTransferManager(h *Host) *transferManager {
 	_ = os.RemoveAll(dir)
 	_ = os.MkdirAll(dir, 0o700)
 	return &transferManager{
-		h:              h,
-		dir:            dir,
-		uploads:        map[string]*transferUpload{},
-		sources:        map[string]*transferSource{},
-		sourceUses:     map[string]int{},
-		sourceDeletes:  map[string]string{},
-		archives:       map[string]*transferArchive{},
-		archiveUses:    map[string]int{},
-		archiveDeletes: map[string]string{},
-		jobs:           map[string]*transferJobState{},
+		h:                h,
+		dir:              dir,
+		uploads:          map[string]*transferUpload{},
+		sources:          map[string]*transferSource{},
+		sourceUses:       map[string]int{},
+		sourceDeletes:    map[string]string{},
+		archives:         map[string]*transferArchive{},
+		archiveUses:      map[string]int{},
+		archiveDeletes:   map[string]string{},
+		externalSessions: map[string]externalSessionRef{},
+		jobs:             map[string]*transferJobState{},
 	}
 }
 
@@ -347,6 +369,7 @@ func cloneTransferJob(j TransferJob) TransferJob {
 	out := j
 	out.ImportedIDs = append([]string(nil), j.ImportedIDs...)
 	out.ImportedTitles = append([]string(nil), j.ImportedTitles...)
+	out.ExportedSessions = append([]TransferExportedSession(nil), j.ExportedSessions...)
 	out.Failures = append([]TransferFailure(nil), j.Failures...)
 	return out
 }
@@ -945,6 +968,15 @@ func (a *API) StartTransferExport(req TransferExportRequest) (TransferJob, error
 	if len(req.IDs) == 0 {
 		return TransferJob{}, errors.New("请至少勾选一条要导出的对话")
 	}
+	target := strings.ToLower(strings.TrimSpace(req.Target))
+	if target == "" {
+		target = "zip"
+	}
+	switch target {
+	case "zip", "claude-code", "codex", "pi", "oh-my-pi", "codebuddy", "qoder", "command-code":
+	default:
+		return TransferJob{}, fmt.Errorf("不支持的导出目标：%s", req.Target)
+	}
 	ids, err := uniqueTransferIDs(req.IDs)
 	if err != nil {
 		return TransferJob{}, err
@@ -966,7 +998,14 @@ func (a *API) StartTransferExport(req TransferExportRequest) (TransferJob, error
 	if jobID == "" {
 		return TransferJob{}, errors.New("应用正在退出，无法开始导出")
 	}
-	go h.runTransferExport(ctx, jobID, ids)
+	tm.updateJob(jobID, func(j *TransferJob) {
+		j.Target = target
+	}, false)
+	if target == "zip" {
+		go h.runTransferExport(ctx, jobID, ids)
+	} else {
+		go h.runTransferExportToAgent(ctx, jobID, ids, target)
+	}
 	job, _ := tm.job(jobID)
 	return job, nil
 }

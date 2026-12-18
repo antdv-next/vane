@@ -23,6 +23,8 @@ import type {
   DirListing,
   EditorOpenRequest,
   EditorSyncEvent,
+  ExternalImportRequest,
+  ExternalSessionsResult,
   GitInfo,
   LiveState,
   Meta,
@@ -280,6 +282,9 @@ export const api = {
   finishTransferUpload: (id: string) => call<TransferInspection>("FinishTransferUpload", id),
   listTransferJobs: () => call<TransferJob[]>("ListTransferJobs"),
   cancelTransferJob: (id: string) => call<void>("CancelTransferJob", id),
+  listExternalSessions: (source = "all") => call<ExternalSessionsResult>("ListExternalSessions", source),
+  previewExternalSession: (id: string) => call<TransferPreview>("PreviewExternalSession", id),
+  startExternalImport: (req: ExternalImportRequest) => call<TransferJob>("StartExternalImport", req),
   previewTransferConversation: (req: TransferPreviewRequest) =>
     call<TransferPreview>("PreviewTransferConversation", req),
   startTransferImport: (req: TransferImportRequest) => call<TransferJob>("StartTransferImport", req),
