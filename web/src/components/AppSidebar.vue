@@ -3039,7 +3039,7 @@ watch(
             <div
               role="button"
               tabindex="0"
-              class="xc-space-head group/sp min-h-[34px] px-2 py-1.5 rounded-[9px] flex items-center gap-1.5 cursor-pointer select-none transition-colors duration-140"
+              class="xc-space-head group/sp min-h-[36px] px-2 py-1.5 rounded-[9px] flex items-center gap-2 cursor-pointer select-none transition-colors duration-140"
               :class="[
                 store.activeSpaceId === sp.id || openSpaceMenuId === sp.id
                   ? 'bg-hover/90 text-ink'
@@ -3050,7 +3050,7 @@ watch(
               @click="toggleSpaceRow(sp.id)"
               @keydown.enter.prevent="toggleSpaceRow(sp.id)"
             >
-              <SpaceAvatarStack :avatars="spaceStackAvatars(sp)" :max="3" :size="20" />
+              <SpaceAvatarStack :avatars="spaceStackAvatars(sp)" :size="30" />
 
               <div
                 class="flex-1 min-w-0 flex flex-col"

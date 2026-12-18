@@ -627,12 +627,22 @@ func TestSpaceMcpShim(t *testing.T) {
 	list := roundTrip(2, "tools/list", map[string]any{})
 	result, _ := list["result"].(map[string]any)
 	tools, _ := result["tools"].([]any)
-	if len(tools) != 1 {
-		t.Fatalf("tools/list = %+v, want one space_wake tool", list)
+	wantTools := map[string]bool{
+		spaceWakeTool:    false,
+		spaceClaimTool:   false,
+		spaceReleaseTool: false,
+		spaceClaimsTool:  false,
 	}
-	tool, _ := tools[0].(map[string]any)
-	if tool["name"] != spaceWakeTool {
-		t.Fatalf("tool name = %v, want %s", tool["name"], spaceWakeTool)
+	for _, rawTool := range tools {
+		tm, _ := rawTool.(map[string]any)
+		if name, _ := tm["name"].(string); name != "" {
+			wantTools[name] = true
+		}
+	}
+	for name, seen := range wantTools {
+		if !seen {
+			t.Fatalf("tools/list = %+v, missing expected tool %s", list, name)
+		}
 	}
 
 	call := roundTrip(3, "tools/call", map[string]any{

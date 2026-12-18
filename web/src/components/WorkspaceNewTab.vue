@@ -159,12 +159,16 @@ const cards = computed<LauncherCard[]>(() => {
       icon: "lucide:folder",
       onClick: () => emit("openTool", "files"),
     },
-    {
-      key: "changes",
-      label: "变更",
-      icon: "lucide:file-diff",
-      onClick: () => emit("openTool", "changes"),
-    },
+    ...(store.navMode !== "space"
+      ? [
+          {
+            key: "changes",
+            label: "变更",
+            icon: "lucide:file-diff",
+            onClick: () => emit("openTool", "changes"),
+          },
+        ]
+      : []),
     {
       key: "notifications",
       label: "通知",

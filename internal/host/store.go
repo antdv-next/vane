@@ -18,7 +18,8 @@ import (
 // (unique temp file + rename) and transcripts are written at most every 400ms
 // while an agent streams.
 type store struct {
-	dir string
+	dir     string
+	journal *txJournal
 
 	flushMu   sync.Mutex
 	mu        sync.Mutex
@@ -48,11 +49,20 @@ const (
 )
 
 func openStore(dir string) (*store, error) {
+	j, _, err := openTxJournal(dir)
+	if err != nil {
+		return nil, err
+	}
+	return openStoreWithJournal(dir, j)
+}
+
+func openStoreWithJournal(dir string, journal *txJournal) (*store, error) {
 	if err := os.MkdirAll(filepath.Join(dir, "conversations"), 0o755); err != nil {
 		return nil, err
 	}
 	s := &store{
 		dir:       dir,
+		journal:   journal,
 		metas:     map[string]*Meta{},
 		events:    map[string][]Event{},
 		streams:   map[string]*streamCompactState{},
@@ -269,6 +279,28 @@ func (s *store) remove(id string) {
 	s.dropEventOrderLocked(id)
 	delete(s.dirty, id)
 	s.gone[id] = true
+	s.mergeDiskIndexLocked()
+	indexList := make([]*Meta, 0, len(s.metas))
+	for _, m := range s.metas {
+		if s.ephemeral[m.ID] {
+			continue
+		}
+		cp := *m
+		indexList = append(indexList, &cp)
+	}
+	delete(s.dirty, indexKey)
+	s.mu.Unlock()
+
+	sort.Slice(indexList, func(i, j int) bool { return indexList[i].UpdatedAt > indexList[j].UpdatedAt })
+	if data, err := json.MarshalIndent(indexList, "", " "); err == nil && s.journal != nil {
+		if err := s.journal.Commit([]txOp{
+			{Key: indexKey, Path: s.path(indexKey), Data: data, Mode: 0o644},
+			{Key: id, Path: s.path(id), Delete: true},
+		}); err == nil {
+			return
+		}
+	}
+	s.mu.Lock()
 	s.dirty[indexKey] = true
 	s.schedule(flushDelay)
 	s.mu.Unlock()
@@ -498,11 +530,27 @@ func (s *store) flushPending(generation uint64) {
 		}
 		jobs[id] = data
 	}
-	for id, data := range jobs {
-		path := s.path(id)
-		if err := writeAtomic(path, data); err != nil {
+	if s.journal != nil && len(jobs) > 0 {
+		ops := make([]txOp, 0, len(jobs))
+		for id, data := range jobs {
+			ops = append(ops, txOp{
+				Key:  id,
+				Path: s.path(id),
+				Data: data,
+				Mode: 0o644,
+			})
+		}
+		for id, err := range s.journal.CommitPartial(ops) {
 			failed[id] = true
-			failures = append(failures, fmt.Errorf("write %s: %w", path, err))
+			failures = append(failures, fmt.Errorf("write %s: %w", s.path(id), err))
+		}
+	} else {
+		for id, data := range jobs {
+			path := s.path(id)
+			if err := writeAtomic(path, data); err != nil {
+				failed[id] = true
+				failures = append(failures, fmt.Errorf("write %s: %w", path, err))
+			}
 		}
 	}
 	s.mu.Lock()
@@ -575,6 +623,7 @@ func writeAtomicMode(path string, b []byte, perm os.FileMode) error {
 		return err
 	}
 	cleanup = false
+	_ = syncDir(dir)
 	return nil
 }
 

@@ -52,9 +52,12 @@ type Options struct {
 
 // Host owns the conversations and the sidecar.
 type Host struct {
-	opts   Options
-	store  *store
-	spaces *spaceStore
+	opts        Options
+	journal     *txJournal
+	idempotency *idempotencyStore
+	bootID      string
+	store       *store
+	spaces      *spaceStore
 
 	envMu        sync.Mutex
 	envLoaded    bool
@@ -78,15 +81,18 @@ type Host struct {
 	btwMu       sync.Mutex
 	btwByParent map[string]string
 
-	spaceDeleteMu sync.Mutex
-	spaceMu       sync.Mutex
-	spaceRuntimes map[string]*spaceRuntime
+	spaceDeleteMu     sync.Mutex
+	spaceMu           sync.Mutex
+	spaceRuntimes     map[string]*spaceRuntime
+	spaceWakeDebounce time.Duration
 	// Space bot invocations run in the background and touch the data dir
 	// (bot files, transcripts). Tracking them lets tests drain the writes
 	// before the temp dir is removed.
 	spaceRunMu   sync.Mutex
 	spaceRunWG   sync.WaitGroup
 	spaceRunStop bool
+	sweeperStop  chan struct{}
+	sweeperDone  chan struct{}
 
 	termMu sync.Mutex
 	terms  map[string]*termSession
@@ -118,7 +124,14 @@ type Host struct {
 	scheduler  *botScheduler
 
 	localPush func(Push)
+	pushLog   *pushLog
 	remote    *RemoteManager
+}
+
+type pendingConversationSteer struct {
+	blocks           []Block
+	idempotencyKey   string
+	forceAfterCancel bool
 }
 
 type live struct {
@@ -128,6 +141,7 @@ type live struct {
 	err          error
 	pending      map[string]bool
 	pendingReqs  map[string]Event
+	pendingSteer *pendingConversationSteer
 }
 
 func sortedPendingEvents(m map[string]Event) []Event {
@@ -298,26 +312,41 @@ func New(opts Options) (*Host, error) {
 		opts.Push = func(Push) {}
 	}
 	localPush := opts.Push
-	st, err := openStore(opts.DataDir)
+	journal, journalReport, err := openTxJournal(opts.DataDir)
 	if err != nil {
 		return nil, err
 	}
-	spSt, err := openSpaceStore(opts.DataDir)
+	if journalReport.ReplayedTransactions > 0 || journalReport.RolledBackTransactions > 0 {
+		logf("事务日志恢复完成: replayed=%d rolledBack=%d", journalReport.ReplayedTransactions, journalReport.RolledBackTransactions)
+	}
+	st, err := openStoreWithJournal(opts.DataDir, journal)
 	if err != nil {
 		return nil, err
+	}
+	spSt, err := openSpaceStoreWithJournal(opts.DataDir, journal)
+	if err != nil {
+		return nil, err
+	}
+	if report := verifyStorageConsistency(st, spSt); report.ClampedMemberCursors > 0 || len(report.Warnings) > 0 {
+		logf("存储一致性校验: clamped=%d warnings=%d", report.ClampedMemberCursors, len(report.Warnings))
 	}
 	schedSt, err := openScheduleStore(opts.DataDir)
 	if err != nil {
 		return nil, err
 	}
 	h := &Host{
-		opts:          opts,
-		localPush:     localPush,
-		store:         st,
+		opts:              opts,
+		journal:           journal,
+		idempotency:       openIdempotencyStore(opts.DataDir, journal),
+		bootID:            newID(),
+		localPush:         localPush,
+		pushLog:           newPushLog(defaultPushReplayCapacity),
+		store:             st,
 		spaces:        spSt,
 		settings:      loadSettings(opts.DataDir),
-		lives:         map[string]*live{},
-		spaceRuntimes: map[string]*spaceRuntime{},
+		lives:             map[string]*live{},
+		spaceRuntimes:     map[string]*spaceRuntime{},
+		spaceWakeDebounce: defaultSpaceWakeDebounce,
 		terms:         map[string]*termSession{},
 		installs:      map[string]context.CancelFunc{},
 		botRunning:    map[string]string{},
@@ -327,6 +356,7 @@ func New(opts Options) (*Host, error) {
 	h.scheduler = newBotScheduler(h, schedSt)
 	h.transfer = newTransferManager(h)
 	h.opts.Push = func(p Push) {
+		p = h.pushLog.record(p)
 		localPush(p)
 		if h.remote != nil {
 			h.remote.Push(p)
@@ -336,6 +366,7 @@ func New(opts Options) (*Host, error) {
 		h.remote.ApplySettings(h.settings.Remote)
 	}
 	h.scheduler.Start()
+	h.startSpaceSweeper()
 	// Resolve the login environment and warm the sidecar up in the
 	// background, so the first conversation doesn't wait for either.
 	go func() {
@@ -389,6 +420,16 @@ func (h *Host) emitLocalPush(p Push) {
 
 // Close stops the agents, terminals and writes everything pending to disk.
 func (h *Host) Close() {
+	h.stopSpaceSweeper()
+	h.persistAllSpaceRuntimes()
+	h.spaceMu.Lock()
+	for _, rt := range h.spaceRuntimes {
+		if rt != nil {
+			rt.closing = true
+			h.cancelPendingWakesLocked(rt)
+		}
+	}
+	h.spaceMu.Unlock()
 	if h.scheduler != nil {
 		h.scheduler.Stop()
 	}
@@ -1300,6 +1341,10 @@ func friendlyError(a AgentInfo, err error) error {
 }
 
 func (h *Host) send(ctx context.Context, id string, blocks []Block) error {
+	return h.sendWithKey(ctx, id, blocks, "")
+}
+
+func (h *Host) sendWithKey(ctx context.Context, id string, blocks []Block, idempotencyKey string) error {
 	m, ok := h.store.meta(id)
 	if !ok {
 		return errors.New("对话不存在")
@@ -1307,11 +1352,23 @@ func (h *Host) send(ctx context.Context, id string, blocks []Block) error {
 	if len(blocks) == 0 {
 		return errors.New("消息不能为空")
 	}
+	trimmedKey := strings.TrimSpace(idempotencyKey)
+	msgID, duplicate, waitErr, finishIdemp := h.idempotency.begin("chat", id, trimmedKey)
+	if duplicate {
+		return waitErr
+	}
+	committed := false
+	var sendErr error
+	defer func() {
+		finishIdemp(sendErr, committed)
+	}()
+
 	h.liveMu.Lock()
 	current := h.lives[id]
 	if h.sending[id] || (current != nil && current.state.Status == "running") {
 		h.liveMu.Unlock()
-		return errors.New("上一轮还没结束，先停止它或等它完成")
+		sendErr = errors.New("上一轮还没结束，先停止它或等它完成")
+		return sendErr
 	}
 	if h.sending == nil {
 		h.sending = make(map[string]bool)
@@ -1325,7 +1382,8 @@ func (h *Host) send(ctx context.Context, id string, blocks []Block) error {
 	}()
 	blocks = stripInjectedBlocks(blocks)
 	if len(blocks) == 0 {
-		return errors.New("消息不能为空")
+		sendErr = errors.New("消息不能为空")
+		return sendErr
 	}
 	blocks = h.injectBotContextIfNeeded(m, blocks)
 	blocks, usedHandoff := h.injectHandoffContextIfNeeded(m, blocks)
@@ -1345,14 +1403,19 @@ func (h *Host) send(ctx context.Context, id string, blocks []Block) error {
 			text += s
 		}
 	}
-	h.emit(id, Event{
+	userEv := Event{
 		"type":      "user_message",
-		"id":        newID(),
+		"id":        msgID,
 		"blocks":    blocks,
 		"agentId":   m.AgentID,
 		"agentName": m.AgentName,
 		"t":         now(),
-	})
+	}
+	if trimmedKey != "" {
+		userEv["idempotencyKey"] = trimmedKey
+	}
+	h.emit(id, userEv)
+	committed = true
 	first := m.Preview == ""
 	displayText := stripDisplayContext(text)
 	fallbackPreview := ""
@@ -1432,9 +1495,11 @@ func (h *Host) send(ctx context.Context, id string, blocks []Block) error {
 }
 
 func (h *Host) finishTurn(id string, e Event) {
+	stopReason, _ := e["stopReason"].(string)
 	h.liveMu.Lock()
 	l := h.lives[id]
 	var started int64
+	var nextSteer *pendingConversationSteer
 	if l != nil {
 		started = l.state.TurnStartedAt
 		if l.state.Status == "running" {
@@ -1444,6 +1509,10 @@ func (h *Host) finishTurn(id string, e Event) {
 		l.pending = map[string]bool{}
 		l.pendingReqs = nil
 		l.state.PendingRequests = nil
+		if l.pendingSteer != nil && (stopReason != "cancelled" || l.pendingSteer.forceAfterCancel) {
+			nextSteer = l.pendingSteer
+			l.pendingSteer = nil
+		}
 	}
 	h.liveMu.Unlock()
 	e["t"] = now()
@@ -1454,6 +1523,129 @@ func (h *Host) finishTurn(id string, e Event) {
 	h.store.update(id, func(mm *Meta) { mm.UpdatedAt = now() })
 	h.pushLive(id)
 	h.onBotTurnFinished(id, e)
+	if nextSteer != nil {
+		go func(st *pendingConversationSteer) {
+			_ = h.sendWithKey(context.Background(), id, st.blocks, st.idempotencyKey)
+		}(nextSteer)
+	}
+}
+
+// steer delivers new guidance to a running conversation at the earliest in-turn
+// or turn boundary WITHOUT cancelling the active turn. When the conversation is
+// idle, it behaves as a normal send.
+func (h *Host) steer(ctx context.Context, id string, blocks []Block, idempotencyKey string) (SteerResult, error) {
+	m, ok := h.store.meta(id)
+	if !ok {
+		return SteerResult{}, errors.New("对话不存在")
+	}
+	blocks = stripInjectedBlocks(blocks)
+	if len(blocks) == 0 {
+		return SteerResult{}, errors.New("消息不能为空")
+	}
+	h.liveMu.Lock()
+	l := h.lives[id]
+	isRunning := l != nil && l.state.Status == "running"
+	h.liveMu.Unlock()
+	if !isRunning {
+		if err := h.sendWithKey(ctx, id, blocks, idempotencyKey); err != nil {
+			return SteerResult{}, err
+		}
+		return SteerResult{Mode: "immediate"}, nil
+	}
+
+	var scRes struct {
+		Accepted     bool   `json:"accepted"`
+		Mode         string `json:"mode"`
+		Injected     bool   `json:"injected"`
+		PendingCount int    `json:"pendingCount"`
+	}
+	if sc := h.aliveSidecar(); sc != nil {
+		_ = sc.call(ctx, "steer", map[string]any{
+			"key":    id,
+			"blocks": blocks,
+			"id":     idempotencyKey,
+		}, &scRes)
+	}
+	if scRes.Mode == "in_turn" && scRes.Injected {
+		ev := Event{
+			"type":      "user_message",
+			"id":        newID(),
+			"blocks":    blocks,
+			"agentId":   m.AgentID,
+			"agentName": m.AgentName,
+			"steer":     true,
+			"steerMode": "in_turn",
+			"t":         now(),
+		}
+		if trimmed := strings.TrimSpace(idempotencyKey); trimmed != "" {
+			ev["idempotencyKey"] = trimmed
+		}
+		h.emit(id, ev)
+		return SteerResult{Mode: "in_turn", Injected: true}, nil
+	}
+
+	// Non-destructive turn-boundary delivery: retain current turn output and
+	// dispatch this steer immediately when the active turn settles.
+	h.liveMu.Lock()
+	l = h.lives[id]
+	stillRunning := l != nil && l.state.Status == "running"
+	if stillRunning {
+		if l.pendingSteer != nil {
+			l.pendingSteer.blocks = append(l.pendingSteer.blocks, blocks...)
+			if idempotencyKey != "" {
+				l.pendingSteer.idempotencyKey = idempotencyKey
+			}
+		} else {
+			l.pendingSteer = &pendingConversationSteer{
+				blocks:         append([]Block(nil), blocks...),
+				idempotencyKey: idempotencyKey,
+			}
+		}
+	}
+	h.liveMu.Unlock()
+	if !stillRunning {
+		if err := h.sendWithKey(ctx, id, blocks, idempotencyKey); err != nil {
+			return SteerResult{}, err
+		}
+		return SteerResult{Mode: "immediate"}, nil
+	}
+	h.emit(id, Event{
+		"type":  "notice",
+		"level": "info",
+		"text":  "已提交中途引导，将在当前回合边界自动注入，不中断正在进行的工作",
+		"t":     now(),
+	})
+	return SteerResult{Mode: "turn_boundary", Injected: false, PendingCount: max(1, scRes.PendingCount)}, nil
+}
+
+// interrupt cancels the active conversation turn and schedules blocks to run as
+// soon as the cancelled turn settles (explicit interrupt semantics).
+func (h *Host) interrupt(ctx context.Context, id string, blocks []Block, idempotencyKey string) error {
+	if _, ok := h.store.meta(id); !ok {
+		return errors.New("对话不存在")
+	}
+	blocks = stripInjectedBlocks(blocks)
+	if len(blocks) == 0 {
+		return errors.New("消息不能为空")
+	}
+	h.liveMu.Lock()
+	l := h.lives[id]
+	isRunning := l != nil && l.state.Status == "running"
+	if isRunning {
+		l.pendingSteer = &pendingConversationSteer{
+			blocks:           append([]Block(nil), blocks...),
+			idempotencyKey:   idempotencyKey,
+			forceAfterCancel: true,
+		}
+	}
+	h.liveMu.Unlock()
+	if !isRunning {
+		return h.sendWithKey(ctx, id, blocks, idempotencyKey)
+	}
+	if sc := h.aliveSidecar(); sc != nil {
+		return sc.call(ctx, "cancel", map[string]any{"key": id}, nil)
+	}
+	return nil
 }
 
 func (h *Host) agentEvents(id string, events []Event) {

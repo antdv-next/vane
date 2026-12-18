@@ -251,6 +251,7 @@ type Space struct {
 	MemberOverrides       map[string]SpaceMemberOverride `json:"memberOverrides,omitempty"`
 	AutoAllow             *bool                          `json:"autoAllow,omitempty"`       // nil = inherit per-bot/global, true/false = space override
 	ApproveDispatch       bool                           `json:"approveDispatch,omitempty"` // require user confirmation before Leader dispatches workers
+	WorktreeMode          string                         `json:"worktreeMode,omitempty"`    // "" | "auto" | "isolated" | "shared"
 	CreatedAt             int64                          `json:"createdAt"`
 	UpdatedAt             int64                          `json:"updatedAt"`
 	Pinned                bool                           `json:"pinned,omitempty"`
@@ -295,6 +296,7 @@ type SpaceInput struct {
 	MemberOverrides       map[string]SpaceMemberOverride `json:"memberOverrides,omitempty"`
 	AutoAllow             *bool                          `json:"autoAllow,omitempty"`
 	ApproveDispatch       bool                           `json:"approveDispatch,omitempty"`
+	WorktreeMode          string                         `json:"worktreeMode,omitempty"` // "" | "auto" | "isolated" | "shared"
 }
 
 // SpaceFiles holds a space's on-disk SOUL.md, MEMORY.md and auto-generated ROSTER.md.
@@ -327,6 +329,8 @@ type SpaceMemberLive struct {
 	Queued          int     `json:"queued,omitempty"` // invokes waiting in the member's queue
 	ActiveRunID     string  `json:"activeRunId,omitempty"`
 	Cancelling      bool    `json:"cancelling,omitempty"` // stop requested; clicking again force-kills session
+	WorktreePath    string  `json:"worktreePath,omitempty"`
+	WorktreeBranch  string  `json:"worktreeBranch,omitempty"`
 }
 
 // SpaceDispatchEntry describes one proposed or active task assigned to a member.
@@ -355,6 +359,48 @@ type SpaceQueuedTask struct {
 	Preview      string `json:"preview"`
 	DispatchedBy string `json:"dispatchedBy,omitempty"`
 	Position     int    `json:"position"`
+}
+
+// SpaceRunLease tracks ownership and liveness of an active Space bot run on disk
+// so restarts and background sweepers can reclaim orphaned/expired runs safely.
+type SpaceRunLease struct {
+	RunID       string `json:"runId"`
+	BotID       string `json:"botId"`
+	BotName     string `json:"botName,omitempty"`
+	BootID      string `json:"bootId"`
+	BatchID     string `json:"batchId,omitempty"`
+	Source      string `json:"source,omitempty"`
+	StartedAt   int64  `json:"startedAt"`
+	HeartbeatAt int64  `json:"heartbeatAt"`
+	ExpiresAt   int64  `json:"expiresAt"`
+}
+
+// SpaceWorkerWorktree summarizes an isolated Git worktree allocated to a Space worker.
+type SpaceWorkerWorktree struct {
+	BotID       string               `json:"botId"`
+	BotName     string               `json:"botName"`
+	Path        string               `json:"path"`
+	Repo        string               `json:"repo"`
+	Branch      string               `json:"branch"`
+	BaseBranch  string               `json:"baseBranch"`
+	CommitCount int                  `json:"commitCount"`
+	Files       []WorktreeFileChange `json:"files"`
+	HasChanges  bool                 `json:"hasChanges"`
+	Exists      bool                 `json:"exists"`
+}
+
+// SpaceResourceClaim represents a file or task-level claim held by a Space worker.
+type SpaceResourceClaim struct {
+	ID         string `json:"id"`
+	Kind       string `json:"kind"`     // file | task
+	Resource   string `json:"resource"` // normalized relative path or task key
+	BotID      string `json:"botId"`
+	BotName    string `json:"botName,omitempty"`
+	RunID      string `json:"runId,omitempty"`
+	BatchID    string `json:"batchId,omitempty"`
+	Worktree   string `json:"worktree,omitempty"`
+	AcquiredAt int64  `json:"acquiredAt"`
+	ExpiresAt  int64  `json:"expiresAt"`
 }
 
 // SpaceArtifactRef identifies a large payload stored outside the event stream.
@@ -528,15 +574,21 @@ type SpaceDetail struct {
 
 // SpaceMemberState tracks per-member ACP session and lazy sync cursors on disk.
 type SpaceMemberState struct {
-	BotID        string `json:"botId"`
-	AcpSessionID string `json:"acpSessionId,omitempty"`
-	SessionCwd   string `json:"sessionCwd,omitempty"`
-	LastSeenSeq  int64  `json:"lastSeenSeq"`
-	SoulHash     string `json:"soulHash,omitempty"`
-	MemoryHash   string `json:"memoryHash,omitempty"`
-	RosterHash   string `json:"rosterHash,omitempty"`
-	BotFilesHash string `json:"botFilesHash,omitempty"`
-	RulesHash    string `json:"rulesHash,omitempty"`
+	BotID               string `json:"botId"`
+	AcpSessionID        string `json:"acpSessionId,omitempty"`
+	SessionCwd          string `json:"sessionCwd,omitempty"`
+	WorktreePath        string `json:"worktreePath,omitempty"`
+	WorktreeRepo        string `json:"worktreeRepo,omitempty"`
+	WorktreeBranch      string `json:"worktreeBranch,omitempty"`
+	WorktreeBase        string `json:"worktreeBase,omitempty"`
+	LastSeenSeq         int64  `json:"lastSeenSeq"`
+	SnapshotSeq         int64  `json:"snapshotSeq,omitempty"`
+	PendingPeerDeltaSeq int64  `json:"pendingPeerDeltaSeq,omitempty"`
+	SoulHash            string `json:"soulHash,omitempty"`
+	MemoryHash          string `json:"memoryHash,omitempty"`
+	RosterHash          string `json:"rosterHash,omitempty"`
+	BotFilesHash        string `json:"botFilesHash,omitempty"`
+	RulesHash           string `json:"rulesHash,omitempty"`
 }
 
 // BotFiles holds a bot's on-disk SOUL.md and MEMORY.md contents and paths.
@@ -768,6 +820,8 @@ type SpaceSessionDone struct {
 // Push is what the host tells the pages, as the "push" event.
 type Push struct {
 	Kind                   string                 `json:"kind"` // events | live | meta | removed | focus | settings | agent_update | term_out | term_exit | space_events | space_meta | space_live | space_done | space_session_removed | space_removed | editor_open | editor_sync | remote_status | schedule_update | transfer
+	Seq                    uint64                 `json:"seq,omitempty"`
+	PushEpoch              string                 `json:"pushEpoch,omitempty"`
 	ConversationID         string                 `json:"conversationId,omitempty"`
 	Epoch                  string                 `json:"epoch,omitempty"`
 	Revision               uint64                 `json:"revision,omitempty"`
@@ -885,6 +939,26 @@ type TermExit struct {
 	ExitCode int    `json:"exitCode"`
 }
 
+// SteerResult reports how a steer request was delivered to an active session.
+//   - "immediate": session was idle so the message started a normal turn.
+//   - "in_turn": delivered mid-turn via an ACP steer extension without cancelling.
+//   - "turn_boundary": queued for non-destructive tool/turn-boundary injection.
+type SteerResult struct {
+	Mode         string `json:"mode"` // immediate | in_turn | turn_boundary
+	Injected     bool   `json:"injected"`
+	PendingCount int    `json:"pendingCount,omitempty"`
+}
+
+// PushReplayResult is returned by ReplayPushes when a reconnecting client catches
+// up from a global Push seq cursor.
+type PushReplayResult struct {
+	PushEpoch string `json:"pushEpoch"`
+	LatestSeq uint64 `json:"latestSeq"`
+	OldestSeq uint64 `json:"oldestSeq"`
+	Truncated bool   `json:"truncated"`
+	Pushes    []Push `json:"pushes"`
+}
+
 // Bootstrap is everything the page needs to draw its first frame.
 type Bootstrap struct {
 	Version            string              `json:"version"`
@@ -892,6 +966,8 @@ type Bootstrap struct {
 	Mode               string              `json:"mode"` // desktop | web
 	Hostname           string              `json:"hostname,omitempty"`
 	Home               string              `json:"home"`
+	PushSeq            uint64              `json:"pushSeq,omitempty"`
+	PushEpoch          string              `json:"pushEpoch,omitempty"`
 	Settings           Settings            `json:"settings"`
 	Agents             []AgentInfo         `json:"agents"`
 	Conversations      []Meta              `json:"conversations"`

@@ -124,6 +124,7 @@ export interface Space {
   memberOverrides?: Record<string, SpaceMemberOverride>;
   autoAllow?: boolean | null;
   approveDispatch?: boolean;
+  worktreeMode?: "" | "auto" | "isolated" | "shared";
   createdAt: number;
   updatedAt: number;
   pinned?: boolean;
@@ -162,6 +163,7 @@ export interface SpaceInput {
   memberOverrides?: Record<string, SpaceMemberOverride>;
   autoAllow?: boolean | null;
   approveDispatch?: boolean;
+  worktreeMode?: "" | "auto" | "isolated" | "shared";
 }
 
 export interface SpaceFiles {
@@ -192,6 +194,34 @@ export interface SpaceMemberLive {
   queued?: number;
   activeRunId?: string;
   cancelling?: boolean;
+  worktreePath?: string;
+  worktreeBranch?: string;
+}
+
+export interface SpaceWorkerWorktree {
+  botId: string;
+  botName: string;
+  path: string;
+  repo: string;
+  branch: string;
+  baseBranch: string;
+  commitCount: number;
+  files: WorktreeFileChange[];
+  hasChanges: boolean;
+  exists: boolean;
+}
+
+export interface SpaceResourceClaim {
+  id: string;
+  kind: "file" | "task";
+  resource: string;
+  botId: string;
+  botName?: string;
+  runId?: string;
+  batchId?: string;
+  worktree?: string;
+  acquiredAt: number;
+  expiresAt: number;
 }
 
 export interface SpacePendingDispatch {
@@ -770,12 +800,28 @@ export interface Conversation {
   live: LiveState;
 }
 
+export interface SteerResult {
+  mode: "immediate" | "in_turn" | "turn_boundary";
+  injected?: boolean;
+  pendingCount?: number;
+}
+
+export interface PushReplayResult {
+  pushEpoch: string;
+  latestSeq: number;
+  oldestSeq: number;
+  truncated: boolean;
+  pushes: Push[];
+}
+
 export interface Bootstrap {
   version: string;
   platform: string;
   mode: "desktop" | "web";
   hostname?: string;
   home: string;
+  pushSeq?: number;
+  pushEpoch?: string;
   settings: Settings;
   agents: AgentInfo[];
   conversations: Meta[] | null;
@@ -1042,7 +1088,12 @@ export interface TransferArchiveInfo {
   size: number;
 }
 
-export type Push =
+type PushEnvelope = {
+  seq?: number;
+  pushEpoch?: string;
+};
+
+export type Push = PushEnvelope & (
   | { kind: "events"; conversationId: string; epoch: string; revision: number; events: HostEvent[] }
   | { kind: "live"; conversationId: string; live: LiveState }
   | { kind: "meta"; conversationId: string; meta: Meta }
@@ -1069,7 +1120,8 @@ export type Push =
   | { kind: "editor_sync"; editorSync: EditorSyncEvent }
   | { kind: "remote_status"; remoteStatus: RemoteStatus }
   | { kind: "schedule_update"; scheduleJob?: ScheduledJob; scheduleRemovedId?: string }
-  | { kind: "transfer"; transfer: TransferJob };
+  | { kind: "transfer"; transfer: TransferJob }
+);
 
 export type AgentUpdateChannel = "mise" | "npm" | "bun" | "pnpm" | "brew" | "native" | "unknown";
 

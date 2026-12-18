@@ -145,7 +145,8 @@ func splitSpaceRunKey(runKey string) (spaceID, sessionID string) {
 // per-session transcript.json / state.json with atomic writes and 400ms
 // coalescing.
 type spaceStore struct {
-	dir string
+	dir     string
+	journal *txJournal
 
 	flushMu        sync.Mutex
 	mu             sync.Mutex
@@ -173,11 +174,20 @@ type spaceStore struct {
 }
 
 func openSpaceStore(dir string) (*spaceStore, error) {
+	j, _, err := openTxJournal(dir)
+	if err != nil {
+		return nil, err
+	}
+	return openSpaceStoreWithJournal(dir, j)
+}
+
+func openSpaceStoreWithJournal(dir string, journal *txJournal) (*spaceStore, error) {
 	if err := os.MkdirAll(filepath.Join(dir, "spaces"), 0o755); err != nil {
 		return nil, err
 	}
 	s := &spaceStore{
 		dir:            dir,
+		journal:        journal,
 		spaces:         map[string]*Space{},
 		sessions:       map[string][]*SpaceSession{},
 		events:         map[string][]Event{},
@@ -192,7 +202,7 @@ func openSpaceStore(dir string) (*spaceStore, error) {
 		dirty:          map[string]bool{},
 		dirtyRev:       map[string]uint64{},
 		gone:           map[string]bool{},
-		write:          writeAtomic,
+		write:          nil,
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "spaces_index.json"))
 	if err == nil {
@@ -956,6 +966,7 @@ func (s *spaceStore) flushPending(gen uint64) {
 		jobs[key] = job
 	}
 	writeFn := s.write
+	useJournal := s.journal != nil && writeFn == nil
 	if writeFn == nil {
 		writeFn = writeAtomic
 	}
@@ -963,6 +974,7 @@ func (s *spaceStore) flushPending(gen uint64) {
 
 	failed := map[string]bool{}
 	var failures []error
+	encoded := make(map[string][]byte, len(jobs))
 	for key, job := range jobs {
 		var data []byte
 		var err error
@@ -976,14 +988,34 @@ func (s *spaceStore) flushPending(gen uint64) {
 			failures = append(failures, fmt.Errorf("encode %s: %w", job.path, err))
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(job.path), 0o755); err != nil {
-			failed[key] = true
-			failures = append(failures, fmt.Errorf("write %s: %w", job.path, err))
-			continue
+		encoded[key] = data
+	}
+	if useJournal && len(encoded) > 0 {
+		ops := make([]txOp, 0, len(encoded))
+		for key, data := range encoded {
+			ops = append(ops, txOp{
+				Key:  key,
+				Path: jobs[key].path,
+				Data: data,
+				Mode: 0o644,
+			})
 		}
-		if err := writeFn(job.path, data); err != nil {
+		for key, err := range s.journal.CommitPartial(ops) {
 			failed[key] = true
-			failures = append(failures, fmt.Errorf("write %s: %w", job.path, err))
+			failures = append(failures, fmt.Errorf("write %s: %w", jobs[key].path, err))
+		}
+	} else {
+		for key, data := range encoded {
+			job := jobs[key]
+			if err := os.MkdirAll(filepath.Dir(job.path), 0o755); err != nil {
+				failed[key] = true
+				failures = append(failures, fmt.Errorf("write %s: %w", job.path, err))
+				continue
+			}
+			if err := writeFn(job.path, data); err != nil {
+				failed[key] = true
+				failures = append(failures, fmt.Errorf("write %s: %w", job.path, err))
+			}
 		}
 	}
 
@@ -1176,6 +1208,7 @@ type spaceRun struct {
 	// Retry inputs snapshotted so a short-circuited empty turn can be
 	// re-invoked with the same instruction and prompt context.
 	triggerSeq  int64
+	readSeq     int64 // highest seq actually delivered into this run's prompt snapshot
 	extraBlocks []Block
 	cancelGen   int
 	cancelled   bool
@@ -1230,7 +1263,13 @@ type spaceRuntime struct {
 	// chainWakes counts space_wake handoffs per user turn so one turn cannot
 	// fan out into an unbounded number of handoffs (linear chains are already
 	// capped by maxSpaceHops).
-	chainWakes map[string]int
+	chainWakes    map[string]int
+	leases        map[string]*SpaceRunLease      // botID -> active run lease
+	claims        map[string]*SpaceResourceClaim // claimID -> active file/task claim
+	msgArbs       map[int64]*spaceMsgArbitration // triggerSeq -> message-level routing arbitration
+	pendingWakes  map[string]*spacePendingWake   // botID -> debounced wake pending launch
+	recentOutputs []spacePublishedOutput         // bounded window of completed peer outputs for duplicate detection
+	restored      bool                           // whether runtime.json has been hydrated
 }
 
 func spaceRuntimeIdleLocked(rt *spaceRuntime) bool {
@@ -1306,6 +1345,10 @@ func (h *Host) spaceRuntimeLocked(runKey string) *spaceRuntime {
 			batches:           map[string]*spaceDispatchBatch{},
 			pendingDispatches: map[string]*spacePendingDispatch{},
 			chainWakes:        map[string]int{},
+			leases:            map[string]*SpaceRunLease{},
+			claims:            map[string]*SpaceResourceClaim{},
+			msgArbs:           map[int64]*spaceMsgArbitration{},
+			pendingWakes:      map[string]*spacePendingWake{},
 		}
 		h.spaceRuntimes[runKey] = rt
 	}
@@ -1809,6 +1852,7 @@ func (h *Host) createSpace(in SpaceInput) (Space, error) {
 		MemberOverrides:       norm.MemberOverrides,
 		AutoAllow:             norm.AutoAllow,
 		ApproveDispatch:       norm.ApproveDispatch,
+		WorktreeMode:          norm.WorktreeMode,
 		CreatedAt:             t,
 		UpdatedAt:             t,
 		Status:                "idle",
@@ -1906,6 +1950,7 @@ func (h *Host) updateSpace(id string, in SpaceInput) (Space, error) {
 		sp.MemberOverrides = norm.MemberOverrides
 		sp.AutoAllow = norm.AutoAllow
 		sp.ApproveDispatch = norm.ApproveDispatch
+		sp.WorktreeMode = norm.WorktreeMode
 		sp.UpdatedAt = now()
 	})
 	if !ok {
@@ -2038,6 +2083,9 @@ func (h *Host) deleteSpace(id string) error {
 		return nil
 	}
 	h.closeSpaceRuntimeAll(id)
+	for _, sess := range h.spaces.sessionsOf(id) {
+		_ = h.cleanupSpaceWorktrees(context.Background(), id, sess.ID, "", true)
+	}
 	h.spaces.remove(id)
 	h.opts.Push(Push{Kind: "space_removed", SpaceID: id})
 	return nil
@@ -2147,6 +2195,7 @@ func (h *Host) openSpace(id, sessionID string) (SpaceDetail, error) {
 		updated, _ := h.spaces.update(id, func(s *Space) { s.ActiveSessionID = sess.ID })
 		sp = updated
 	}
+	h.restoreSpaceRuntime(id, sess.ID)
 	h.healSpaceTranscript(id, sess.ID)
 	dec := h.decorateSpace(sp)
 	members, pendingDispatches, queuedTasks := h.spaceControlState(sp, sess.ID)
@@ -2367,6 +2416,10 @@ func (h *Host) spaceMembersLive(sp Space, sessionID string) []SpaceMemberLive {
 					item.Cancelling = true
 				}
 			}
+		}
+		if ms := h.spaces.memberState(sp.ID, sessionID, item.BotID); ms.WorktreePath != "" {
+			item.WorktreePath = ms.WorktreePath
+			item.WorktreeBranch = ms.WorktreeBranch
 		}
 	}
 
@@ -3268,6 +3321,10 @@ func stripSpaceDispatchBlocks(text string) string {
 // ------------------------------------------------------------ prompt & lazy hash sync
 
 func extractRecentSpaceDigest(events []Event, afterSeq, beforeSeq int64, maxItems int) string {
+	return extractRecentSpaceDigestForBot(events, afterSeq, beforeSeq, maxItems, "")
+}
+
+func extractRecentSpaceDigestForBot(events []Event, afterSeq, beforeSeq int64, maxItems int, excludeBotID string) string {
 	type line struct {
 		speaker string
 		body    string
@@ -3281,6 +3338,7 @@ func extractRecentSpaceDigest(events []Event, afterSeq, beforeSeq int64, maxItem
 		label string
 	}
 	seenRun := map[string]bool{}
+	excludedRuns := map[string]bool{}
 
 	for _, e := range events {
 		seq := eventSeq(e)
@@ -3321,6 +3379,13 @@ func extractRecentSpaceDigest(events []Event, afterSeq, beforeSeq int64, maxItem
 			}
 		case "bot_run_start":
 			rid, _ := e["runId"].(string)
+			bid, _ := e["botId"].(string)
+			if excludeBotID != "" && bid == excludeBotID {
+				if rid != "" {
+					excludedRuns[rid] = true
+				}
+				continue
+			}
 			bname, _ := e["botName"].(string)
 			if rid != "" && !seenRun[rid] {
 				seenRun[rid] = true
@@ -3331,8 +3396,26 @@ func extractRecentSpaceDigest(events []Event, afterSeq, beforeSeq int64, maxItem
 			}
 		case "message_delta":
 			rid, _ := e["runId"].(string)
+			bid, _ := e["botId"].(string)
+			if excludeBotID != "" && (bid == excludeBotID || (rid != "" && excludedRuns[rid])) {
+				continue
+			}
 			if rid != "" {
-				if sb, ok := botTexts[rid]; ok {
+				sb, ok := botTexts[rid]
+				if !ok && !seenRun[rid] {
+					// Peer bot started at seq <= afterSeq and streamed deltas after afterSeq.
+					seenRun[rid] = true
+					sb = &strings.Builder{}
+					botTexts[rid] = sb
+					label, _ := e["botName"].(string)
+					if label == "" {
+						label = "成员"
+					}
+					order = append(order, struct {
+						kind, key, text, label string
+					}{kind: "bot", key: rid, label: label})
+				}
+				if sb != nil {
 					if s, _ := e["text"].(string); s != "" {
 						sb.WriteString(s)
 					}
@@ -3374,6 +3457,34 @@ func extractRecentSpaceDigest(events []Event, afterSeq, beforeSeq int64, maxItem
 		b.WriteString(fmt.Sprintf("[%s]: %s\n\n", l.speaker, l.body))
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// spacePeerDeltaSince checks whether any user or peer-bot conversational events
+// arrived after afterSeq (excluding events authored by botID itself).
+func (h *Host) spacePeerDeltaSince(runKey, botID string, afterSeq int64) (bool, int64) {
+	events := h.spaces.recentTranscript(runKey, afterSeq, 0, 64)
+	var maxPeerSeq int64
+	for _, e := range events {
+		seq := eventSeq(e)
+		if seq <= afterSeq {
+			continue
+		}
+		t, _ := e["type"].(string)
+		switch t {
+		case "user_message":
+			if seq > maxPeerSeq {
+				maxPeerSeq = seq
+			}
+		case "bot_run_start", "message_delta", "bot_run_end":
+			evBotID, _ := e["botId"].(string)
+			if evBotID != "" && evBotID != botID {
+				if seq > maxPeerSeq {
+					maxPeerSeq = seq
+				}
+			}
+		}
+	}
+	return maxPeerSeq > 0, maxPeerSeq
 }
 
 func truncateRunes(s string, max int) string {
@@ -3548,7 +3659,11 @@ func buildSpaceMemberPrompt(
 	}
 
 	if strings.TrimSpace(deltaDigest) != "" {
-		b.WriteString("<space-recent-messages>\n")
+		if ms.PendingPeerDeltaSeq > ms.LastSeenSeq {
+			b.WriteString("<space-recent-messages note=\"含上一轮运行期间到达的新消息\">\n")
+		} else {
+			b.WriteString("<space-recent-messages>\n")
+		}
 		b.WriteString(deltaDigest)
 		b.WriteString("\n</space-recent-messages>\n\n")
 	}
@@ -3679,6 +3794,10 @@ func extractThoughtFromConfigOptions(opts []any, overrideValue string) (value, l
 // space. It performs no runtime-state mutation: the caller settles the claimed
 // session entry atomically together with run registration.
 func (h *Host) connectSpaceSession(ctx context.Context, sp Space, sessionID string, bot Bot) (resumed bool, acpSessionID string, resolved spaceResolvedConfig, err error) {
+	return h.connectSpaceSessionWithWorktree(ctx, sp, sessionID, bot, false, false)
+}
+
+func (h *Host) connectSpaceSessionWithWorktree(ctx context.Context, sp Space, sessionID string, bot Bot, isLead, useWorktree bool) (resumed bool, acpSessionID string, resolved spaceResolvedConfig, err error) {
 	a, ok := h.agent(bot.AgentID)
 	if !ok {
 		return false, "", spaceResolvedConfig{}, fmt.Errorf("Bot「%s」绑定的 Agent 不存在：%s", bot.Name, bot.AgentID)
@@ -3687,7 +3806,7 @@ func (h *Host) connectSpaceSession(ctx context.Context, sp Space, sessionID stri
 		return false, "", spaceResolvedConfig{}, fmt.Errorf("没有找到 %s 的命令行（%s）", a.Name, a.Probe)
 	}
 
-	sessionCwd, err := h.resolveSpaceWorkspaceDir(&sp, true)
+	sessionCwd, ms, err := h.resolveSpaceMemberWorkDir(ctx, &sp, sessionID, bot, isLead, useWorktree)
 	if err != nil {
 		return false, "", spaceResolvedConfig{}, err
 	}
@@ -3700,7 +3819,6 @@ func (h *Host) connectSpaceSession(ctx context.Context, sp Space, sessionID stri
 	if scErr == nil {
 		openCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 		defer cancel()
-		ms := h.spaces.memberState(sp.ID, sessionID, bot.ID)
 		params := map[string]any{
 			"key":       spaceSessionKey(sp.ID, sessionID, bot.ID),
 			"agent":     map[string]any{"id": a.ID, "command": a.Command, "args": a.Args, "env": h.effectiveAgentEnv(a)},
@@ -3811,14 +3929,18 @@ func spaceAttachmentFallbackPreview(extraBlocks []Block) string {
 }
 
 func (h *Host) sendSpaceMessage(ctx context.Context, spaceID, sessionID string, blocks []Block) error {
-	return h.sendSpaceMessageWithMode(ctx, spaceID, sessionID, blocks, false)
+	return h.sendSpaceMessageWithModeKey(ctx, spaceID, sessionID, blocks, false, "")
 }
 
 func (h *Host) interruptSpaceMessage(ctx context.Context, spaceID, sessionID string, blocks []Block) error {
-	return h.sendSpaceMessageWithMode(ctx, spaceID, sessionID, blocks, true)
+	return h.sendSpaceMessageWithModeKey(ctx, spaceID, sessionID, blocks, true, "")
 }
 
 func (h *Host) sendSpaceMessageWithMode(ctx context.Context, spaceID, sessionID string, blocks []Block, interrupt bool) error {
+	return h.sendSpaceMessageWithModeKey(ctx, spaceID, sessionID, blocks, interrupt, "")
+}
+
+func (h *Host) sendSpaceMessageWithModeKey(ctx context.Context, spaceID, sessionID string, blocks []Block, interrupt bool, idempotencyKey string) error {
 	sp, ok := h.spaces.get(spaceID)
 	if !ok {
 		return errors.New("协作空间不存在")
@@ -3832,6 +3954,21 @@ func (h *Host) sendSpaceMessageWithMode(ctx context.Context, spaceID, sessionID 
 	}
 	sessionID = sess.ID
 	runKey := spaceRunKey(spaceID, sessionID)
+
+	trimmedKey := strings.TrimSpace(idempotencyKey)
+	scope := "space"
+	if interrupt {
+		scope = "space_interrupt"
+	}
+	msgID, duplicate, waitErr, finishIdemp := h.idempotency.begin(scope, runKey, trimmedKey)
+	if duplicate {
+		return waitErr
+	}
+	committed := false
+	var sendErr error
+	defer func() {
+		finishIdemp(sendErr, committed)
+	}()
 	var textParts []string
 	var extraBlocks []Block
 	for _, b := range blocks {
@@ -3875,17 +4012,22 @@ func (h *Host) sendSpaceMessageWithMode(ctx context.Context, spaceID, sessionID 
 
 	userEv := Event{
 		"type":   "user_message",
-		"id":     newID(),
+		"id":     msgID,
 		"blocks": blocks,
 		"t":      now(),
+	}
+	if trimmedKey != "" {
+		userEv["idempotencyKey"] = trimmedKey
 	}
 	if len(mentions) > 0 {
 		userEv["mentions"] = mentions
 	}
 	stamped, err := h.emitSpace(runKey, userEv)
 	if err != nil {
+		sendErr = err
 		return err
 	}
+	committed = true
 	var msgSeq int64
 	if len(stamped) > 0 {
 		msgSeq = eventSeq(stamped[len(stamped)-1])
@@ -3917,6 +4059,7 @@ func (h *Host) sendSpaceMessageWithMode(ctx context.Context, spaceID, sessionID 
 	// Routing: explicit @ mentions go directly to mentioned actors; otherwise default to Leader Agent.
 	// One user message owns one wake chain, shared by every actor it starts.
 	chainID := "chain-" + newID()
+	leadTargetID := spaceLeaderTargetID(sp)
 	if len(mentions) > 0 {
 		source := "mention"
 		if interrupt {
@@ -3928,12 +4071,23 @@ func (h *Host) sendSpaceMessageWithMode(ctx context.Context, spaceID, sessionID 
 			h.spaceMu.Unlock()
 			return errors.New("协作会话已关闭")
 		}
-		rt.pendingStarts += len(mentions)
-		h.spaceMu.Unlock()
+		arb := registerSpaceMsgArbitrationLocked(rt, msgSeq, chainID, targetIDs, leadTargetID)
+		launchTargets := make([]string, 0, len(mentions))
 		for _, m := range mentions {
-			targetID := m.BotID
+			if arb != nil && arb.launched[m.BotID] {
+				continue
+			}
+			if arb != nil {
+				arb.launched[m.BotID] = true
+			}
+			launchTargets = append(launchTargets, m.BotID)
+		}
+		rt.pendingStarts += len(launchTargets)
+		h.spaceMu.Unlock()
+		for _, targetID := range launchTargets {
+			tid := targetID
 			h.launchSpaceBotReserved(spaceID, sessionID, func(release func()) {
-				h.invokeSpaceBotWithRelease(context.WithoutCancel(ctx), spaceID, sessionID, targetID, "run-"+newID(), source, text, extraBlocks, 0, "", "", msgSeq, currentSpaceCancelGen, chainID, release)
+				h.invokeSpaceBotWithRelease(context.WithoutCancel(ctx), spaceID, sessionID, tid, "run-"+newID(), source, text, extraBlocks, 0, "", "", msgSeq, currentSpaceCancelGen, chainID, release)
 			})
 		}
 		return nil
@@ -3944,7 +4098,23 @@ func (h *Host) sendSpaceMessageWithMode(ctx context.Context, spaceID, sessionID 
 	if interrupt {
 		source = "interrupt"
 	}
-	h.launchSpaceBot(spaceID, sessionID, func(release func()) {
+	h.spaceMu.Lock()
+	rt := h.spaceRuntimeLocked(runKey)
+	if rt == nil || rt.closing {
+		h.spaceMu.Unlock()
+		return errors.New("协作会话已关闭")
+	}
+	arb := registerSpaceMsgArbitrationLocked(rt, msgSeq, chainID, []string{leadID}, leadID)
+	if arb != nil && arb.launched[leadID] {
+		h.spaceMu.Unlock()
+		return nil
+	}
+	if arb != nil {
+		arb.launched[leadID] = true
+	}
+	rt.pendingStarts++
+	h.spaceMu.Unlock()
+	h.launchSpaceBotReserved(spaceID, sessionID, func(release func()) {
 		h.invokeSpaceBotWithRelease(context.WithoutCancel(ctx), spaceID, sessionID, leadID, "run-"+newID(), source, text, extraBlocks, 0, "", "", msgSeq, currentSpaceCancelGen, chainID, release)
 	})
 	return nil
@@ -4097,18 +4267,7 @@ func (h *Host) invokeSpaceBotWithRelease(
 	cancelGen := rt.cancelGen
 	sess := rt.sessions[botID]
 	if sess != nil && (sess.activeRun != nil || sess.connecting != nil || sess.status == "running") {
-		if len(sess.queue) >= maxSpaceQueue {
-			h.spaceMu.Unlock()
-			h.emitSpace(runKey, Event{
-				"type":  "notice",
-				"level": "warn",
-				"text":  fmt.Sprintf("@%s 的任务队列已满（%d 项），本次请求被丢弃", bot.Name, len(sess.queue)),
-				"t":     now(),
-			})
-			h.recordBatchFailure(spaceID, sessionID, batchID, runID, "任务队列已满")
-			return
-		}
-		sess.queue = append(sess.queue, &spaceInvoke{
+		candidate := &spaceInvoke{
 			spaceID:           spaceID,
 			sessionID:         sessionID,
 			botID:             botID,
@@ -4122,9 +4281,37 @@ func (h *Host) invokeSpaceBotWithRelease(
 			dispatchedBy:      dispatchedBy,
 			triggerSeq:        triggerSeq,
 			expectedCancelGen: expectedCancelGen,
-		})
+		}
+		if coalesced, queueLen := coalesceSpaceQueueLocked(sess, candidate); coalesced {
+			h.spaceMu.Unlock()
+			h.persistSpaceRuntime(spaceID, sessionID)
+			if releasePending != nil {
+				releasePending()
+			}
+			h.emitSpace(runKey, Event{
+				"type":  "notice",
+				"level": "info",
+				"text":  fmt.Sprintf("@%s 已有待执行的同类唤醒，本次请求已合并（队列共 %d 项）", bot.Name, queueLen),
+				"t":     now(),
+			})
+			h.pushSpaceLive(spaceID, sessionID)
+			return
+		}
+		if len(sess.queue) >= maxSpaceQueue {
+			h.spaceMu.Unlock()
+			h.emitSpace(runKey, Event{
+				"type":  "notice",
+				"level": "warn",
+				"text":  fmt.Sprintf("@%s 的任务队列已满（%d 项），本次请求被丢弃", bot.Name, len(sess.queue)),
+				"t":     now(),
+			})
+			h.recordBatchFailure(spaceID, sessionID, batchID, runID, "任务队列已满")
+			return
+		}
+		sess.queue = append(sess.queue, candidate)
 		queueLen := len(sess.queue)
 		h.spaceMu.Unlock()
+		h.persistSpaceRuntime(spaceID, sessionID)
 		if releasePending != nil {
 			releasePending()
 		}
@@ -4177,8 +4364,9 @@ func (h *Host) invokeSpaceBotWithRelease(
 	openSessionID := readySessionID
 	var openCfg spaceResolvedConfig
 	var connErr error
+	useWorktree := h.shouldUseSpaceWorktree(sp, sessionID, bot.ID, isLead, batchID)
 	if !wasReady {
-		resumed, openSessionID, openCfg, connErr = h.connectSpaceSession(openCtx, sp, sessionID, bot)
+		resumed, openSessionID, openCfg, connErr = h.connectSpaceSessionWithWorktree(openCtx, sp, sessionID, bot, isLead, useWorktree)
 	}
 	if connErr != nil {
 		h.spaceMu.Lock()
@@ -4246,6 +4434,7 @@ func (h *Host) invokeSpaceBotWithRelease(
 	ms := h.spaces.memberState(spaceID, sessionID, bot.ID)
 	hashes := computeSpacePromptHashes(sp, sf, bf, isLead, isDedicatedLeader)
 	freshSession := !resumed || ms.RosterHash == ""
+	snapshotSeq := h.spaces.latestSeq(runKey)
 	afterSeq := ms.LastSeenSeq
 	beforeSeq := int64(0)
 	digestLimit := 16
@@ -4263,10 +4452,26 @@ func (h *Host) invokeSpaceBotWithRelease(
 	if freshSession {
 		afterSeq = 0
 	}
-	allEvents := h.spaces.recentTranscript(runKey, afterSeq, beforeSeq, digestLimit)
-	digest := extractRecentSpaceDigest(allEvents, afterSeq, beforeSeq, digestLimit)
+	digestBeforeSeq := beforeSeq
+	readSeq := snapshotSeq
+	if beforeSeq > 0 {
+		readSeq = beforeSeq
+	} else if snapshotSeq > 0 {
+		digestBeforeSeq = snapshotSeq + 1
+	}
+	if readSeq < ms.LastSeenSeq {
+		readSeq = ms.LastSeenSeq
+	}
+	allEvents := h.spaces.recentTranscript(runKey, afterSeq, digestBeforeSeq, digestLimit)
+	digest := extractRecentSpaceDigestForBot(allEvents, afterSeq, digestBeforeSeq, digestLimit, bot.ID)
 
 	promptText := buildSpaceMemberPrompt(sp, bot, sf, bf, ms, hashes, freshSession, digest, source, instruction)
+	if ms.WorktreePath != "" {
+		promptText = fmt.Sprintf("【独立 Worktree 隔离】你当前运行在独立 Git Worktree 目录 `%s`（分支 `%s`，基准 `%s`）。请仅在此 Worktree 内修改文件，必要时调用 `space_claim` 声明正在编辑的文件或任务以避免与其他 Worker 冲突。\n\n", ms.WorktreePath, ms.WorktreeBranch, ms.WorktreeBase) + promptText
+	}
+	if arbHint := h.spaceArbitrationHint(runKey, bot.ID, triggerSeq); arbHint != "" {
+		promptText = arbHint + "\n\n" + promptText
+	}
 	promptBlocks := append([]Block{{"type": "text", "text": promptText}}, extraBlocks...)
 
 	// Register active run & emit bot_run_start.
@@ -4285,6 +4490,7 @@ func (h *Host) invokeSpaceBotWithRelease(
 		dispatchedBy: dispatchedBy,
 		startedAt:    now(),
 		triggerSeq:   triggerSeq,
+		readSeq:      readSeq,
 		extraBlocks:  extraBlocks,
 		cancelGen:    cancelGen,
 		handoffs:     map[string]*spaceHandoff{},
@@ -4321,6 +4527,7 @@ func (h *Host) invokeSpaceBotWithRelease(
 				sess.connecting = nil
 			}
 			sess.activeRun = run
+			h.registerSpaceRunLeaseLocked(rt, run)
 			registered = true
 		}
 	} else if rt != nil && !rt.closing && rt.sessions[bot.ID] == claimed {
@@ -4350,16 +4557,23 @@ func (h *Host) invokeSpaceBotWithRelease(
 		// The claimed session was closed or cancelled while preparing; do not start the run.
 		return
 	}
-
-	latestSeq := h.spaces.latestSeq(runKey)
-	if triggerSeq > latestSeq {
-		latestSeq = triggerSeq
+	h.persistSpaceRuntime(spaceID, sessionID)
+	if batchID != "" {
+		_, _ = h.acquireSpaceClaim(spaceID, sessionID, bot.ID, bot.Name, runID, batchID, "task", batchID+":"+bot.ID, defaultSpaceClaimTTL)
 	}
+
+	// Advance LastSeenSeq only to this run's prompt snapshot watermark (readSeq),
+	// never to latestSeq, so concurrent peer/user messages arriving after readSeq
+	// remain visible to the next turn.
 	h.spaces.setMemberState(spaceID, sessionID, bot.ID, func(s *SpaceMemberState) {
 		if openSessionID != "" {
 			s.AcpSessionID = openSessionID
 		}
-		s.LastSeenSeq = latestSeq
+		if run.readSeq > s.LastSeenSeq {
+			s.LastSeenSeq = run.readSeq
+		}
+		s.SnapshotSeq = run.readSeq
+		s.PendingPeerDeltaSeq = 0
 		s.SoulHash = hashes.soulHash
 		s.MemoryHash = hashes.memoryHash
 		s.RosterHash = hashes.rosterHash
@@ -4436,6 +4650,7 @@ func (h *Host) spaceAgentEvents(spaceID, sessionID, botID string, events []Event
 	if run != nil {
 		runID = run.runID
 		botName = run.botName
+		h.touchSpaceRunLeaseLocked(rt, botID, run.runID)
 	} else if sess != nil && sess.lastRun != nil {
 		// The agent kept streaming after its run ended (post-turn
 		// continuation): stamp late output with the finished run's id so the
@@ -4599,6 +4814,7 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 					run.cancelled = true
 				}
 				sess.lastRun = run
+				h.releaseSpaceRunLeaseLocked(rt, botID, run.runID)
 				// Consume every space_wake accepted during this run in the same
 				// critical section that retires it, so a concurrent late tool
 				// call can never wake the target twice.
@@ -4646,13 +4862,51 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 	if durationMs > 0 {
 		endEv["durationMs"] = durationMs
 	}
+	rawOutput := run.textBuf.String()
+	cleanOutput := stripSpaceDispatchBlocks(rawOutput)
+	var dupOf *spacePublishedOutput
+	var dupSim float64
+	if !run.cancelled && stopReason == "end_turn" && errMsg == "" && cleanOutput != "" {
+		dupOf, dupSim = h.detectAndRecordSpaceOutput(runKey, run, cleanOutput)
+		if dupOf != nil {
+			endEv["duplicateOf"] = dupOf.runID
+			endEv["duplicateBotName"] = dupOf.botName
+			endEv["duplicateSimilarity"] = dupSim
+		}
+	}
+	hasPeerDelta, maxPeerSeq := h.spacePeerDeltaSince(runKey, botID, run.readSeq)
+	if hasPeerDelta {
+		endEv["peerDeltaPendingSeq"] = maxPeerSeq
+	}
 	h.emitSpace(runKey, endEv)
+	if dupOf != nil {
+		h.emitSpace(runKey, Event{
+			"type":  "notice",
+			"level": "info",
+			"text":  fmt.Sprintf("检测到 @%s 的回复与 @%s 高度重复（%.0f%%），已抑制重复连锁派发", run.botName, dupOf.botName, dupSim*100),
+			"t":     now(),
+		})
+	}
 
-	// Refresh member's LastSeenSeq to include its own output.
+	// Re-check after emitting bot_run_end so we only advance LastSeenSeq past
+	// this run's output when no peer/user messages arrived during execution.
+	hasPeerDelta, maxPeerSeq = h.spacePeerDeltaSince(runKey, botID, run.readSeq)
 	latestSeq := h.spaces.latestSeq(runKey)
 	h.spaces.setMemberState(spaceID, sessionID, botID, func(s *SpaceMemberState) {
-		if latestSeq > s.LastSeenSeq {
-			s.LastSeenSeq = latestSeq
+		if hasPeerDelta {
+			// Preserve the read watermark so peer messages arriving during the
+			// run are guaranteed to be injected as delta on the next prompt.
+			if run.readSeq > s.LastSeenSeq {
+				s.LastSeenSeq = run.readSeq
+			}
+			if maxPeerSeq > s.PendingPeerDeltaSeq {
+				s.PendingPeerDeltaSeq = maxPeerSeq
+			}
+		} else {
+			if latestSeq > s.LastSeenSeq {
+				s.LastSeenSeq = latestSeq
+			}
+			s.PendingPeerDeltaSeq = 0
 		}
 	})
 
@@ -4667,8 +4921,6 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 	}
 
 	// Update space preview from clean bot response text.
-	rawOutput := run.textBuf.String()
-	cleanOutput := stripSpaceDispatchBlocks(rawOutput)
 	h.spaces.update(spaceID, func(sp *Space) {
 		sp.UpdatedAt = now()
 		if p := oneLine(cleanOutput, 80); p != "" {
@@ -4681,6 +4933,8 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 		_ = h.spaces.updateSessionPreview(spaceID, sessionID, run.botName+": "+p)
 	}
 	h.pushSpaceLive(spaceID, sessionID)
+	h.releaseSpaceRunClaims(spaceID, sessionID, run.runID)
+	h.persistSpaceRuntime(spaceID, sessionID)
 
 	// A locally cancelled worker still owes its batch a terminal result. Global
 	// cancellation changes the generation and drops the whole batch instead.
@@ -4692,6 +4946,12 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 			h.completeBatchWorker(spaceID, sessionID, run.batchID, run.runID, cleanOutput, errMsg)
 		}
 		h.pumpSpaceQueue(spaceID, sessionID, botID)
+		return
+	}
+
+	if dupOf != nil && run.batchID == "" {
+		h.pumpSpaceQueue(spaceID, sessionID, botID)
+		h.maybeNotifySpaceSessionDone(spaceID, sessionID, run.botID, run.botName, stopReason, errMsg)
 		return
 	}
 
@@ -4891,6 +5151,7 @@ func (h *Host) proposeSpaceDispatch(expected *spaceRuntime, run *spaceRun, entri
 		createdAt: now(), entries: entries, triggerSeq: h.spaces.latestSeq(runKey),
 	}
 	h.spaceMu.Unlock()
+	h.persistSpaceRuntime(run.spaceID, run.sessionID)
 	h.emitSpace(runKey, Event{
 		"type": "notice", "level": "info",
 		"text": fmt.Sprintf("%s 提议派发 %d 项任务，请确认后再执行（或驳回修改方向）", run.botName, len(entries)),
@@ -4937,6 +5198,7 @@ func (h *Host) launchSpaceDispatchEntries(
 	rt2.batches[batchID] = batch
 	rt2.pendingStarts += len(entries)
 	h.spaceMu.Unlock()
+	h.persistSpaceRuntime(spaceID, sessionID)
 
 	dispatchEntries := make([]map[string]any, 0, len(entries))
 	for _, e := range entries {
@@ -5065,6 +5327,7 @@ func (h *Host) pumpSpaceQueue(spaceID, sessionID, botID string) {
 	if next == nil {
 		return
 	}
+	h.persistSpaceRuntime(spaceID, sessionID)
 	h.launchSpaceBotReserved(next.spaceID, next.sessionID, func(release func()) {
 		h.invokeSpaceBotWithRelease(context.Background(), next.spaceID, next.sessionID, next.botID, next.runID, next.source, next.instruction, next.extraBlocks, next.hop, next.batchID, next.dispatchedBy, next.triggerSeq, next.expectedCancelGen, next.chainID, release)
 	})
@@ -5129,6 +5392,7 @@ func (h *Host) completeBatchWorker(spaceID, sessionID, batchID, runID, output, e
 	}
 	if !allDone {
 		h.spaceMu.Unlock()
+		h.persistSpaceRuntime(spaceID, sessionID)
 		return
 	}
 	delete(rt.batches, batchID)
@@ -5143,6 +5407,7 @@ func (h *Host) completeBatchWorker(spaceID, sessionID, batchID, runID, output, e
 	cancelGen := b.cancelGen
 	chainID := b.chainID
 	h.spaceMu.Unlock()
+	h.persistSpaceRuntime(spaceID, sessionID)
 
 	releaseReserved := func() {
 		h.spaceMu.Lock()
@@ -5166,6 +5431,9 @@ func (h *Host) completeBatchWorker(spaceID, sessionID, batchID, runID, output, e
 	sb.WriteString("你之前派发的协作子任务已全部执行完毕，以下是各成员回报：\n\n")
 	for _, r := range ordered {
 		sb.WriteString(fmt.Sprintf("### @%s（任务：%s）\n", r.botName, oneLine(r.task, 80)))
+		if ms := h.spaces.memberState(spaceID, sessionID, r.botID); ms.WorktreeBranch != "" {
+			sb.WriteString(fmt.Sprintf("- 独立 Worktree 分支：`%s`（目录：`%s`）\n", ms.WorktreeBranch, ms.WorktreePath))
+		}
 		if r.errMsg != "" {
 			sb.WriteString(fmt.Sprintf("状态：执行失败（%s）\n\n", r.errMsg))
 		} else if strings.TrimSpace(r.output) != "" {
@@ -5432,6 +5700,7 @@ func (h *Host) cancelSpaceSession(ctx context.Context, spaceID, sessionID string
 			hadPendingDispatches = true
 			rt.pendingDispatches = map[string]*spacePendingDispatch{}
 		}
+		h.cancelPendingWakesLocked(rt)
 		ts := now()
 		for botID, sess := range rt.sessions {
 			if sess == nil {
@@ -5453,6 +5722,7 @@ func (h *Host) cancelSpaceSession(ctx context.Context, spaceID, sessionID string
 		}
 	}
 	h.spaceMu.Unlock()
+	h.persistSpaceRuntime(spaceID, sessionID)
 
 	for _, cancelFn := range connectCancels {
 		cancelFn()
@@ -5560,6 +5830,7 @@ func (h *Host) approveSpaceDispatch(_ context.Context, spaceID, sessionID, dispa
 		}
 	}
 	h.spaceMu.Unlock()
+	h.persistSpaceRuntime(spaceID, sessionID)
 
 	if pd == nil {
 		h.pushSpaceLive(spaceID, sessionID)
@@ -5628,6 +5899,7 @@ func (h *Host) rejectSpaceDispatch(ctx context.Context, spaceID, sessionID, disp
 		}
 	}
 	h.spaceMu.Unlock()
+	h.persistSpaceRuntime(spaceID, sessionID)
 
 	if pd == nil {
 		h.pushSpaceLive(spaceID, sessionID)
@@ -5696,7 +5968,101 @@ func (h *Host) cancelSpaceQueuedTask(_ context.Context, spaceID, sessionID, botI
 	return nil
 }
 
+// steerSpaceQueuedTask promotes a queued invoke to the front of a member's
+// queue and injects turn/tool-boundary steer guidance WITHOUT cancelling or
+// aborting the active run. Explicit cancel-and-rerun lives in interruptSpaceQueuedTask.
 func (h *Host) steerSpaceQueuedTask(ctx context.Context, spaceID, sessionID, botID, runID string) error {
+	sp, ok := h.spaces.get(spaceID)
+	if !ok {
+		return errors.New("协作空间不存在")
+	}
+	sessMeta, _, err := h.resolveSpaceSession(sp, sessionID)
+	if err != nil {
+		return err
+	}
+	sessionID = sessMeta.ID
+	runKey := spaceRunKey(spaceID, sessionID)
+
+	var target *spaceInvoke
+	var isBusy bool
+	h.spaceMu.Lock()
+	if rt := h.spaceRuntimes[runKey]; rt != nil {
+		if sess := rt.sessions[botID]; sess != nil && len(sess.queue) > 0 {
+			rest := make([]*spaceInvoke, 0, len(sess.queue))
+			for _, inv := range sess.queue {
+				if target == nil && inv.runID == runID {
+					target = inv
+					continue
+				}
+				rest = append(rest, inv)
+			}
+			if target != nil {
+				target.expectedCancelGen = currentSpaceCancelGen
+				sess.queue = append([]*spaceInvoke{target}, rest...)
+				if sess.activeRun != nil || sess.status == "running" || sess.status == "connecting" {
+					isBusy = true
+				}
+			}
+		}
+	}
+	h.spaceMu.Unlock()
+
+	if target == nil {
+		h.pushSpaceLive(spaceID, sessionID)
+		return errors.New("该排队任务已开始或不存在")
+	}
+	h.persistSpaceRuntime(spaceID, sessionID)
+	h.pushSpaceLive(spaceID, sessionID)
+
+	if !isBusy {
+		h.pumpSpaceQueue(spaceID, sessionID, botID)
+		return nil
+	}
+
+	steerBlocks := append([]Block{{"type": "text", "text": target.instruction}}, target.extraBlocks...)
+	var scRes struct {
+		Accepted bool   `json:"accepted"`
+		Mode     string `json:"mode"`
+		Injected bool   `json:"injected"`
+	}
+	if sc := h.aliveSidecar(); sc != nil {
+		_ = sc.call(ctx, "steer", map[string]any{
+			"key":    spaceSessionKey(spaceID, sessionID, botID),
+			"blocks": steerBlocks,
+			"id":     target.runID,
+		}, &scRes)
+	}
+	if scRes.Mode == "in_turn" && scRes.Injected {
+		// Delivered natively mid-turn: remove the now-consumed queued item.
+		h.spaceMu.Lock()
+		if rt := h.spaceRuntimes[runKey]; rt != nil {
+			if sess := rt.sessions[botID]; sess != nil && len(sess.queue) > 0 && sess.queue[0].runID == target.runID {
+				sess.queue = sess.queue[1:]
+			}
+		}
+		h.spaceMu.Unlock()
+		h.persistSpaceRuntime(spaceID, sessionID)
+		h.pushSpaceLive(spaceID, sessionID)
+		h.emitSpace(runKey, Event{
+			"type":  "notice",
+			"level": "info",
+			"text":  fmt.Sprintf("已将任务直接注入 @%s 的当前回合（steer）", h.botDisplayName(botID)),
+			"t":     now(),
+		})
+		return nil
+	}
+	h.emitSpace(runKey, Event{
+		"type":  "notice",
+		"level": "info",
+		"text":  fmt.Sprintf("已将任务置顶为 @%s 的下一个回合边界 steer（不打断当前执行）", h.botDisplayName(botID)),
+		"t":     now(),
+	})
+	return nil
+}
+
+// interruptSpaceQueuedTask moves a queued invoke to the front of a member's
+// queue and explicitly cancels its active run so the queued task runs next.
+func (h *Host) interruptSpaceQueuedTask(ctx context.Context, spaceID, sessionID, botID, runID string) error {
 	sp, ok := h.spaces.get(spaceID)
 	if !ok {
 		return errors.New("协作空间不存在")
@@ -5745,6 +6111,7 @@ func (h *Host) steerSpaceQueuedTask(ctx context.Context, spaceID, sessionID, bot
 		return errors.New("该排队任务已开始或不存在")
 	}
 
+	h.persistSpaceRuntime(spaceID, sessionID)
 	h.pushSpaceLive(spaceID, sessionID)
 	if !isBusy {
 		h.pumpSpaceQueue(spaceID, sessionID, botID)
@@ -5758,11 +6125,110 @@ func (h *Host) steerSpaceQueuedTask(ctx context.Context, spaceID, sessionID, bot
 		_ = sc.call(ctx, "cancel", map[string]any{"key": spaceSessionKey(spaceID, sessionID, botID)}, nil)
 		h.scheduleSpaceCancelWatchdog(spaceID, sessionID, botID, activeRunID, 1500*time.Millisecond)
 	} else {
-		// No live sidecar to answer cancel; leave watchdog to handle or force-release immediately
-		// when the caller only needs queue steering to proceed.
 		h.scheduleSpaceCancelWatchdog(spaceID, sessionID, botID, activeRunID, 1500*time.Millisecond)
 	}
 	return nil
+}
+
+// steerSpaceMessage injects non-destructive guidance into running Space target
+// bots (via native ACP steer extension or tool/turn-boundary steer) without
+// cancelling active turns; idle targets start normally.
+func (h *Host) steerSpaceMessage(ctx context.Context, spaceID, sessionID string, blocks []Block, idempotencyKey string) (SteerResult, error) {
+	sp, ok := h.spaces.get(spaceID)
+	if !ok {
+		return SteerResult{}, errors.New("协作空间不存在")
+	}
+	if len(blocks) == 0 {
+		return SteerResult{}, errors.New("消息不能为空")
+	}
+	sessMeta, _, err := h.resolveSpaceSession(sp, sessionID)
+	if err != nil {
+		return SteerResult{}, err
+	}
+	sessionID = sessMeta.ID
+	runKey := spaceRunKey(spaceID, sessionID)
+
+	var textParts []string
+	for _, b := range blocks {
+		if b["type"] == "text" {
+			if s, _ := b["text"].(string); s != "" {
+				textParts = append(textParts, s)
+			}
+		}
+	}
+	text := strings.TrimSpace(strings.Join(textParts, "\n"))
+	mentions := parseSpaceMentions(text, h.spaceMentionables(sp))
+	var targetIDs []string
+	if len(mentions) > 0 {
+		for _, m := range mentions {
+			targetIDs = append(targetIDs, m.BotID)
+		}
+	} else if leadID := spaceLeaderTargetID(sp); leadID != "" {
+		targetIDs = append(targetIDs, leadID)
+	}
+	if len(targetIDs) == 0 {
+		return SteerResult{}, errors.New("协作空间没有可用的目标成员")
+	}
+
+	var busyTargets []string
+	h.spaceMu.Lock()
+	if rt := h.spaceRuntimes[runKey]; rt != nil && !rt.closing {
+		for _, tid := range targetIDs {
+			if sess := rt.sessions[tid]; sess != nil && (sess.activeRun != nil || sess.status == "running") {
+				busyTargets = append(busyTargets, tid)
+			}
+		}
+	}
+	h.spaceMu.Unlock()
+
+	if len(busyTargets) == 0 {
+		if err := h.sendSpaceMessageWithModeKey(ctx, spaceID, sessionID, blocks, false, idempotencyKey); err != nil {
+			return SteerResult{}, err
+		}
+		return SteerResult{Mode: "immediate"}, nil
+	}
+
+	inTurnCount := 0
+	if sc := h.aliveSidecar(); sc != nil {
+		for _, tid := range busyTargets {
+			var scRes struct {
+				Mode     string `json:"mode"`
+				Injected bool   `json:"injected"`
+			}
+			_ = sc.call(ctx, "steer", map[string]any{
+				"key":    spaceSessionKey(spaceID, sessionID, tid),
+				"blocks": blocks,
+				"id":     idempotencyKey,
+			}, &scRes)
+			if scRes.Mode == "in_turn" && scRes.Injected {
+				inTurnCount++
+			}
+		}
+	}
+	if inTurnCount == len(busyTargets) && len(busyTargets) == len(targetIDs) {
+		userEv := Event{
+			"type":      "user_message",
+			"id":        newID(),
+			"blocks":    blocks,
+			"steer":     true,
+			"steerMode": "in_turn",
+			"t":         now(),
+		}
+		if trimmed := strings.TrimSpace(idempotencyKey); trimmed != "" {
+			userEv["idempotencyKey"] = trimmed
+		}
+		if len(mentions) > 0 {
+			userEv["mentions"] = mentions
+		}
+		_, _ = h.emitSpace(runKey, userEv)
+		return SteerResult{Mode: "in_turn", Injected: true}, nil
+	}
+
+	// Queue non-destructively so running targets finish cleanly and run the steer at turn boundary.
+	if err := h.sendSpaceMessageWithModeKey(ctx, spaceID, sessionID, blocks, false, idempotencyKey); err != nil {
+		return SteerResult{}, err
+	}
+	return SteerResult{Mode: "turn_boundary", Injected: inTurnCount > 0, PendingCount: len(busyTargets) - inTurnCount}, nil
 }
 
 func (h *Host) respondSpacePermission(ctx context.Context, spaceID, sessionID, botID, requestID, optionID string) error {
@@ -5921,6 +6387,9 @@ func (h *Host) closeAllSpaceSessions(reason string) {
 	type ref struct{ spaceID, sessionID, botID string }
 	var refs []ref
 	for runKey, rt := range h.spaceRuntimes {
+		if rt == nil || rt.closing {
+			continue
+		}
 		spaceID, sessionID := splitSpaceRunKey(runKey)
 		for botID := range rt.sessions {
 			refs = append(refs, ref{spaceID, sessionID, botID})

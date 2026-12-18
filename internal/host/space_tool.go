@@ -1,16 +1,20 @@
 package host
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
 
-// space_wake is the only way a member can hand work to another actor. It is
-// exposed to agents as an MCP tool through the sidecar; the host owns every
-// routing decision (membership, self-wake, chain budget, queueing).
-const spaceWakeTool = "space_wake"
+// Space MCP tools exposed to agents through the sidecar; the host owns every
+// routing, claim, and coordination decision.
+const (
+	spaceWakeTool    = "space_wake"
+	spaceClaimTool   = "space_claim"
+	spaceReleaseTool = "space_release"
+	spaceClaimsTool  = "space_claims"
+)
 
 type spaceWakeRequest struct {
 	Key    string `json:"key"`
@@ -25,9 +29,25 @@ type spaceWakeResult struct {
 	Error   string `json:"error,omitempty"`
 }
 
-// onSidecarCall answers requests the sidecar makes back to the host. Only
-// space_wake is expected today; unknown methods fail loudly so a protocol
-// mismatch is visible instead of silently dropping the wake.
+type spaceClaimRequest struct {
+	Key        string `json:"key"`
+	Kind       string `json:"kind"`     // file | task
+	Resource   string `json:"resource"` // relative path or task id
+	TTLSeconds int    `json:"ttlSeconds,omitempty"`
+}
+
+type spaceReleaseRequest struct {
+	Key      string `json:"key"`
+	Kind     string `json:"kind,omitempty"`
+	Resource string `json:"resource,omitempty"`
+	All      bool   `json:"all,omitempty"`
+}
+
+type spaceClaimsRequest struct {
+	Key string `json:"key"`
+}
+
+// onSidecarCall answers requests the sidecar makes back to the host.
 func (h *Host) onSidecarCall(method string, params json.RawMessage) (any, error) {
 	switch method {
 	case spaceWakeTool:
@@ -36,9 +56,79 @@ func (h *Host) onSidecarCall(method string, params json.RawMessage) (any, error)
 			return nil, fmt.Errorf("space_wake 参数无效：%w", err)
 		}
 		return h.requestSpaceWake(req), nil
+	case spaceClaimTool:
+		var req spaceClaimRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, fmt.Errorf("space_claim 参数无效：%w", err)
+		}
+		return h.requestSpaceClaim(req), nil
+	case spaceReleaseTool:
+		var req spaceReleaseRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, fmt.Errorf("space_release 参数无效：%w", err)
+		}
+		return h.requestSpaceRelease(req), nil
+	case spaceClaimsTool:
+		var req spaceClaimsRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, fmt.Errorf("space_claims 参数无效：%w", err)
+		}
+		return h.requestSpaceClaims(req), nil
 	default:
 		return nil, fmt.Errorf("未知的 sidecar 调用：%s", method)
 	}
+}
+
+func (h *Host) requestSpaceClaim(req spaceClaimRequest) map[string]any {
+	spaceID, sessionID, callerID, ok := parseSpaceSessionKey(req.Key)
+	if !ok {
+		return map[string]any{"ok": false, "error": "仅可在协作空间会话中调用 space_claim"}
+	}
+	runKey := spaceRunKey(spaceID, sessionID)
+	runID := ""
+	batchID := ""
+	botName := h.botDisplayName(callerID)
+	h.spaceMu.Lock()
+	if rt := h.spaceRuntimes[runKey]; rt != nil {
+		if sess := rt.sessions[callerID]; sess != nil && sess.activeRun != nil {
+			runID = sess.activeRun.runID
+			batchID = sess.activeRun.batchID
+			if sess.activeRun.botName != "" {
+				botName = sess.activeRun.botName
+			}
+		}
+	}
+	h.spaceMu.Unlock()
+	ttl := defaultSpaceClaimTTL
+	if req.TTLSeconds > 0 {
+		ttl = time.Duration(req.TTLSeconds) * time.Second
+	}
+	claim, err := h.acquireSpaceClaim(spaceID, sessionID, callerID, botName, runID, batchID, req.Kind, req.Resource, ttl)
+	if err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	return map[string]any{"ok": true, "claim": claim}
+}
+
+func (h *Host) requestSpaceRelease(req spaceReleaseRequest) map[string]any {
+	spaceID, sessionID, callerID, ok := parseSpaceSessionKey(req.Key)
+	if !ok {
+		return map[string]any{"ok": false, "error": "仅可在协作空间会话中调用 space_release"}
+	}
+	count := h.releaseSpaceClaim(spaceID, sessionID, callerID, req.Kind, req.Resource, req.All)
+	return map[string]any{"ok": true, "released": count}
+}
+
+func (h *Host) requestSpaceClaims(req spaceClaimsRequest) map[string]any {
+	spaceID, sessionID, _, ok := parseSpaceSessionKey(req.Key)
+	if !ok {
+		return map[string]any{"ok": false, "error": "仅可在协作空间会话中调用 space_claims"}
+	}
+	claims, err := h.listSpaceClaims(spaceID, sessionID)
+	if err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	return map[string]any{"ok": true, "claims": claims}
 }
 
 func (r spaceWakeResult) fail(format string, args ...any) spaceWakeResult {
@@ -216,6 +306,7 @@ func (h *Host) requestSpaceWake(req spaceWakeRequest) spaceWakeResult {
 		ho.sent = true
 	}
 	h.spaceMu.Unlock()
+	h.persistSpaceRuntime(spaceID, sessionID)
 
 	if immediate {
 		if run.isLead && sp.ApproveDispatch {
@@ -264,23 +355,15 @@ func (h *Host) launchSpaceHandoff(run *spaceRun, ho *spaceHandoff, target Bot, o
 	}
 	instruction := header + "\n" + report + extra
 	seq := h.spaces.latestSeq(spaceRunKey(run.spaceID, run.sessionID))
-	h.launchSpaceBot(run.spaceID, run.sessionID, func(release func()) {
-		h.invokeSpaceBotWithRelease(
-			context.Background(),
-			run.spaceID,
-			run.sessionID,
-			target.ID,
-			"run-"+newID(),
-			"handoff",
-			instruction,
-			nil,
-			run.hop+1,
-			"",
-			run.botName,
-			seq,
-			run.cancelGen,
-			run.chainID,
-			release,
-		)
-	})
+	h.scheduleDebouncedSpaceWake(
+		run.spaceID,
+		run.sessionID,
+		target.ID,
+		instruction,
+		run.hop+1,
+		run.botName,
+		seq,
+		run.cancelGen,
+		run.chainID,
+	)
 }

@@ -170,7 +170,7 @@ function startSpaceMcpBridge(): Promise<void> {
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(body));
     };
-    if (req.method !== "POST" || req.url !== "/space-wake") {
+    if (req.method !== "POST" || (req.url !== "/space-wake" && req.url !== "/space-tool")) {
       reply(404, { ok: false, error: "not found" });
       return;
     }
@@ -207,14 +207,39 @@ function startSpaceMcpBridge(): Promise<void> {
         return;
       }
       const key = "key" in raw && typeof raw.key === "string" ? raw.key : "";
-      const to = "to" in raw && typeof raw.to === "string" ? raw.to : "";
-      const reason = "reason" in raw && typeof raw.reason === "string" ? raw.reason : "";
       if (key && key !== boundKey) {
         reply(403, { ok: false, error: "token 与空间会话不匹配" });
         return;
       }
-      callHost(spaceWakeTool, { key: boundKey, to, reason }).then(
-        (result) => reply(200, result ?? { ok: false, error: "empty host result" }),
+      let method = spaceWakeTool;
+      let hostParams: Record<string, unknown>;
+      if (req.url === "/space-tool") {
+        const tool = "tool" in raw && typeof raw.tool === "string" ? raw.tool : "";
+        const args = "args" in raw && raw.args && typeof raw.args === "object" ? (raw.args as Record<string, unknown>) : {};
+        if (tool !== spaceWakeTool && tool !== spaceClaimTool && tool !== spaceReleaseTool && tool !== spaceClaimsTool) {
+          reply(400, { ok: false, error: `unsupported tool ${tool}` });
+          return;
+        }
+        method = tool;
+        hostParams = { ...args, key: boundKey };
+      } else {
+        const to = "to" in raw && typeof raw.to === "string" ? raw.to : "";
+        const reason = "reason" in raw && typeof raw.reason === "string" ? raw.reason : "";
+        hostParams = { key: boundKey, to, reason };
+      }
+      callHost(method, hostParams).then(
+        (result) => {
+          const payload =
+            result && typeof result === "object"
+              ? { ...(result as Record<string, unknown>) }
+              : { ok: false, error: "empty host result" };
+          const steers = drainPendingSteers(boundKey);
+          if (steers.length > 0) {
+            payload.steerDirectives = steers;
+            payload.steerNotice = `[用户中途补充指示（steer，请立即纳入当前任务）]: ${steers.join(" | ")}`;
+          }
+          reply(200, payload);
+        },
         (error: unknown) =>
           reply(200, { ok: false, error: error instanceof Error ? error.message : String(error) }),
       );
@@ -251,6 +276,9 @@ function spaceMcpServers(key: string): McpServer[] {
 }
 
 const spaceWakeTool = "space_wake";
+const spaceClaimTool = "space_claim";
+const spaceReleaseTool = "space_release";
+const spaceClaimsTool = "space_claims";
 
 // ----------------------------------------------------------------- catalog
 
@@ -363,6 +391,13 @@ export function catalog(): AgentPreset[] {
 
 // ---------------------------------------------------------------- sessions
 
+interface PendingSteer {
+  id: string;
+  blocks: ContentBlock[];
+  text: string;
+  queuedAt: number;
+}
+
 interface Live {
   key: string;
   agentKey: string;
@@ -407,6 +442,36 @@ interface Live {
   startupBanner?: string;
   /** Banner fragments held back while waiting for the rest of it. */
   startupBannerSeen?: string;
+  /** Non-destructive turn/tool-boundary steer instructions queued while turnActive. */
+  pendingSteers: PendingSteer[];
+}
+
+function extractBlocksText(blocks: ContentBlock[]): string {
+  const parts: string[] = [];
+  for (const b of blocks) {
+    if (b && typeof b === "object" && b.type === "text" && typeof b.text === "string" && b.text.trim()) {
+      parts.push(b.text.trim());
+    }
+  }
+  return parts.join("\n");
+}
+
+function drainPendingSteers(key: string): string[] {
+  const live = lives.get(key);
+  if (!live || live.pendingSteers.length === 0) return [];
+  const texts = live.pendingSteers.map((s) => s.text).filter(Boolean);
+  live.pendingSteers = [];
+  return texts;
+}
+
+function steerExtensionMethod(caps: AgentCapabilities | undefined): string | null {
+  const meta = (caps?.raw as { agentCapabilities?: { _meta?: Record<string, unknown> } } | undefined)
+    ?.agentCapabilities?._meta;
+  if (!meta || typeof meta !== "object") return null;
+  const val = meta.steer ?? meta["session/steer"];
+  if (typeof val === "string" && val.trim()) return val.trim();
+  if (val === true) return "session/steer";
+  return null;
 }
 
 interface AdapterEntry {
@@ -1507,6 +1572,7 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
         turnActive: false,
         turnOutput: 0,
         turnStartedAt: 0,
+        pendingSteers: [],
       };
       // Seed from the session's own options so the "applied before the error"
       // check compares against what the agent really reports, not an empty set.
@@ -1561,6 +1627,7 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
         live.turnActive = true;
         live.turnOutput = 0;
         live.turnStartedAt = Date.now();
+        live.pendingSteers = [];
         armWatchdog(live, 1);
       };
       await settleAfterCancel(live);
@@ -1619,6 +1686,39 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
     return { accepted: true };
   },
 
+  async steer(params) {
+    const key = String(params?.key ?? "");
+    const live = lives.get(key);
+    const blocks = (params?.blocks ?? []) as ContentBlock[];
+    if (blocks.length === 0) throw new AdapterError("unknown", "消息不能为空");
+    if (!live || !live.turnActive) {
+      return { accepted: true, mode: "immediate", injected: false, pendingCount: 0 };
+    }
+    const extMethod = steerExtensionMethod(live.agentEntry.caps);
+    const rawConn = live.agentEntry.adapter.rawConnection;
+    if (extMethod && rawConn && typeof rawConn.request === "function") {
+      try {
+        await rawConn.request(extMethod, { sessionId: live.session.id, prompt: blocks });
+        return { accepted: true, mode: "in_turn", injected: true, pendingCount: 0 };
+      } catch {
+        // Fall back to non-destructive turn/tool-boundary delivery when the agent rejects native steer.
+      }
+    }
+    const id = typeof params?.id === "string" && params.id ? params.id : `steer-${Date.now()}`;
+    live.pendingSteers.push({
+      id,
+      blocks,
+      text: extractBlocksText(blocks),
+      queuedAt: Date.now(),
+    });
+    return {
+      accepted: true,
+      mode: "turn_boundary",
+      injected: false,
+      pendingCount: live.pendingSteers.length,
+    };
+  },
+
   async cancel(params) {
     const key = String(params?.key ?? "");
     const live = lives.get(key);
@@ -1634,6 +1734,7 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
       enqueue(live, { type: "permission_resolved", requestId, optionId: null } as never);
     }
     live.pendingPermissions.clear();
+    live.pendingSteers = [];
     live.cancelGen += 1;
     live.lastCancelAt = Date.now();
     // Second click while already cancelling immediately force-stops the hung session.
@@ -1856,6 +1957,48 @@ const spaceWakeToolDef = {
   },
 };
 
+const spaceClaimToolDef = {
+  name: spaceClaimTool,
+  description:
+    "在协作空间中声明对某个文件/目录（kind='file'）或任务（kind='task'）的独占租约，防止多个并发 Worker 修改同一文件或重复处理同一任务。",
+  inputSchema: {
+    type: "object",
+    properties: {
+      kind: { type: "string", enum: ["file", "task"], description: "资源类型：file 或 task" },
+      resource: { type: "string", description: "相对仓库路径（如 src/app.ts）或任务标识" },
+      ttlSeconds: { type: "number", description: "租约有效秒数（可选，默认 600 秒）" },
+    },
+    required: ["kind", "resource"],
+    additionalProperties: false,
+  },
+};
+
+const spaceReleaseToolDef = {
+  name: spaceReleaseTool,
+  description: "释放自己持有的文件或任务 claim；设置 all=true 可释放当前成员的全部 claim。",
+  inputSchema: {
+    type: "object",
+    properties: {
+      kind: { type: "string", enum: ["file", "task"] },
+      resource: { type: "string" },
+      all: { type: "boolean" },
+    },
+    additionalProperties: false,
+  },
+};
+
+const spaceClaimsToolDef = {
+  name: spaceClaimsTool,
+  description: "查看当前协作会话中所有活跃的文件/任务 claim，避免与其他成员冲突。",
+  inputSchema: {
+    type: "object",
+    properties: {},
+    additionalProperties: false,
+  },
+};
+
+const spaceToolDefs = [spaceWakeToolDef, spaceClaimToolDef, spaceReleaseToolDef, spaceClaimsToolDef];
+
 /**
  * Minimal MCP stdio server (`sidecar.mjs --space-mcp`). It is spawned by the
  * agent via ACP `mcpServers`; every tool call is forwarded to the loopback
@@ -1874,27 +2017,35 @@ function runSpaceMcp(): void {
     respond(id, { content: [{ type: "text", text: message }], isError: true });
 
   const callTool = async (id: unknown, params: Record<string, unknown> | undefined) => {
-    if (params?.name !== spaceWakeTool) {
-      fail(id, -32602, `unknown tool ${String(params?.name ?? "")}`);
-      return;
-    }
-    const rawArgs = params.arguments;
+    const toolName = typeof params?.name === "string" ? params.name : "";
+    const rawArgs = params?.arguments;
     const args = rawArgs && typeof rawArgs === "object" ? (rawArgs as Record<string, unknown>) : {};
-    const to = typeof args.to === "string" ? args.to.trim() : "";
-    const reason = typeof args.reason === "string" ? args.reason.trim() : "";
-    if (!to || !reason) {
-      toolError(id, "space_wake 需要 to 和 reason");
+    if (!url || !token || !key) {
+      toolError(id, `${toolName || "space_tool"} 未配置：这份会话没有接上宿主`);
       return;
     }
-    if (!url || !token || !key) {
-      toolError(id, "space_wake 未配置：这份会话没有接上宿主");
+    let endpoint = url;
+    let payload: Record<string, unknown>;
+    if (toolName === spaceWakeTool) {
+      const to = typeof args.to === "string" ? args.to.trim() : "";
+      const reason = typeof args.reason === "string" ? args.reason.trim() : "";
+      if (!to || !reason) {
+        toolError(id, "space_wake 需要 to 和 reason");
+        return;
+      }
+      payload = { key, to, reason };
+    } else if (toolName === spaceClaimTool || toolName === spaceReleaseTool || toolName === spaceClaimsTool) {
+      endpoint = url.replace(/\/space-wake$/, "/space-tool");
+      payload = { key, tool: toolName, args };
+    } else {
+      fail(id, -32602, `unknown tool ${toolName}`);
       return;
     }
     try {
-      const res = await fetch(url, {
+      const res = await fetch(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-        body: JSON.stringify({ key, to, reason }),
+        body: JSON.stringify(payload),
         signal: AbortSignal.timeout(15000),
       });
       const data: unknown = await res.json();
@@ -1936,7 +2087,7 @@ function runSpaceMcp(): void {
         return;
       }
       case "tools/list":
-        respond(id, { tools: [spaceWakeToolDef] });
+        respond(id, { tools: spaceToolDefs });
         return;
       case "tools/call":
         void callTool(id, params);

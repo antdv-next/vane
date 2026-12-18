@@ -27,6 +27,7 @@ import type {
   LiveState,
   Meta,
   Push,
+  PushReplayResult,
   RemoteStatus,
   RemoteWebhook,
   ScheduledJob,
@@ -39,10 +40,13 @@ import type {
   SpaceDetail,
   SpaceIndexPage,
   SpaceIndexPageResult,
+  SpaceResourceClaim,
   SpaceResumeResult,
   SpaceSession,
   SpaceShard,
   SpaceToolDetail,
+  SpaceWorkerWorktree,
+  SteerResult,
   SpaceFiles,
   SpaceInput,
   TermInfo,
@@ -92,6 +96,7 @@ async function call<T>(method: string, ...args: unknown[]): Promise<T> {
 
 export const api = {
   bootstrap: () => call<Bootstrap>("Bootstrap"),
+  replayPushes: (afterSeq: number, pushEpoch = "") => call<PushReplayResult>("ReplayPushes", afterSeq, pushEpoch),
   agents: () => call<AgentInfo[]>("Agents"),
   inspectAgentUpdates: (opts: AgentUpdateOptions = {}) => call<AgentUpdateReport>("InspectAgentUpdates", opts),
   upgradeAgents: (opts: AgentUpdateOptions = {}) => call<AgentUpdateReport>("UpgradeAgents", opts),
@@ -119,7 +124,9 @@ export const api = {
     call<void>("RemoveWorktreeByPath", wtPath, deleteBranch),
   open: (id: string) => call<Conversation>("Open", id),
   connect: (id: string) => call<LiveState>("Connect", id),
-  send: (id: string, blocks: Block[]) => call<void>("Send", id, blocks),
+  send: (id: string, blocks: Block[], idempotencyKey = "") => call<void>("Send", id, blocks, idempotencyKey),
+  steer: (id: string, blocks: Block[], idempotencyKey = "") => call<SteerResult>("Steer", id, blocks, idempotencyKey),
+  interrupt: (id: string, blocks: Block[], idempotencyKey = "") => call<void>("Interrupt", id, blocks, idempotencyKey),
   cancel: (id: string) => call<void>("Cancel", id),
   respond: (id: string, requestId: string, optionId: string) => call<void>("Respond", id, requestId, optionId),
   setMode: (id: string, modeId: string) => call<void>("SetMode", id, modeId),
@@ -158,8 +165,12 @@ export const api = {
     call<SpaceResumeResult>("ResumeSpaceStream", spaceId, sessionId, afterSeq),
   getSpaceArtifact: (id: string, sessionId: string, artifactId: string) =>
     call<SpaceArtifact>("GetSpaceArtifact", id, sessionId, artifactId),
-  sendSpace: (id: string, sessionId: string, blocks: Block[]) => call<void>("SendSpace", id, sessionId, blocks),
-  interruptSpace: (id: string, sessionId: string, blocks: Block[]) => call<void>("InterruptSpace", id, sessionId, blocks),
+  sendSpace: (id: string, sessionId: string, blocks: Block[], idempotencyKey = "") =>
+    call<void>("SendSpace", id, sessionId, blocks, idempotencyKey),
+  steerSpace: (id: string, sessionId: string, blocks: Block[], idempotencyKey = "") =>
+    call<SteerResult>("SteerSpace", id, sessionId, blocks, idempotencyKey),
+  interruptSpace: (id: string, sessionId: string, blocks: Block[], idempotencyKey = "") =>
+    call<void>("InterruptSpace", id, sessionId, blocks, idempotencyKey),
   approveSpaceDispatch: (id: string, sessionId: string, dispatchId: string, runIds: string[] = []) =>
     call<void>("ApproveSpaceDispatch", id, sessionId, dispatchId, runIds),
   rejectSpaceDispatch: (id: string, sessionId: string, dispatchId: string, reason = "") =>
@@ -168,6 +179,26 @@ export const api = {
     call<void>("CancelSpaceQueuedTask", id, sessionId, botId, runId),
   steerSpaceQueuedTask: (id: string, sessionId: string, botId: string, runId: string) =>
     call<void>("SteerSpaceQueuedTask", id, sessionId, botId, runId),
+  interruptSpaceQueuedTask: (id: string, sessionId: string, botId: string, runId: string) =>
+    call<void>("InterruptSpaceQueuedTask", id, sessionId, botId, runId),
+  resumeSpaceRuntime: (id: string, sessionId: string) =>
+    call<number>("ResumeSpaceRuntime", id, sessionId),
+  spaceWorktrees: (id: string, sessionId: string) =>
+    call<SpaceWorkerWorktree[]>("SpaceWorktrees", id, sessionId),
+  mergeSpaceWorktree: (
+    id: string,
+    sessionId: string,
+    botId: string,
+    strategy: "merge" | "squash" = "merge",
+    commitMsg = "",
+    cleanup = true,
+  ) => call<void>("MergeSpaceWorktree", id, sessionId, botId, strategy, commitMsg, cleanup),
+  cleanupSpaceWorktrees: (id: string, sessionId: string, botId = "", force = false) =>
+    call<void>("CleanupSpaceWorktrees", id, sessionId, botId, force),
+  spaceClaims: (id: string, sessionId: string) =>
+    call<SpaceResourceClaim[]>("SpaceClaims", id, sessionId),
+  releaseSpaceClaim: (id: string, sessionId: string, claimId: string) =>
+    call<void>("ReleaseSpaceClaim", id, sessionId, claimId),
   cancelSpaceSession: (id: string, sessionId: string) => call<void>("CancelSpaceSession", id, sessionId),
   cancelSpaceBot: (id: string, sessionId: string, botId: string) => call<void>("CancelSpaceBot", id, sessionId, botId),
   respondSpace: (id: string, sessionId: string, botId: string, requestId: string, optionId: string) =>
@@ -262,7 +293,7 @@ export const api = {
   discardTransferUpload: (id: string) => call<void>("DiscardTransferUpload", id),
 };
 
-/** Subscribes to the host's pushes. `onReconnect` runs after a dropped stream comes back. */
+/** Subscribes to the host's pushes. `onReconnect` runs when a dropped stream requires full snapshot reload. */
 export function subscribe(listener: (p: Push) => void, onReconnect: () => void): () => void {
   if (isRemoteActive()) return subscribeRemotePush(listener, onReconnect);
   if (inApp) return mygoOn<Push>("push", listener);
@@ -270,10 +301,18 @@ export function subscribe(listener: (p: Push) => void, onReconnect: () => void):
   let closed = false;
   let retry = 500;
   let opened = false;
+  let lastSeq = 0;
+  let lastEpoch = "";
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   const connect = () => {
     if (closed) return;
-    const current = new EventSource("api/push", { withCredentials: true });
+    let url = "api/push";
+    if (lastSeq > 0) {
+      const qs = new URLSearchParams({ afterSeq: String(lastSeq) });
+      if (lastEpoch) qs.set("pushEpoch", lastEpoch);
+      url = `api/push?${qs.toString()}`;
+    }
+    const current = new EventSource(url, { withCredentials: true });
     source = current;
     const active = () => !closed && source === current;
     current.onopen = () => {
@@ -281,12 +320,31 @@ export function subscribe(listener: (p: Push) => void, onReconnect: () => void):
       const reconnect = opened;
       opened = true;
       retry = 500;
-      if (reconnect) onReconnect();
+      // When the stream has an active global seq cursor, the server replays
+      // missed frames automatically unless it emits an explicit `reset` event.
+      if (reconnect && lastSeq === 0) onReconnect();
     };
+    if (typeof current.addEventListener === "function") {
+      current.addEventListener("reset", () => {
+        if (!active()) return;
+        lastSeq = 0;
+        lastEpoch = "";
+        onReconnect();
+      });
+    }
     current.onmessage = (e) => {
       if (!active()) return;
       try {
-        listener(JSON.parse(e.data) as Push);
+        const p = JSON.parse(e.data) as Push;
+        if (typeof p.seq === "number" && p.seq > 0) {
+          if (p.pushEpoch && lastEpoch && p.pushEpoch !== lastEpoch) {
+            lastSeq = 0;
+          }
+          if (p.pushEpoch) lastEpoch = p.pushEpoch;
+          if (p.seq <= lastSeq) return;
+          lastSeq = p.seq;
+        }
+        listener(p);
       } catch {
         /* a malformed frame is skipped */
       }

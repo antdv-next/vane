@@ -873,7 +873,32 @@ function forgetChatStream(id: string) {
   delete store.loading[id];
 }
 
+let hostPushSeq = 0;
+let hostPushEpoch = "";
+
+function resetPushCursor() {
+  hostPushSeq = 0;
+  hostPushEpoch = "";
+}
+
+function notePushCursor(seq?: number, epoch?: string) {
+  if (typeof seq !== "number" || seq <= 0) return;
+  if (epoch && hostPushEpoch && epoch !== hostPushEpoch) {
+    hostPushSeq = 0;
+  }
+  if (epoch) hostPushEpoch = epoch;
+  if (seq > hostPushSeq) hostPushSeq = seq;
+}
+
 function onPush(p: Push) {
+  if (typeof p.seq === "number" && p.seq > 0) {
+    if (p.pushEpoch && hostPushEpoch && p.pushEpoch !== hostPushEpoch) {
+      hostPushSeq = 0;
+    }
+    if (p.pushEpoch) hostPushEpoch = p.pushEpoch;
+    if (p.seq <= hostPushSeq) return;
+    hostPushSeq = p.seq;
+  }
   switch (p.kind) {
     case "events": {
       if (!acceptChatPush(p)) return;
@@ -1153,6 +1178,7 @@ async function reload() {
   const boot = await api.bootstrap();
   if (generation !== hostGeneration || request !== reloadGeneration) return;
   store.boot = boot;
+  notePushCursor(boot.pushSeq, boot.pushEpoch);
   if (settingsVersion === settingsAtStart) store.settings = boot.settings;
   store.agents = boot.agents ?? [];
   const ephemeralMetas: Record<string, Meta> = {};
@@ -1334,14 +1360,36 @@ function resetHostStateForSwitch() {
   store.transferJob = null;
 }
 
+async function resumeOrReloadAfterReconnect(generation: number, subscription: number) {
+  const isCurrent = () => generation === hostGeneration && subscription === subscriptionGeneration;
+  if (hostPushSeq > 0 && typeof api.replayPushes === "function") {
+    try {
+      const res = await api.replayPushes(hostPushSeq, hostPushEpoch);
+      if (!isCurrent()) return;
+      if (res && !res.truncated) {
+        for (const p of res.pushes ?? []) {
+          if (!isCurrent()) return;
+          onPush(p);
+        }
+        notePushCursor(res.latestSeq, res.pushEpoch);
+        return;
+      }
+    } catch {
+      // Fall back to full snapshot reload when replay fails.
+    }
+  }
+  if (isCurrent()) await reload();
+}
+
 async function bootCurrentTransport(targetConvId = "") {
   clearPushSubscription();
+  resetPushCursor();
   const generation = hostGeneration;
   const subscription = subscriptionGeneration;
   const current = () => generation === hostGeneration && subscription === subscriptionGeneration;
   const unsub = subscribe(
     (p) => { if (current()) onPush(p); },
-    () => { if (current()) void reload().catch(() => {}); },
+    () => { if (current()) void resumeOrReloadAfterReconnect(generation, subscription).catch(() => {}); },
   );
   (globalThis as Record<PropertyKey, unknown>)[PUSH_UNSUB_KEY] = unsub;
   await reload();
@@ -1857,6 +1905,15 @@ export function popQueuedToDraft(id: string, queueId: string) {
   }
 }
 
+let idempotencySeq = 0;
+
+function newIdempotencyKey(prefix: string): string {
+  const rand = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${++idempotencySeq}-${Math.random().toString(36).slice(2, 10)}`;
+  return `${prefix}-${rand}`;
+}
+
 async function drainQueue(id: string) {
   if (draining.has(id)) return;
   const list = store.queues[id];
@@ -1866,9 +1923,9 @@ async function drainQueue(id: string) {
   store.queues[id] = rest;
   draining.add(id);
   try {
-    await api.send(id, next.blocks);
+    await api.send(id, next.blocks, next.id);
   } catch {
-    // Restore failed item to the front so the user doesn't lose it.
+    // Restore failed item to the front so the user doesn't lose it; retrying reuses next.id.
     store.queues[id] = [next, ...(store.queues[id] ?? [])];
   } finally {
     draining.delete(id);
@@ -1876,6 +1933,33 @@ async function drainQueue(id: string) {
 }
 
 export async function steerQueued(id: string, queueId: string) {
+  const list = store.queues[id];
+  if (!list?.length) return;
+  const idx = list.findIndex((item) => item.id === queueId);
+  if (idx === -1) return;
+  const [target] = list.splice(idx, 1);
+  if (store.lives[id]?.status === "running" && typeof api.steer === "function") {
+    store.queues[id] = [...list];
+    try {
+      await api.steer(id, target.blocks, target.id);
+      return;
+    } catch {
+      store.queues[id] = [target, ...(store.queues[id] ?? [])];
+      return;
+    }
+  }
+  store.queues[id] = [target, ...list];
+  if (store.lives[id]?.status === "running") {
+    steerPending.add(id);
+    manualStop.delete(id);
+    await api.cancel(id);
+  } else {
+    await drainQueue(id);
+  }
+}
+
+/** Explicit interrupt: cancels the running turn and sends the queued item immediately after. */
+export async function interruptQueued(id: string, queueId: string) {
   const list = store.queues[id];
   if (!list?.length) return;
   const idx = list.findIndex((item) => item.id === queueId);
@@ -1891,9 +1975,9 @@ export async function steerQueued(id: string, queueId: string) {
   }
 }
 
-export async function send(id: string, blocks: Block[]) {
+export async function send(id: string, blocks: Block[], idempotencyKey?: string) {
   store.drafts[id] = "";
-  await api.send(id, blocks);
+  await api.send(id, blocks, idempotencyKey || newIdempotencyKey("msg"));
 }
 
 export const cancel = (id: string) => {
@@ -1965,9 +2049,9 @@ export async function ensureBtwThread(parentId: string): Promise<string> {
 }
 
 /** Sends one user message into the parent conversation's ephemeral thread. */
-export async function sendBtw(parentId: string, blocks: Block[]): Promise<void> {
+export async function sendBtw(parentId: string, blocks: Block[], idempotencyKey?: string): Promise<void> {
   const id = await ensureBtwThread(parentId);
-  await api.send(id, blocks);
+  await api.send(id, blocks, idempotencyKey || newIdempotencyKey("btw"));
 }
 
 /** Discards one conversation's btw thread (the next send starts a fresh one). */
@@ -2572,14 +2656,19 @@ export async function deleteSpace(id: string) {
   }
 }
 
-export async function sendSpace(spaceId: string, sessionId: string, blocks: Block[]) {
+export async function sendSpace(spaceId: string, sessionId: string, blocks: Block[], idempotencyKey?: string) {
   store.spaceDrafts[sessionId] = "";
-  await api.sendSpace(spaceId, sessionId, blocks);
+  await api.sendSpace(spaceId, sessionId, blocks, idempotencyKey || newIdempotencyKey("smsg"));
 }
 
-export async function interruptSpace(spaceId: string, sessionId: string, blocks: Block[]) {
+export async function steerSpace(spaceId: string, sessionId: string, blocks: Block[], idempotencyKey?: string) {
   store.spaceDrafts[sessionId] = "";
-  await api.interruptSpace(spaceId, sessionId, blocks);
+  return api.steerSpace(spaceId, sessionId, blocks, idempotencyKey || newIdempotencyKey("ssteer"));
+}
+
+export async function interruptSpace(spaceId: string, sessionId: string, blocks: Block[], idempotencyKey?: string) {
+  store.spaceDrafts[sessionId] = "";
+  await api.interruptSpace(spaceId, sessionId, blocks, idempotencyKey || newIdempotencyKey("sint"));
 }
 
 export const approveSpaceDispatch = (spaceId: string, sessionId: string, dispatchId: string, runIds: string[] = []) =>
@@ -2590,6 +2679,8 @@ export const cancelSpaceQueuedTask = (spaceId: string, sessionId: string, botId:
   api.cancelSpaceQueuedTask(spaceId, sessionId, botId, runId);
 export const steerSpaceQueuedTask = (spaceId: string, sessionId: string, botId: string, runId: string) =>
   api.steerSpaceQueuedTask(spaceId, sessionId, botId, runId);
+export const interruptSpaceQueuedTask = (spaceId: string, sessionId: string, botId: string, runId: string) =>
+  api.interruptSpaceQueuedTask(spaceId, sessionId, botId, runId);
 
 export const cancelSpaceSession = (spaceId: string, sessionId: string) =>
   api.cancelSpaceSession(spaceId, sessionId);

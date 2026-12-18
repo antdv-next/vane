@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -782,7 +783,38 @@ func (r *spaceSessionRepository) sealPageLocked(page *SpaceIndexPage) error {
 	return nil
 }
 
+func (r *spaceSessionRepository) usesDefaultWriter() bool {
+	if r.write == nil {
+		return true
+	}
+	return reflect.ValueOf(r.write).Pointer() == reflect.ValueOf(writeSpaceAtomicDurable).Pointer()
+}
+
+func (r *spaceSessionRepository) buildLocatorOpLocked(item SpaceIndexItem) (txOp, error) {
+	locator := spaceItemLocator{
+		SpaceID:   r.spaceID,
+		SessionID: r.sessionID,
+		PageID:    r.itemPageIDLocked(item.ItemID),
+		Item:      item,
+	}
+	b, err := json.Marshal(locator)
+	if err != nil {
+		return txOp{}, err
+	}
+	full, err := resolveSpaceSessionPath(r.root, r.locatorPath(item.ItemID))
+	if err != nil {
+		return txOp{}, err
+	}
+	return txOp{Path: full, Data: b, Mode: 0o600}, nil
+}
+
 func (r *spaceSessionRepository) persistTouchedLocked(touched map[string]*spaceActiveItem) error {
+	useJournal := r.store != nil && r.store.journal != nil && r.usesDefaultWriter()
+	var ops []txOp
+	var clearDirty []string
+	var syncedStateKey string
+	var syncedStateRev uint64
+
 	for itemID, active := range touched {
 		if active.file != nil {
 			if err := active.file.Sync(); err != nil {
@@ -797,18 +829,87 @@ func (r *spaceSessionRepository) persistTouchedLocked(touched map[string]*spaceA
 			if err := r.upsertItemLocked(active.item); err != nil {
 				return err
 			}
-			if err := r.persistLocatorLocked(active.item); err != nil {
+			if useJournal {
+				op, err := r.buildLocatorOpLocked(active.item)
+				if err != nil {
+					return err
+				}
+				ops = append(ops, op)
+			} else if err := r.persistLocatorLocked(active.item); err != nil {
 				return err
 			}
 		} else if active.locatorDirty {
 			if err := r.upsertItemLocked(active.item); err != nil {
 				return err
 			}
-			if err := r.persistLocatorLocked(active.item); err != nil {
+			if useJournal {
+				op, err := r.buildLocatorOpLocked(active.item)
+				if err != nil {
+					return err
+				}
+				ops = append(ops, op)
+			} else if err := r.persistLocatorLocked(active.item); err != nil {
 				return err
 			}
 			active.locatorDirty = false
 		}
+		clearDirty = append(clearDirty, itemID)
+	}
+	if useJournal {
+		if r.latestPage != nil {
+			b, err := json.Marshal(r.latestPage)
+			if err != nil {
+				return err
+			}
+			full, err := resolveSpaceSessionPath(r.root, r.pagePath(r.latestPage.PageID))
+			if err != nil {
+				return err
+			}
+			ops = append(ops, txOp{Path: full, Data: b, Mode: 0o600})
+		}
+		mb, err := json.MarshalIndent(r.manifest, "", "  ")
+		if err != nil {
+			return err
+		}
+		ops = append(ops, txOp{Path: filepath.Join(r.root, "session.json"), Data: mb, Mode: 0o600})
+
+		// Commit member state (including LastSeenSeq) in the same atomic transaction
+		// as session.json (LatestSeq) whenever it has pending updates.
+		stateKey := "st:" + r.runKey
+		r.store.mu.Lock()
+		if r.store.dirty[stateKey] {
+			if stMap, ok := r.store.states[r.runKey]; ok {
+				cp := make(map[string]SpaceMemberState, len(stMap))
+				for botID, state := range stMap {
+					cp[botID] = state
+				}
+				if sb, merr := json.MarshalIndent(cp, "", "  "); merr == nil {
+					ops = append(ops, txOp{Path: r.store.statePath(r.runKey), Data: sb, Mode: 0o644})
+					syncedStateKey = stateKey
+					syncedStateRev = r.store.dirtyRev[stateKey]
+				}
+			}
+		}
+		r.store.mu.Unlock()
+
+		if err := r.store.journal.Commit(ops); err != nil {
+			return err
+		}
+		for _, itemID := range clearDirty {
+			delete(r.dirtyItems, itemID)
+		}
+		if syncedStateKey != "" {
+			r.store.mu.Lock()
+			if r.store.dirtyRev[syncedStateKey] == syncedStateRev {
+				delete(r.store.dirty, syncedStateKey)
+				delete(r.store.dirtyRev, syncedStateKey)
+			}
+			r.store.mu.Unlock()
+		}
+		return nil
+	}
+
+	for _, itemID := range clearDirty {
 		delete(r.dirtyItems, itemID)
 	}
 	if r.latestPage != nil {

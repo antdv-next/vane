@@ -58,12 +58,15 @@ func (a *API) Bootstrap() Bootstrap {
 	if h.scheduler != nil {
 		schedules = h.scheduler.listJobs("")
 	}
+	pushSeq, pushEpoch := h.pushLog.cursor()
 	return Bootstrap{
 		Version:            h.opts.Version,
 		Platform:           runtime.GOOS,
 		Mode:               h.opts.Mode,
 		Hostname:           hostname,
 		Home:               home,
+		PushSeq:            pushSeq,
+		PushEpoch:          pushEpoch,
 		Settings:           h.getSettings(),
 		Agents:             agents,
 		Conversations:      metas,
@@ -77,6 +80,15 @@ func (a *API) Bootstrap() Bootstrap {
 
 // Agents probes the agents again (after the user installed one, say).
 func (a *API) Agents() []AgentInfo { return a.h.agents() }
+
+// ReplayPushes replays missed global Push events strictly after afterSeq for
+// clients reconnecting over Remote WS, HTTP, or desktop transports.
+func (a *API) ReplayPushes(afterSeq uint64, pushEpoch string) PushReplayResult {
+	if a.h == nil || a.h.pushLog == nil {
+		return PushReplayResult{Truncated: true, Pushes: []Push{}}
+	}
+	return a.h.pushLog.replay(afterSeq, pushEpoch)
+}
 
 // InspectAgentUpdates checks installed coding agents, their install channels,
 // and available updates without modifying anything on disk. Results stream
@@ -294,8 +306,22 @@ func (a *API) Connect(ctx context.Context, id string) (LiveState, error) {
 }
 
 // Send sends the user's message. The reply streams in as push events.
-func (a *API) Send(ctx context.Context, id string, blocks []Block) error {
-	return a.h.send(context.WithoutCancel(ctx), id, blocks)
+// Send appends a user message and starts a turn. When idempotencyKey is
+// non-empty, duplicate or retried calls with the same key return the original
+// outcome without duplicating the user_message or re-triggering the agent.
+func (a *API) Send(ctx context.Context, id string, blocks []Block, idempotencyKey string) error {
+	return a.h.sendWithKey(context.WithoutCancel(ctx), id, blocks, idempotencyKey)
+}
+
+// Steer injects guidance into a running conversation at the earliest in-turn or
+// turn boundary without cancelling the active turn.
+func (a *API) Steer(ctx context.Context, id string, blocks []Block, idempotencyKey string) (SteerResult, error) {
+	return a.h.steer(context.WithoutCancel(ctx), id, blocks, idempotencyKey)
+}
+
+// Interrupt explicitly cancels a running conversation turn and runs blocks next.
+func (a *API) Interrupt(ctx context.Context, id string, blocks []Block, idempotencyKey string) error {
+	return a.h.interrupt(context.WithoutCancel(ctx), id, blocks, idempotencyKey)
 }
 
 // Cancel stops the running turn.
@@ -963,16 +989,17 @@ func (a *API) GetSpaceArtifact(id, sessionID, artifactID string) (SpaceArtifact,
 }
 
 // SendSpace sends a user message to one session of a space, routing to
-// explicitly @-mentioned bots or the Lead Agent.
-func (a *API) SendSpace(ctx context.Context, id, sessionID string, blocks []Block) error {
-	return a.h.sendSpaceMessage(context.WithoutCancel(ctx), id, sessionID, blocks)
+// explicitly @-mentioned bots or the Lead Agent. When idempotencyKey is
+// non-empty, duplicate/retried calls with the same key are deduplicated.
+func (a *API) SendSpace(ctx context.Context, id, sessionID string, blocks []Block, idempotencyKey string) error {
+	return a.h.sendSpaceMessageWithModeKey(context.WithoutCancel(ctx), id, sessionID, blocks, false, idempotencyKey)
 }
 
 // InterruptSpace aborts the current orchestration, running bots, pending
 // dispatches and queued tasks in one space session, then immediately sends the
 // user's steering message as a high-priority override.
-func (a *API) InterruptSpace(ctx context.Context, id, sessionID string, blocks []Block) error {
-	return a.h.interruptSpaceMessage(context.WithoutCancel(ctx), id, sessionID, blocks)
+func (a *API) InterruptSpace(ctx context.Context, id, sessionID string, blocks []Block, idempotencyKey string) error {
+	return a.h.sendSpaceMessageWithModeKey(context.WithoutCancel(ctx), id, sessionID, blocks, true, idempotencyKey)
 }
 
 // ApproveSpaceDispatch approves a pending Leader dispatch proposal (all entries
@@ -992,10 +1019,62 @@ func (a *API) CancelSpaceQueuedTask(ctx context.Context, id, sessionID, botID, r
 	return a.h.cancelSpaceQueuedTask(context.WithoutCancel(ctx), id, sessionID, botID, runID)
 }
 
+// SteerSpace delivers non-destructive turn-boundary steering guidance to active
+// Space target bots without cancelling running turns.
+func (a *API) SteerSpace(ctx context.Context, id, sessionID string, blocks []Block, idempotencyKey string) (SteerResult, error) {
+	return a.h.steerSpaceMessage(context.WithoutCancel(ctx), id, sessionID, blocks, idempotencyKey)
+}
+
 // SteerSpaceQueuedTask moves a queued invoke to the front of a member's queue
-// and interrupts its current run so the queued task executes immediately.
+// and registers turn/tool-boundary steer without cancelling its active run.
 func (a *API) SteerSpaceQueuedTask(ctx context.Context, id, sessionID, botID, runID string) error {
 	return a.h.steerSpaceQueuedTask(context.WithoutCancel(ctx), id, sessionID, botID, runID)
+}
+
+// InterruptSpaceQueuedTask moves a queued invoke to the front of a member's
+// queue and explicitly cancels its active run so the task executes immediately.
+func (a *API) InterruptSpaceQueuedTask(ctx context.Context, id, sessionID, botID, runID string) error {
+	return a.h.interruptSpaceQueuedTask(context.WithoutCancel(ctx), id, sessionID, botID, runID)
+}
+
+// ResumeSpaceRuntime restores any persisted orchestration state (queues, pending
+// dispatches, batches, handoffs) and pumps idle members with queued tasks.
+func (a *API) ResumeSpaceRuntime(ctx context.Context, id, sessionID string) (int, error) {
+	sp, ok := a.h.spaces.get(id)
+	if !ok {
+		return 0, errors.New("协作空间不存在")
+	}
+	sess, _, err := a.h.resolveSpaceSession(sp, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	return a.h.resumeSpaceQueuedTasks(context.WithoutCancel(ctx), id, sess.ID), nil
+}
+
+// SpaceWorktrees lists all isolated Git worktrees allocated to Space workers in one session.
+func (a *API) SpaceWorktrees(ctx context.Context, id, sessionID string) ([]SpaceWorkerWorktree, error) {
+	return a.h.spaceWorktrees(context.WithoutCancel(ctx), id, sessionID)
+}
+
+// MergeSpaceWorktree merges one Space worker's isolated worktree branch back
+// into the Space's base branch ("merge" or "squash") and optionally cleans up.
+func (a *API) MergeSpaceWorktree(ctx context.Context, id, sessionID, botID, strategy, commitMsg string, cleanup bool) error {
+	return a.h.mergeSpaceWorktree(context.WithoutCancel(ctx), id, sessionID, botID, strategy, commitMsg, cleanup)
+}
+
+// CleanupSpaceWorktrees removes one (botID != "") or all worker worktrees in one Space session.
+func (a *API) CleanupSpaceWorktrees(ctx context.Context, id, sessionID, botID string, force bool) error {
+	return a.h.cleanupSpaceWorktrees(context.WithoutCancel(ctx), id, sessionID, botID, force)
+}
+
+// SpaceClaims lists all active file and task claims in a Space session.
+func (a *API) SpaceClaims(id, sessionID string) ([]SpaceResourceClaim, error) {
+	return a.h.listSpaceClaims(id, sessionID)
+}
+
+// ReleaseSpaceClaim manually releases a file or task claim by its claim ID.
+func (a *API) ReleaseSpaceClaim(id, sessionID, claimID string) error {
+	return a.h.releaseSpaceClaimByID(id, sessionID, claimID)
 }
 
 // CancelSpaceSession stops all running bots in one space session and cancels

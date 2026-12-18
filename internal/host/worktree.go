@@ -861,6 +861,9 @@ func (h *Host) ensureWorktreeIdle(meta Meta, exclusive bool) error {
 	if status == "running" || status == "connecting" {
 		return errors.New("请先停止当前会话再操作 Worktree")
 	}
+	if h.isSpaceWorktreeBusy(meta.Cwd) {
+		return errors.New("协作空间成员仍在运行该 Worktree")
+	}
 	if exclusive {
 		for _, other := range h.store.list() {
 			if other.ID != meta.ID && (other.Cwd == meta.Cwd || sameDirectory(other.Cwd, meta.Cwd)) {
