@@ -121,6 +121,12 @@ type Host struct {
 	remote    *RemoteManager
 }
 
+type pendingConversationSteer struct {
+	blocks           []Block
+	idempotencyKey   string
+	forceAfterCancel bool
+}
+
 type live struct {
 	state        LiveState
 	acpSessionID string
@@ -128,6 +134,7 @@ type live struct {
 	err          error
 	pending      map[string]bool
 	pendingReqs  map[string]Event
+	pendingSteer *pendingConversationSteer
 }
 
 func sortedPendingEvents(m map[string]Event) []Event {
@@ -1462,9 +1469,11 @@ func (h *Host) sendWithKey(ctx context.Context, id string, blocks []Block, idemp
 }
 
 func (h *Host) finishTurn(id string, e Event) {
+	stopReason, _ := e["stopReason"].(string)
 	h.liveMu.Lock()
 	l := h.lives[id]
 	var started int64
+	var nextSteer *pendingConversationSteer
 	if l != nil {
 		started = l.state.TurnStartedAt
 		if l.state.Status == "running" {
@@ -1474,6 +1483,10 @@ func (h *Host) finishTurn(id string, e Event) {
 		l.pending = map[string]bool{}
 		l.pendingReqs = nil
 		l.state.PendingRequests = nil
+		if l.pendingSteer != nil && (stopReason != "cancelled" || l.pendingSteer.forceAfterCancel) {
+			nextSteer = l.pendingSteer
+			l.pendingSteer = nil
+		}
 	}
 	h.liveMu.Unlock()
 	e["t"] = now()
@@ -1484,6 +1497,129 @@ func (h *Host) finishTurn(id string, e Event) {
 	h.store.update(id, func(mm *Meta) { mm.UpdatedAt = now() })
 	h.pushLive(id)
 	h.onBotTurnFinished(id, e)
+	if nextSteer != nil {
+		go func(st *pendingConversationSteer) {
+			_ = h.sendWithKey(context.Background(), id, st.blocks, st.idempotencyKey)
+		}(nextSteer)
+	}
+}
+
+// steer delivers new guidance to a running conversation at the earliest in-turn
+// or turn boundary WITHOUT cancelling the active turn. When the conversation is
+// idle, it behaves as a normal send.
+func (h *Host) steer(ctx context.Context, id string, blocks []Block, idempotencyKey string) (SteerResult, error) {
+	m, ok := h.store.meta(id)
+	if !ok {
+		return SteerResult{}, errors.New("对话不存在")
+	}
+	blocks = stripInjectedBlocks(blocks)
+	if len(blocks) == 0 {
+		return SteerResult{}, errors.New("消息不能为空")
+	}
+	h.liveMu.Lock()
+	l := h.lives[id]
+	isRunning := l != nil && l.state.Status == "running"
+	h.liveMu.Unlock()
+	if !isRunning {
+		if err := h.sendWithKey(ctx, id, blocks, idempotencyKey); err != nil {
+			return SteerResult{}, err
+		}
+		return SteerResult{Mode: "immediate"}, nil
+	}
+
+	var scRes struct {
+		Accepted     bool   `json:"accepted"`
+		Mode         string `json:"mode"`
+		Injected     bool   `json:"injected"`
+		PendingCount int    `json:"pendingCount"`
+	}
+	if sc := h.aliveSidecar(); sc != nil {
+		_ = sc.call(ctx, "steer", map[string]any{
+			"key":    id,
+			"blocks": blocks,
+			"id":     idempotencyKey,
+		}, &scRes)
+	}
+	if scRes.Mode == "in_turn" && scRes.Injected {
+		ev := Event{
+			"type":      "user_message",
+			"id":        newID(),
+			"blocks":    blocks,
+			"agentId":   m.AgentID,
+			"agentName": m.AgentName,
+			"steer":     true,
+			"steerMode": "in_turn",
+			"t":         now(),
+		}
+		if trimmed := strings.TrimSpace(idempotencyKey); trimmed != "" {
+			ev["idempotencyKey"] = trimmed
+		}
+		h.emit(id, ev)
+		return SteerResult{Mode: "in_turn", Injected: true}, nil
+	}
+
+	// Non-destructive turn-boundary delivery: retain current turn output and
+	// dispatch this steer immediately when the active turn settles.
+	h.liveMu.Lock()
+	l = h.lives[id]
+	stillRunning := l != nil && l.state.Status == "running"
+	if stillRunning {
+		if l.pendingSteer != nil {
+			l.pendingSteer.blocks = append(l.pendingSteer.blocks, blocks...)
+			if idempotencyKey != "" {
+				l.pendingSteer.idempotencyKey = idempotencyKey
+			}
+		} else {
+			l.pendingSteer = &pendingConversationSteer{
+				blocks:         append([]Block(nil), blocks...),
+				idempotencyKey: idempotencyKey,
+			}
+		}
+	}
+	h.liveMu.Unlock()
+	if !stillRunning {
+		if err := h.sendWithKey(ctx, id, blocks, idempotencyKey); err != nil {
+			return SteerResult{}, err
+		}
+		return SteerResult{Mode: "immediate"}, nil
+	}
+	h.emit(id, Event{
+		"type":  "notice",
+		"level": "info",
+		"text":  "已提交中途引导，将在当前回合边界自动注入，不中断正在进行的工作",
+		"t":     now(),
+	})
+	return SteerResult{Mode: "turn_boundary", Injected: false, PendingCount: max(1, scRes.PendingCount)}, nil
+}
+
+// interrupt cancels the active conversation turn and schedules blocks to run as
+// soon as the cancelled turn settles (explicit interrupt semantics).
+func (h *Host) interrupt(ctx context.Context, id string, blocks []Block, idempotencyKey string) error {
+	if _, ok := h.store.meta(id); !ok {
+		return errors.New("对话不存在")
+	}
+	blocks = stripInjectedBlocks(blocks)
+	if len(blocks) == 0 {
+		return errors.New("消息不能为空")
+	}
+	h.liveMu.Lock()
+	l := h.lives[id]
+	isRunning := l != nil && l.state.Status == "running"
+	if isRunning {
+		l.pendingSteer = &pendingConversationSteer{
+			blocks:           append([]Block(nil), blocks...),
+			idempotencyKey:   idempotencyKey,
+			forceAfterCancel: true,
+		}
+	}
+	h.liveMu.Unlock()
+	if !isRunning {
+		return h.sendWithKey(ctx, id, blocks, idempotencyKey)
+	}
+	if sc := h.aliveSidecar(); sc != nil {
+		return sc.call(ctx, "cancel", map[string]any{"key": id}, nil)
+	}
+	return nil
 }
 
 func (h *Host) agentEvents(id string, events []Event) {

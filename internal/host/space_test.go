@@ -2429,15 +2429,27 @@ func TestSpaceQueueVisibilityCancelAndSteer(t *testing.T) {
 		t.Fatalf("unexpected queued tasks after cancel: %+v", detail2.QueuedTasks)
 	}
 
-	// Steer q-3 to the front of the queue and mark active run as cancelling.
+	// Steer q-3 to the front of the queue WITHOUT cancelling the active run (turn-boundary steer).
 	if err := api.SteerSpaceQueuedTask(context.Background(), sp.ID, sp.ActiveSessionID, "bot-lead", "q-3"); err != nil {
 		t.Fatalf("SteerSpaceQueuedTask: %v", err)
 	}
 	h.spaceMu.Lock()
 	sess := h.spaceRuntimes[runKey].sessions["bot-lead"]
-	if sess == nil || len(sess.queue) != 2 || sess.queue[0].runID != "q-3" || sess.cancelRequestedAt == 0 {
+	if sess == nil || len(sess.queue) != 2 || sess.queue[0].runID != "q-3" || sess.cancelRequestedAt != 0 {
 		h.spaceMu.Unlock()
-		t.Fatalf("expected q-3 promoted to queue head and cancelRequestedAt set, got sess=%+v", sess)
+		t.Fatalf("expected q-3 promoted to queue head without cancelRequestedAt, got sess=%+v", sess)
+	}
+	h.spaceMu.Unlock()
+
+	// Explicit interrupt promotes q-2 and marks active run as cancelling.
+	if err := api.InterruptSpaceQueuedTask(context.Background(), sp.ID, sp.ActiveSessionID, "bot-lead", "q-2"); err != nil {
+		t.Fatalf("InterruptSpaceQueuedTask: %v", err)
+	}
+	h.spaceMu.Lock()
+	sess = h.spaceRuntimes[runKey].sessions["bot-lead"]
+	if sess == nil || len(sess.queue) != 2 || sess.queue[0].runID != "q-2" || sess.cancelRequestedAt == 0 {
+		h.spaceMu.Unlock()
+		t.Fatalf("expected q-2 promoted to queue head with cancelRequestedAt set, got sess=%+v", sess)
 	}
 	h.spaceMu.Unlock()
 }

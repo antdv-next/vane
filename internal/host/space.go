@@ -5945,7 +5945,101 @@ func (h *Host) cancelSpaceQueuedTask(_ context.Context, spaceID, sessionID, botI
 	return nil
 }
 
+// steerSpaceQueuedTask promotes a queued invoke to the front of a member's
+// queue and injects turn/tool-boundary steer guidance WITHOUT cancelling or
+// aborting the active run. Explicit cancel-and-rerun lives in interruptSpaceQueuedTask.
 func (h *Host) steerSpaceQueuedTask(ctx context.Context, spaceID, sessionID, botID, runID string) error {
+	sp, ok := h.spaces.get(spaceID)
+	if !ok {
+		return errors.New("协作空间不存在")
+	}
+	sessMeta, _, err := h.resolveSpaceSession(sp, sessionID)
+	if err != nil {
+		return err
+	}
+	sessionID = sessMeta.ID
+	runKey := spaceRunKey(spaceID, sessionID)
+
+	var target *spaceInvoke
+	var isBusy bool
+	h.spaceMu.Lock()
+	if rt := h.spaceRuntimes[runKey]; rt != nil {
+		if sess := rt.sessions[botID]; sess != nil && len(sess.queue) > 0 {
+			rest := make([]*spaceInvoke, 0, len(sess.queue))
+			for _, inv := range sess.queue {
+				if target == nil && inv.runID == runID {
+					target = inv
+					continue
+				}
+				rest = append(rest, inv)
+			}
+			if target != nil {
+				target.expectedCancelGen = currentSpaceCancelGen
+				sess.queue = append([]*spaceInvoke{target}, rest...)
+				if sess.activeRun != nil || sess.status == "running" || sess.status == "connecting" {
+					isBusy = true
+				}
+			}
+		}
+	}
+	h.spaceMu.Unlock()
+
+	if target == nil {
+		h.pushSpaceLive(spaceID, sessionID)
+		return errors.New("该排队任务已开始或不存在")
+	}
+	h.persistSpaceRuntime(spaceID, sessionID)
+	h.pushSpaceLive(spaceID, sessionID)
+
+	if !isBusy {
+		h.pumpSpaceQueue(spaceID, sessionID, botID)
+		return nil
+	}
+
+	steerBlocks := append([]Block{{"type": "text", "text": target.instruction}}, target.extraBlocks...)
+	var scRes struct {
+		Accepted bool   `json:"accepted"`
+		Mode     string `json:"mode"`
+		Injected bool   `json:"injected"`
+	}
+	if sc := h.aliveSidecar(); sc != nil {
+		_ = sc.call(ctx, "steer", map[string]any{
+			"key":    spaceSessionKey(spaceID, sessionID, botID),
+			"blocks": steerBlocks,
+			"id":     target.runID,
+		}, &scRes)
+	}
+	if scRes.Mode == "in_turn" && scRes.Injected {
+		// Delivered natively mid-turn: remove the now-consumed queued item.
+		h.spaceMu.Lock()
+		if rt := h.spaceRuntimes[runKey]; rt != nil {
+			if sess := rt.sessions[botID]; sess != nil && len(sess.queue) > 0 && sess.queue[0].runID == target.runID {
+				sess.queue = sess.queue[1:]
+			}
+		}
+		h.spaceMu.Unlock()
+		h.persistSpaceRuntime(spaceID, sessionID)
+		h.pushSpaceLive(spaceID, sessionID)
+		h.emitSpace(runKey, Event{
+			"type":  "notice",
+			"level": "info",
+			"text":  fmt.Sprintf("已将任务直接注入 @%s 的当前回合（steer）", h.botDisplayName(botID)),
+			"t":     now(),
+		})
+		return nil
+	}
+	h.emitSpace(runKey, Event{
+		"type":  "notice",
+		"level": "info",
+		"text":  fmt.Sprintf("已将任务置顶为 @%s 的下一个回合边界 steer（不打断当前执行）", h.botDisplayName(botID)),
+		"t":     now(),
+	})
+	return nil
+}
+
+// interruptSpaceQueuedTask moves a queued invoke to the front of a member's
+// queue and explicitly cancels its active run so the queued task runs next.
+func (h *Host) interruptSpaceQueuedTask(ctx context.Context, spaceID, sessionID, botID, runID string) error {
 	sp, ok := h.spaces.get(spaceID)
 	if !ok {
 		return errors.New("协作空间不存在")
@@ -5994,6 +6088,7 @@ func (h *Host) steerSpaceQueuedTask(ctx context.Context, spaceID, sessionID, bot
 		return errors.New("该排队任务已开始或不存在")
 	}
 
+	h.persistSpaceRuntime(spaceID, sessionID)
 	h.pushSpaceLive(spaceID, sessionID)
 	if !isBusy {
 		h.pumpSpaceQueue(spaceID, sessionID, botID)
@@ -6007,11 +6102,110 @@ func (h *Host) steerSpaceQueuedTask(ctx context.Context, spaceID, sessionID, bot
 		_ = sc.call(ctx, "cancel", map[string]any{"key": spaceSessionKey(spaceID, sessionID, botID)}, nil)
 		h.scheduleSpaceCancelWatchdog(spaceID, sessionID, botID, activeRunID, 1500*time.Millisecond)
 	} else {
-		// No live sidecar to answer cancel; leave watchdog to handle or force-release immediately
-		// when the caller only needs queue steering to proceed.
 		h.scheduleSpaceCancelWatchdog(spaceID, sessionID, botID, activeRunID, 1500*time.Millisecond)
 	}
 	return nil
+}
+
+// steerSpaceMessage injects non-destructive guidance into running Space target
+// bots (via native ACP steer extension or tool/turn-boundary steer) without
+// cancelling active turns; idle targets start normally.
+func (h *Host) steerSpaceMessage(ctx context.Context, spaceID, sessionID string, blocks []Block, idempotencyKey string) (SteerResult, error) {
+	sp, ok := h.spaces.get(spaceID)
+	if !ok {
+		return SteerResult{}, errors.New("协作空间不存在")
+	}
+	if len(blocks) == 0 {
+		return SteerResult{}, errors.New("消息不能为空")
+	}
+	sessMeta, _, err := h.resolveSpaceSession(sp, sessionID)
+	if err != nil {
+		return SteerResult{}, err
+	}
+	sessionID = sessMeta.ID
+	runKey := spaceRunKey(spaceID, sessionID)
+
+	var textParts []string
+	for _, b := range blocks {
+		if b["type"] == "text" {
+			if s, _ := b["text"].(string); s != "" {
+				textParts = append(textParts, s)
+			}
+		}
+	}
+	text := strings.TrimSpace(strings.Join(textParts, "\n"))
+	mentions := parseSpaceMentions(text, h.spaceMentionables(sp))
+	var targetIDs []string
+	if len(mentions) > 0 {
+		for _, m := range mentions {
+			targetIDs = append(targetIDs, m.BotID)
+		}
+	} else if leadID := spaceLeaderTargetID(sp); leadID != "" {
+		targetIDs = append(targetIDs, leadID)
+	}
+	if len(targetIDs) == 0 {
+		return SteerResult{}, errors.New("协作空间没有可用的目标成员")
+	}
+
+	var busyTargets []string
+	h.spaceMu.Lock()
+	if rt := h.spaceRuntimes[runKey]; rt != nil && !rt.closing {
+		for _, tid := range targetIDs {
+			if sess := rt.sessions[tid]; sess != nil && (sess.activeRun != nil || sess.status == "running") {
+				busyTargets = append(busyTargets, tid)
+			}
+		}
+	}
+	h.spaceMu.Unlock()
+
+	if len(busyTargets) == 0 {
+		if err := h.sendSpaceMessageWithModeKey(ctx, spaceID, sessionID, blocks, false, idempotencyKey); err != nil {
+			return SteerResult{}, err
+		}
+		return SteerResult{Mode: "immediate"}, nil
+	}
+
+	inTurnCount := 0
+	if sc := h.aliveSidecar(); sc != nil {
+		for _, tid := range busyTargets {
+			var scRes struct {
+				Mode     string `json:"mode"`
+				Injected bool   `json:"injected"`
+			}
+			_ = sc.call(ctx, "steer", map[string]any{
+				"key":    spaceSessionKey(spaceID, sessionID, tid),
+				"blocks": blocks,
+				"id":     idempotencyKey,
+			}, &scRes)
+			if scRes.Mode == "in_turn" && scRes.Injected {
+				inTurnCount++
+			}
+		}
+	}
+	if inTurnCount == len(busyTargets) && len(busyTargets) == len(targetIDs) {
+		userEv := Event{
+			"type":      "user_message",
+			"id":        newID(),
+			"blocks":    blocks,
+			"steer":     true,
+			"steerMode": "in_turn",
+			"t":         now(),
+		}
+		if trimmed := strings.TrimSpace(idempotencyKey); trimmed != "" {
+			userEv["idempotencyKey"] = trimmed
+		}
+		if len(mentions) > 0 {
+			userEv["mentions"] = mentions
+		}
+		_, _ = h.emitSpace(runKey, userEv)
+		return SteerResult{Mode: "in_turn", Injected: true}, nil
+	}
+
+	// Queue non-destructively so running targets finish cleanly and run the steer at turn boundary.
+	if err := h.sendSpaceMessageWithModeKey(ctx, spaceID, sessionID, blocks, false, idempotencyKey); err != nil {
+		return SteerResult{}, err
+	}
+	return SteerResult{Mode: "turn_boundary", Injected: inTurnCount > 0, PendingCount: len(busyTargets) - inTurnCount}, nil
 }
 
 func (h *Host) respondSpacePermission(ctx context.Context, spaceID, sessionID, botID, requestID, optionID string) error {

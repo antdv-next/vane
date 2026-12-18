@@ -763,6 +763,12 @@ export interface Conversation {
   live: LiveState;
 }
 
+export interface SteerResult {
+  mode: "immediate" | "in_turn" | "turn_boundary";
+  injected?: boolean;
+  pendingCount?: number;
+}
+
 export interface PushReplayResult {
   pushEpoch: string;
   latestSeq: number;

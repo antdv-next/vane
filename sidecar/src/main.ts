@@ -214,7 +214,18 @@ function startSpaceMcpBridge(): Promise<void> {
         return;
       }
       callHost(spaceWakeTool, { key: boundKey, to, reason }).then(
-        (result) => reply(200, result ?? { ok: false, error: "empty host result" }),
+        (result) => {
+          const payload =
+            result && typeof result === "object"
+              ? { ...(result as Record<string, unknown>) }
+              : { ok: false, error: "empty host result" };
+          const steers = drainPendingSteers(boundKey);
+          if (steers.length > 0) {
+            payload.steerDirectives = steers;
+            payload.steerNotice = `[用户中途补充指示（steer，请立即纳入当前任务）]: ${steers.join(" | ")}`;
+          }
+          reply(200, payload);
+        },
         (error: unknown) =>
           reply(200, { ok: false, error: error instanceof Error ? error.message : String(error) }),
       );
@@ -363,6 +374,13 @@ export function catalog(): AgentPreset[] {
 
 // ---------------------------------------------------------------- sessions
 
+interface PendingSteer {
+  id: string;
+  blocks: ContentBlock[];
+  text: string;
+  queuedAt: number;
+}
+
 interface Live {
   key: string;
   agentKey: string;
@@ -407,6 +425,36 @@ interface Live {
   startupBanner?: string;
   /** Banner fragments held back while waiting for the rest of it. */
   startupBannerSeen?: string;
+  /** Non-destructive turn/tool-boundary steer instructions queued while turnActive. */
+  pendingSteers: PendingSteer[];
+}
+
+function extractBlocksText(blocks: ContentBlock[]): string {
+  const parts: string[] = [];
+  for (const b of blocks) {
+    if (b && typeof b === "object" && b.type === "text" && typeof b.text === "string" && b.text.trim()) {
+      parts.push(b.text.trim());
+    }
+  }
+  return parts.join("\n");
+}
+
+function drainPendingSteers(key: string): string[] {
+  const live = lives.get(key);
+  if (!live || live.pendingSteers.length === 0) return [];
+  const texts = live.pendingSteers.map((s) => s.text).filter(Boolean);
+  live.pendingSteers = [];
+  return texts;
+}
+
+function steerExtensionMethod(caps: AgentCapabilities | undefined): string | null {
+  const meta = (caps?.raw as { agentCapabilities?: { _meta?: Record<string, unknown> } } | undefined)
+    ?.agentCapabilities?._meta;
+  if (!meta || typeof meta !== "object") return null;
+  const val = meta.steer ?? meta["session/steer"];
+  if (typeof val === "string" && val.trim()) return val.trim();
+  if (val === true) return "session/steer";
+  return null;
 }
 
 interface AdapterEntry {
@@ -1507,6 +1555,7 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
         turnActive: false,
         turnOutput: 0,
         turnStartedAt: 0,
+        pendingSteers: [],
       };
       // Seed from the session's own options so the "applied before the error"
       // check compares against what the agent really reports, not an empty set.
@@ -1561,6 +1610,7 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
         live.turnActive = true;
         live.turnOutput = 0;
         live.turnStartedAt = Date.now();
+        live.pendingSteers = [];
         armWatchdog(live, 1);
       };
       await settleAfterCancel(live);
@@ -1619,6 +1669,39 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
     return { accepted: true };
   },
 
+  async steer(params) {
+    const key = String(params?.key ?? "");
+    const live = lives.get(key);
+    const blocks = (params?.blocks ?? []) as ContentBlock[];
+    if (blocks.length === 0) throw new AdapterError("unknown", "消息不能为空");
+    if (!live || !live.turnActive) {
+      return { accepted: true, mode: "immediate", injected: false, pendingCount: 0 };
+    }
+    const extMethod = steerExtensionMethod(live.agentEntry.caps);
+    const rawConn = live.agentEntry.adapter.rawConnection;
+    if (extMethod && rawConn && typeof rawConn.request === "function") {
+      try {
+        await rawConn.request(extMethod, { sessionId: live.session.id, prompt: blocks });
+        return { accepted: true, mode: "in_turn", injected: true, pendingCount: 0 };
+      } catch {
+        // Fall back to non-destructive turn/tool-boundary delivery when the agent rejects native steer.
+      }
+    }
+    const id = typeof params?.id === "string" && params.id ? params.id : `steer-${Date.now()}`;
+    live.pendingSteers.push({
+      id,
+      blocks,
+      text: extractBlocksText(blocks),
+      queuedAt: Date.now(),
+    });
+    return {
+      accepted: true,
+      mode: "turn_boundary",
+      injected: false,
+      pendingCount: live.pendingSteers.length,
+    };
+  },
+
   async cancel(params) {
     const key = String(params?.key ?? "");
     const live = lives.get(key);
@@ -1634,6 +1717,7 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
       enqueue(live, { type: "permission_resolved", requestId, optionId: null } as never);
     }
     live.pendingPermissions.clear();
+    live.pendingSteers = [];
     live.cancelGen += 1;
     live.lastCancelAt = Date.now();
     // Second click while already cancelling immediately force-stops the hung session.

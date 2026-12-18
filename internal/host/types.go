@@ -906,6 +906,16 @@ type TermExit struct {
 	ExitCode int    `json:"exitCode"`
 }
 
+// SteerResult reports how a steer request was delivered to an active session.
+//   - "immediate": session was idle so the message started a normal turn.
+//   - "in_turn": delivered mid-turn via an ACP steer extension without cancelling.
+//   - "turn_boundary": queued for non-destructive tool/turn-boundary injection.
+type SteerResult struct {
+	Mode         string `json:"mode"` // immediate | in_turn | turn_boundary
+	Injected     bool   `json:"injected"`
+	PendingCount int    `json:"pendingCount,omitempty"`
+}
+
 // PushReplayResult is returned by ReplayPushes when a reconnecting client catches
 // up from a global Push seq cursor.
 type PushReplayResult struct {

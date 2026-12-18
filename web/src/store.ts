@@ -1931,6 +1931,33 @@ export async function steerQueued(id: string, queueId: string) {
   const idx = list.findIndex((item) => item.id === queueId);
   if (idx === -1) return;
   const [target] = list.splice(idx, 1);
+  if (store.lives[id]?.status === "running" && typeof api.steer === "function") {
+    store.queues[id] = [...list];
+    try {
+      await api.steer(id, target.blocks, target.id);
+      return;
+    } catch {
+      store.queues[id] = [target, ...(store.queues[id] ?? [])];
+      return;
+    }
+  }
+  store.queues[id] = [target, ...list];
+  if (store.lives[id]?.status === "running") {
+    steerPending.add(id);
+    manualStop.delete(id);
+    await api.cancel(id);
+  } else {
+    await drainQueue(id);
+  }
+}
+
+/** Explicit interrupt: cancels the running turn and sends the queued item immediately after. */
+export async function interruptQueued(id: string, queueId: string) {
+  const list = store.queues[id];
+  if (!list?.length) return;
+  const idx = list.findIndex((item) => item.id === queueId);
+  if (idx === -1) return;
+  const [target] = list.splice(idx, 1);
   store.queues[id] = [target, ...list];
   if (store.lives[id]?.status === "running") {
     steerPending.add(id);
@@ -2627,6 +2654,11 @@ export async function sendSpace(spaceId: string, sessionId: string, blocks: Bloc
   await api.sendSpace(spaceId, sessionId, blocks, idempotencyKey || newIdempotencyKey("smsg"));
 }
 
+export async function steerSpace(spaceId: string, sessionId: string, blocks: Block[], idempotencyKey?: string) {
+  store.spaceDrafts[sessionId] = "";
+  return api.steerSpace(spaceId, sessionId, blocks, idempotencyKey || newIdempotencyKey("ssteer"));
+}
+
 export async function interruptSpace(spaceId: string, sessionId: string, blocks: Block[], idempotencyKey?: string) {
   store.spaceDrafts[sessionId] = "";
   await api.interruptSpace(spaceId, sessionId, blocks, idempotencyKey || newIdempotencyKey("sint"));
@@ -2640,6 +2672,8 @@ export const cancelSpaceQueuedTask = (spaceId: string, sessionId: string, botId:
   api.cancelSpaceQueuedTask(spaceId, sessionId, botId, runId);
 export const steerSpaceQueuedTask = (spaceId: string, sessionId: string, botId: string, runId: string) =>
   api.steerSpaceQueuedTask(spaceId, sessionId, botId, runId);
+export const interruptSpaceQueuedTask = (spaceId: string, sessionId: string, botId: string, runId: string) =>
+  api.interruptSpaceQueuedTask(spaceId, sessionId, botId, runId);
 
 export const cancelSpaceSession = (spaceId: string, sessionId: string) =>
   api.cancelSpaceSession(spaceId, sessionId);

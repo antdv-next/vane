@@ -313,6 +313,17 @@ func (a *API) Send(ctx context.Context, id string, blocks []Block, idempotencyKe
 	return a.h.sendWithKey(context.WithoutCancel(ctx), id, blocks, idempotencyKey)
 }
 
+// Steer injects guidance into a running conversation at the earliest in-turn or
+// turn boundary without cancelling the active turn.
+func (a *API) Steer(ctx context.Context, id string, blocks []Block, idempotencyKey string) (SteerResult, error) {
+	return a.h.steer(context.WithoutCancel(ctx), id, blocks, idempotencyKey)
+}
+
+// Interrupt explicitly cancels a running conversation turn and runs blocks next.
+func (a *API) Interrupt(ctx context.Context, id string, blocks []Block, idempotencyKey string) error {
+	return a.h.interrupt(context.WithoutCancel(ctx), id, blocks, idempotencyKey)
+}
+
 // Cancel stops the running turn.
 func (a *API) Cancel(ctx context.Context, id string) error {
 	if a.h.liveState(id).Status != "running" {
@@ -1008,10 +1019,22 @@ func (a *API) CancelSpaceQueuedTask(ctx context.Context, id, sessionID, botID, r
 	return a.h.cancelSpaceQueuedTask(context.WithoutCancel(ctx), id, sessionID, botID, runID)
 }
 
+// SteerSpace delivers non-destructive turn-boundary steering guidance to active
+// Space target bots without cancelling running turns.
+func (a *API) SteerSpace(ctx context.Context, id, sessionID string, blocks []Block, idempotencyKey string) (SteerResult, error) {
+	return a.h.steerSpaceMessage(context.WithoutCancel(ctx), id, sessionID, blocks, idempotencyKey)
+}
+
 // SteerSpaceQueuedTask moves a queued invoke to the front of a member's queue
-// and interrupts its current run so the queued task executes immediately.
+// and registers turn/tool-boundary steer without cancelling its active run.
 func (a *API) SteerSpaceQueuedTask(ctx context.Context, id, sessionID, botID, runID string) error {
 	return a.h.steerSpaceQueuedTask(context.WithoutCancel(ctx), id, sessionID, botID, runID)
+}
+
+// InterruptSpaceQueuedTask moves a queued invoke to the front of a member's
+// queue and explicitly cancels its active run so the task executes immediately.
+func (a *API) InterruptSpaceQueuedTask(ctx context.Context, id, sessionID, botID, runID string) error {
+	return a.h.interruptSpaceQueuedTask(context.WithoutCancel(ctx), id, sessionID, botID, runID)
 }
 
 // ResumeSpaceRuntime restores any persisted orchestration state (queues, pending
