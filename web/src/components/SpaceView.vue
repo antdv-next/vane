@@ -14,7 +14,7 @@ import type { ItemType as ActionItemType, SenderRef } from "@antdv-next/x";
 import type { SlotConfigType } from "@antdv-next/x/dist/sender/interface";
 import { Icon } from "@iconify/vue";
 import { Checkbox, Dropdown, Image, Modal, Tooltip, message } from "antdv-next";
-import { computed, h, nextTick, provide, ref, watch } from "vue";
+import { computed, h, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import { api, inApp, spaceArtifactUrl } from "../api";
 import { createSpaceMarkdownConfig } from "../markdown";
 import { sendKeyShortcutLabel, senderSubmitTypeFor, shouldCustomSubmitOnKeydown } from "../sendKey";
@@ -61,12 +61,13 @@ import {
   type Segment,
   type SpaceItem,
 } from "../transcript";
-import type { Block, PermissionOption, SpaceIndexItem, SpaceMention } from "../types";
+import type { Block, PermissionOption, SpaceIndexItem, SpaceMemberLive, SpaceMention } from "../types";
 import { useDelayedFlag } from "../useDelayedFlag";
 import BotAvatar from "./BotAvatar.vue";
 import FolderPicker from "./FolderPicker.vue";
 import PlanCard from "./PlanCard.vue";
 import SpaceDispatchBar from "./SpaceDispatchBar.vue";
+import SpaceMessageRail from "./SpaceMessageRail.vue";
 import SpaceTranscriptScroller from "./SpaceTranscriptScroller.vue";
 import TextBlock from "./TextBlock.vue";
 import ToolTimeline from "./ToolTimeline.vue";
@@ -94,8 +95,21 @@ function summaryOf(item: SpaceItem): SpaceIndexItem {
   return { itemId: item.id, kind, seqStart: itemTimestamp(item), seqEnd: itemTimestamp(item), t: itemTimestamp(item), updatedAt: 0, botId: item.kind === "bot_run" ? item.botId : undefined, botName: item.kind === "bot_run" ? item.botName : undefined, shard: { path: "", size: 0, encoding: "", schemaVersion: 0, sealed: false } };
 }
 const scrollerItemIds = computed(() => renderEntries.value.map((entry) => entry.item?.id ?? entry.summary.itemId));
+const scrollerItemIndexById = computed(() => {
+  const map = new Map<string, number>();
+  const ids = scrollerItemIds.value;
+  for (let i = 0; i < ids.length; i++) map.set(ids[i], i);
+  return map;
+});
 const scrollerEstimates = computed(() => renderEntries.value.map((entry) => entry.summary.kind === "bot_run" ? 220 : entry.summary.kind === "user" ? 100 : 60));
 const entryById = computed(() => new Map(renderEntries.value.map((entry) => [entry.item?.id ?? entry.summary.itemId, entry])));
+const botRunById = computed(() => {
+  const map = new Map<string, Extract<SpaceItem, { kind: "bot_run" }>>();
+  for (const it of items.value) {
+    if (it.kind === "bot_run") map.set(it.id, it);
+  }
+  return map;
+});
 const isDedicatedLeaderSpace = computed(
   () => space.value.leaderMode === "agent" || (!space.value.leaderMode && Boolean(space.value.leaderAgentId)),
 );
@@ -116,7 +130,8 @@ const hasActiveWork = computed(
   () => anyRunning.value || queuedTasks.value.length > 0 || pendingDispatches.value.length > 0,
 );
 const hasDraftContent = computed(() => Boolean(draft.value.trim()) || attachedFiles.value.length > 0);
-const queueExpanded = ref(true);
+type SpaceDeckKind = "permission" | "dispatch" | "queue" | "files";
+const activeDeck = ref<SpaceDeckKind | null>(null);
 const dispatchSelectedMap = ref<Record<string, Record<string, boolean>>>({});
 const dispatchBusyId = ref<string | null>(null);
 const interrupting = ref(false);
@@ -176,8 +191,6 @@ watch(
   () => {
     artifactImageUrls.value = {};
     artifactImagePending.clear();
-    railHoveredId.value = null;
-    railFocusedId.value = null;
     railActiveId.value = "";
   },
 );
@@ -470,6 +483,7 @@ watch([() => space.value.id, sessionId], () => {
   mentionOpen.value = false;
   mentionRange.value = null;
   attachedFiles.value = [];
+  activeDeck.value = null;
   draggingFiles.value = false;
   dragDepth = 0;
   lastEditorValue = null;
@@ -680,6 +694,225 @@ const pendingPerms = computed<PendingSpacePerm[]>(() => {
   }
   return list;
 });
+
+const availableDeckCards = computed<SpaceDeckKind[]>(() => {
+  const list: SpaceDeckKind[] = [];
+  if (pendingPerms.value.length > 0) list.push("permission");
+  if (pendingDispatches.value.length > 0) list.push("dispatch");
+  if (queuedTasks.value.length > 0) list.push("queue");
+  if (attachedFiles.value.length > 0) list.push("files");
+  return list;
+});
+
+const effectiveDeck = computed<SpaceDeckKind | null>(() => {
+  const avail = availableDeckCards.value;
+  if (!avail.length) return null;
+  if (activeDeck.value && avail.includes(activeDeck.value)) return activeDeck.value;
+  return avail[0];
+});
+
+const backDeckCards = computed<SpaceDeckKind[]>(() =>
+  availableDeckCards.value.filter((k) => k !== effectiveDeck.value),
+);
+
+function backDeckPosClass(idx: number): string {
+  const fromFront = backDeckCards.value.length - 1 - idx;
+  if (fromFront === 0) return "w-[95%] z-2";
+  if (fromFront === 1) return "w-[90%] -mb-[10px] z-1 opacity-88";
+  return "w-[85%] -mb-[10px] z-0 opacity-78";
+}
+
+function selectDeck(kind: SpaceDeckKind) {
+  activeDeck.value = kind;
+}
+
+watch(
+  () => pendingPerms.value.length,
+  (len, prev) => {
+    if (len > (prev ?? 0)) activeDeck.value = "permission";
+  },
+);
+watch(
+  () => pendingDispatches.value.length,
+  (len, prev) => {
+    if (len > (prev ?? 0) && activeDeck.value !== "permission") activeDeck.value = "dispatch";
+  },
+);
+watch(
+  () => queuedTasks.value.length,
+  (len, prev) => {
+    if (len > (prev ?? 0) && activeDeck.value !== "permission" && activeDeck.value !== "dispatch") {
+      activeDeck.value = "queue";
+    }
+  },
+);
+watch(
+  () => attachedFiles.value.length,
+  (len, prev) => {
+    if (len > (prev ?? 0) && activeDeck.value !== "permission" && activeDeck.value !== "dispatch") {
+      activeDeck.value = "files";
+    }
+  },
+);
+
+const currentPerm = computed(() => pendingPerms.value[0] ?? null);
+const isAllowPermOption = (o: PermissionOption) => o.kind.includes("allow");
+const permRejects = computed(() =>
+  currentPerm.value ? permissionOptions(currentPerm.value).filter((o) => !isAllowPermOption(o)) : [],
+);
+const permAllows = computed(() =>
+  currentPerm.value ? permissionOptions(currentPerm.value).filter(isAllowPermOption) : [],
+);
+
+function permOptionLabel(o: PermissionOption): string {
+  if (o.kind === "allow_once") return "允许一次";
+  if (o.kind === "allow_always") return "本会话允许";
+  if (o.kind === "reject_once") return "拒绝";
+  if (o.kind === "reject_always") return "始终拒绝";
+  return o.name;
+}
+
+const currentDispatch = computed(() => pendingDispatches.value[0] ?? null);
+const pendingDispatchTotal = computed(() =>
+  pendingDispatches.value.reduce((sum, pd) => sum + pd.entries.length, 0),
+);
+const currentDispatchSelectedIds = computed(() => {
+  const pd = currentDispatch.value;
+  if (!pd) return [];
+  return selectedDispatchRunIds(pd.id, pd.entries);
+});
+const dispatchSummaryText = computed(() => {
+  const pd = currentDispatch.value;
+  if (!pd) return "";
+  const targets = pd.entries.map((e) => `@${e.botName}`).join("、");
+  return `${pd.leaderName} 提议派发给 ${targets}`;
+});
+const filesSummary = computed(() => {
+  const list = attachedFiles.value;
+  if (!list.length) return "";
+  const imgs = list.filter((a) => a.type === "image").length;
+  const files = list.length - imgs;
+  if (imgs && files) return `${imgs} 张图片、${files} 个文件`;
+  if (imgs) return `${imgs} 张图片`;
+  return `${files} 个文件`;
+});
+
+/* ---------- 顶部成员状态条（多成员横向平滑滚动 + 边缘渐隐 + 滚轮横向映射） ---------- */
+interface MemberStripStatusView {
+  text: string;
+  tone: "" | "ok" | "warn" | "err";
+  running: boolean;
+}
+
+const memberStripRef = ref<HTMLElement | null>(null);
+const memberStripCanLeft = ref(false);
+const memberStripCanRight = ref(false);
+let memberStripRo: ResizeObserver | null = null;
+
+function updateMemberStripScroll() {
+  const el = memberStripRef.value;
+  if (!el) {
+    memberStripCanLeft.value = false;
+    memberStripCanRight.value = false;
+    return;
+  }
+  memberStripCanLeft.value = el.scrollLeft > 4;
+  memberStripCanRight.value = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+}
+
+function scrollMemberStrip(dir: -1 | 1) {
+  const el = memberStripRef.value;
+  if (!el) return;
+  const step = Math.max(180, Math.round(el.clientWidth * 0.6));
+  el.scrollBy({ left: dir * step, behavior: "smooth" });
+}
+
+function onMemberStripWheel(e: WheelEvent) {
+  const el = memberStripRef.value;
+  if (!el || el.scrollWidth <= el.clientWidth) return;
+  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+    e.preventDefault();
+    el.scrollLeft += e.deltaY;
+    updateMemberStripScroll();
+  }
+}
+
+watch(
+  () => [membersLive.value.length, space.value.id],
+  () => {
+    void nextTick(() => updateMemberStripScroll());
+  },
+  { immediate: true },
+);
+
+onMounted(() => {
+  updateMemberStripScroll();
+  if (typeof ResizeObserver !== "undefined") {
+    memberStripRo = new ResizeObserver(() => updateMemberStripScroll());
+    if (memberStripRef.value) memberStripRo.observe(memberStripRef.value);
+  }
+});
+
+watch(memberStripRef, (el, prev) => {
+  if (prev && memberStripRo) memberStripRo.unobserve(prev);
+  if (el && memberStripRo) memberStripRo.observe(el);
+  void nextTick(() => updateMemberStripScroll());
+});
+
+onBeforeUnmount(() => {
+  memberStripRo?.disconnect();
+  memberStripRo = null;
+});
+
+function memberStripStatus(m: SpaceMemberLive): MemberStripStatusView {
+  const running = m.status === "running" || m.status === "connecting";
+  if (m.cancelling) return { text: "停止中", tone: "err", running: true };
+  const permCount = pendingPerms.value.filter((p) => p.botId === m.botId).length || (m.pending ?? 0);
+  if (permCount > 0) return { text: `待权限 ${permCount}`, tone: "warn", running };
+  if (running) return { text: "执行中", tone: "ok", running: true };
+  const dispatchCount = pendingDispatches.value.reduce(
+    (n, pd) => n + pd.entries.filter((e) => e.botId === m.botId).length,
+    0,
+  );
+  if (dispatchCount > 0) return { text: `待确认 ${dispatchCount}`, tone: "warn", running: false };
+  const queuedCount = queuedTasks.value.filter((q) => q.botId === m.botId).length || (m.queued ?? 0);
+  if (queuedCount > 0) return { text: `排队 ${queuedCount}`, tone: "", running: false };
+  if (m.status === "error") return { text: "出错", tone: "err", running: false };
+  return { text: "空闲", tone: "", running: false };
+}
+
+function onMemberStripClick(m: SpaceMemberLive) {
+  const hasPerm = pendingPerms.value.some((p) => p.botId === m.botId);
+  if (hasPerm) {
+    activeDeck.value = "permission";
+    if (m.activeRunId) scrollToItemStart(m.activeRunId, true, true);
+    return;
+  }
+  const hasDispatch = pendingDispatches.value.some((pd) => pd.entries.some((e) => e.botId === m.botId));
+  if (hasDispatch) {
+    activeDeck.value = "dispatch";
+    return;
+  }
+  if (m.activeRunId) {
+    scrollToItemStart(m.activeRunId, true, true);
+    return;
+  }
+  const entries = renderEntries.value;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i];
+    const botId = entry.item?.kind === "bot_run" ? entry.item.botId : entry.summary.botId;
+    if (botId === m.botId) {
+      scrollToItemStart(entry.item?.id ?? entry.summary.itemId, true, true);
+      return;
+    }
+  }
+  const hasQueued = queuedTasks.value.some((q) => q.botId === m.botId);
+  if (hasQueued) {
+    activeDeck.value = "queue";
+    return;
+  }
+  insertMentionName(m.botName);
+}
 
 async function onRespondPerm(p: PendingSpacePerm, optionId: string) {
   try {
@@ -992,36 +1225,10 @@ const scrollerItems = computed(() => {
 });
 
 const railActiveId = ref("");
-const railHoveredId = ref<string | null>(null);
-const railFocusedId = ref<string | null>(null);
 const railViewportHeight = ref(0);
 let railLockUntil = 0;
 
 const railVisible = computed(() => canScroll.value && scrollerItems.value.length > 1);
-const railCardId = computed(() => railHoveredId.value ?? railFocusedId.value ?? "");
-const railHighlightedId = computed(() => railCardId.value || railActiveId.value);
-const railCardIndex = computed(() => scrollerItems.value.findIndex((e) => e.id === railCardId.value));
-const railHighlightedIndex = computed(() => scrollerItems.value.findIndex((e) => e.id === railHighlightedId.value));
-const railPreviewEntry = computed(() => (railCardIndex.value >= 0 ? scrollerItems.value[railCardIndex.value] : null));
-const railItemHeight = computed(() => {
-  const count = scrollerItems.value.length;
-  const available = railViewportHeight.value - 24;
-  if (!count || available <= 0) return 14;
-  return Math.min(14, Math.max(6, Math.floor(available / count)));
-});
-const railPreviewTransform = computed(() => {
-  const index = railCardIndex.value;
-  const count = scrollerItems.value.length;
-  const height = railItemHeight.value;
-  if (index < 0 || !count) return "translateY(0)";
-  return `translateY(${(index + 0.5) * height - (count * height) / 2}px)`;
-});
-const RAIL_SCALE_STEPS = [1, 0.68, 0.44];
-function railTickScale(index: number): number {
-  const hi = railHighlightedIndex.value;
-  if (hi < 0) return 0.25;
-  return RAIL_SCALE_STEPS[Math.abs(index - hi)] ?? 0.25;
-}
 
 function updateRailActive() {
   const vp = scroller.value?.viewportElement;
@@ -1073,7 +1280,7 @@ function updateRailActive() {
       centerRowId = id;
     }
   }
-  const centerRowIdx = centerRowId ? scrollerItemIds.value.indexOf(centerRowId) : -1;
+  const centerRowIdx = centerRowId ? (scrollerItemIndexById.value.get(centerRowId) ?? -1) : -1;
   if (centerRowIdx >= 0) {
     let match = list[0];
     for (const entry of list) {
@@ -1113,8 +1320,14 @@ function botAvatarOf(botId: string): string {
   return botById(botId)?.avatar || "";
 }
 
+const memberStatusById = computed(() => {
+  const map = new Map<string, string>();
+  for (const m of membersLive.value) map.set(m.botId, m.status);
+  return map;
+});
+
 function memberStatusOf(botId: string): string {
-  return membersLive.value.find((m) => m.botId === botId)?.status ?? "idle";
+  return memberStatusById.value.get(botId) ?? "idle";
 }
 
 function isRunStreaming(run: Extract<SpaceItem, { kind: "bot_run" }>): boolean {
@@ -1243,9 +1456,7 @@ function botActionItems(run: Extract<SpaceItem, { kind: "bot_run" }>): ActionIte
 
 function dispatchRunState(runId?: string): SpaceDispatchRunState | undefined {
   if (!runId) return undefined;
-  const run = items.value.find(
-    (it): it is Extract<SpaceItem, { kind: "bot_run" }> => it.kind === "bot_run" && it.id === runId,
-  );
+  const run = botRunById.value.get(runId);
   if (!run) return "pending";
   if (!run.end) return "running";
   return run.end.stopReason === "end_turn" ? "done" : "failed";
@@ -1283,9 +1494,7 @@ provide(spaceMarkdownKey, {
     let replyRunId: string | undefined;
 
     if (runId) {
-      const ownerRun = items.value.find(
-        (it): it is Extract<SpaceItem, { kind: "bot_run" }> => it.kind === "bot_run" && it.id === runId,
-      );
+      const ownerRun = botRunById.value.get(runId);
       if (ownerRun) {
         for (let i = ownerRun.segments.length - 1; i >= 0; i--) {
           const seg = ownerRun.segments[i];
@@ -1369,33 +1578,28 @@ function quoteSenderName(run: Extract<SpaceItem, { kind: "bot_run" }>): string {
   return leadMember.value?.botName || "超管";
 }
 
-function dispatchOriginRunId(run: Extract<SpaceItem, { kind: "bot_run" }>): string {
-  const list = items.value;
-  let selfIdx = list.length;
-  for (let i = list.length - 1; i >= 0; i--) {
-    if (list[i].id === run.id) {
-      selfIdx = i;
-      break;
-    }
-  }
-  for (let i = selfIdx - 1; i >= 0; i--) {
-    const it = list[i];
+const dispatchOriginByRunId = computed(() => {
+  const map = new Map<string, string>();
+  const lastRunByBotName = new Map<string, string>();
+  for (const it of items.value) {
     if (it.kind !== "bot_run") continue;
+    if (!map.has(it.id) && it.dispatchedBy) {
+      const fallback = lastRunByBotName.get(it.dispatchedBy);
+      if (fallback) map.set(it.id, fallback);
+    }
     for (const seg of it.segments) {
-      if (seg.kind === "dispatch" && seg.dispatches.some((d) => d.runId === run.id)) {
-        return it.id;
+      if (seg.kind !== "dispatch") continue;
+      for (const d of seg.dispatches) {
+        if (d.runId) map.set(d.runId, it.id);
       }
     }
+    lastRunByBotName.set(it.botName, it.id);
   }
-  if (run.dispatchedBy) {
-    for (let i = selfIdx - 1; i >= 0; i--) {
-      const it = list[i];
-      if (it.kind === "bot_run" && it.botName === run.dispatchedBy) {
-        return it.id;
-      }
-    }
-  }
-  return "";
+  return map;
+});
+
+function dispatchOriginRunId(run: Extract<SpaceItem, { kind: "bot_run" }>): string {
+  return dispatchOriginByRunId.value.get(run.id) ?? "";
 }
 
 // ---- Slack-style rows, date dividers & compact grouping --------------------
@@ -1457,8 +1661,7 @@ function toolCallCount(run: Extract<SpaceItem, { kind: "bot_run" }>): number {
 
 function dispatchWorkerRun(runId?: string): Extract<SpaceItem, { kind: "bot_run" }> | null {
   if (!runId) return null;
-  const it = items.value.find((x) => x.kind === "bot_run" && x.id === runId);
-  return it && it.kind === "bot_run" ? it : null;
+  return botRunById.value.get(runId) ?? null;
 }
 
 interface MentionPart {
@@ -1764,6 +1967,81 @@ async function confirmDelete() {
         </div>
       </header>
 
+      <!-- Member Status Strip (scrollable with edge fades & wheel support) -->
+      <div
+        v-if="membersLive.length > 0"
+        class="group/strip flex-none relative border-0 border-b border-solid border-line bg-sidebar/45 min-w-0 z-11"
+      >
+        <div
+          ref="memberStripRef"
+          class="xc-member-strip flex items-center gap-0.5 px-3 py-1.5 overflow-x-auto overflow-y-hidden scroll-smooth min-w-0"
+          :class="{
+            'xc-member-strip-fade-both': memberStripCanLeft && memberStripCanRight,
+            'xc-member-strip-fade-l': memberStripCanLeft && !memberStripCanRight,
+            'xc-member-strip-fade-r': !memberStripCanLeft && memberStripCanRight,
+          }"
+          @scroll="updateMemberStripScroll"
+          @wheel="onMemberStripWheel"
+        >
+          <Tooltip
+            v-for="m in membersLive"
+            :key="m.botId"
+            :title="`${m.botName}${m.isLead ? '（超管）' : ''}${m.agentName || m.agentId ? ` · ${m.agentName || m.agentId}` : ''}`"
+            :mouse-enter-delay="0.3"
+          >
+            <button
+              type="button"
+              class="inline-flex items-center gap-1.5 h-[28px] pl-[4px] pr-2 rounded-[8px] border border-solid border-transparent bg-transparent whitespace-nowrap flex-none cursor-pointer transition-colors hover:bg-hover hover:border-line"
+              @click="onMemberStripClick(m)"
+            >
+              <span class="relative inline-flex flex-none">
+                <BotAvatar
+                  :avatar="botAvatarOf(m.botId)"
+                  :name="m.botName"
+                  :size="20"
+                  :state="memberStripStatus(m).running ? 'working' : m.status === 'error' ? 'sad' : 'idle'"
+                  :animated="memberStripStatus(m).running"
+                  :halo="false"
+                />
+                <span v-if="memberStripStatus(m).running" class="xc-live-dot xc-live-dot-sm" aria-label="执行中" />
+              </span>
+              <span class="text-[12px]" :class="memberStripStatus(m).running ? 'text-ink fw-540' : 'text-ink-2'">{{ m.botName }}</span>
+              <span
+                class="text-[11px] font-mono"
+                :class="
+                  memberStripStatus(m).tone === 'ok'
+                    ? 'text-ok'
+                    : memberStripStatus(m).tone === 'warn'
+                      ? 'text-warn'
+                      : memberStripStatus(m).tone === 'err'
+                        ? 'text-err'
+                        : 'text-ink-3'
+                "
+              >{{ memberStripStatus(m).text }}</span>
+            </button>
+          </Tooltip>
+        </div>
+
+        <button
+          v-if="memberStripCanLeft"
+          type="button"
+          class="absolute left-1 top-1/2 -translate-y-1/2 z-2 w-[22px] h-[22px] p-0 rounded-full border border-solid border-line-strong bg-surface-strong/95 glass-sm shadow-card text-ink-2 inline-grid place-items-center cursor-pointer opacity-0 transition-all duration-140 group-hover/strip:opacity-100 hover:bg-surface-strong hover:text-ink"
+          aria-label="向左滚动成员栏"
+          @click="scrollMemberStrip(-1)"
+        >
+          <Icon icon="lucide:chevron-left" :width="13" :height="13" />
+        </button>
+        <button
+          v-if="memberStripCanRight"
+          type="button"
+          class="absolute right-1 top-1/2 -translate-y-1/2 z-2 w-[22px] h-[22px] p-0 rounded-full border border-solid border-line-strong bg-surface-strong/95 glass-sm shadow-card text-ink-2 inline-grid place-items-center cursor-pointer opacity-0 transition-all duration-140 group-hover/strip:opacity-100 hover:bg-surface-strong hover:text-ink"
+          aria-label="向右滚动成员栏"
+          @click="scrollMemberStrip(1)"
+        >
+          <Icon icon="lucide:chevron-right" :width="13" :height="13" />
+        </button>
+      </div>
+
       <!-- Slack-style Channel Feed -->
       <div class="flex-1 min-h-0 relative flex flex-col">
         <div
@@ -2059,6 +2337,11 @@ async function confirmDelete() {
                       >
                         <Icon icon="lucide:crown" :width="8" :height="8" />
                       </span>
+                      <span
+                        v-if="isRunStreaming(item)"
+                        class="xc-live-dot"
+                        aria-label="执行中"
+                      />
                     </div>
                   </template>
 
@@ -2318,254 +2601,18 @@ async function confirmDelete() {
           <Icon icon="lucide:arrow-down" :width="13" :height="13" />
           <span>回到最新消息</span>
         </button>
-        <nav
-          v-if="railVisible"
-          class="hidden md:flex absolute inset-y-3 right-2 w-[28px] z-10 flex-col justify-center items-end"
-          aria-label="消息导航"
-          @pointerleave="railHoveredId = null"
-          @focusout="railFocusedId = null"
-        >
-          <button
-            v-for="(entry, idx) in scrollerItems"
-            :key="entry.id"
-            type="button"
-            class="relative flex items-center justify-end w-full min-h-[6px] p-0 border-0 bg-transparent cursor-pointer transition-colors duration-200"
-            :class="
-              entry.id === railActiveId
-                ? 'text-ink'
-                : entry.id === railHighlightedId
-                  ? 'text-ink-2'
-                  : 'text-ink-3/45 hover:text-ink-2'
-            "
-            :style="{ height: `${railItemHeight}px` }"
-            :aria-current="entry.id === railActiveId ? 'location' : undefined"
-            :aria-label="`第 ${idx + 1} / ${scrollerItems.length} 条消息`"
-            @pointerenter="railHoveredId = entry.id"
-            @focus="railFocusedId = entry.id"
-            @click="onRailItemSelect(entry.id)"
-          >
-            <span
-              class="block w-[16px] h-[2px] rounded-full bg-current origin-right transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]"
-              :style="{ transform: `scaleX(${railTickScale(idx)})` }"
-              aria-hidden="true"
-            />
-          </button>
-        </nav>
-        <div
-          v-if="railVisible"
-          class="hidden md:flex absolute inset-y-3 right-[40px] z-11 items-center justify-end w-[256px] pointer-events-none"
-          aria-hidden="true"
-        >
-          <div
-            class="w-full min-w-0 transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-transform"
-            :style="{ transform: railPreviewTransform }"
-          >
-            <div
-              v-if="railPreviewEntry"
-              class="w-full max-w-full min-w-0 box-border overflow-hidden px-3 py-2 rounded-[10px] border border-solid border-line-strong bg-surface-strong glass shadow-pop"
-            >
-              <div class="text-[13px] font-semibold leading-[1.4] text-ink truncate">
-                {{ railPreviewEntry.title }}
-              </div>
-              <div
-                v-if="railPreviewEntry.description"
-                class="mt-0.5 text-[12px] leading-[1.4] text-ink-2 line-clamp-2 break-words"
-              >
-                {{ railPreviewEntry.description }}
-              </div>
-            </div>
-          </div>
-        </div>
+        <SpaceMessageRail
+          :items="scrollerItems"
+          :active-id="railActiveId"
+          :viewport-height="railViewportHeight"
+          :visible="railVisible"
+          @select="onRailItemSelect"
+        />
       </div>
 
       <!-- Slack-style Bottom Composer Area -->
       <div class="flex-none relative px-3 sm:px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-1 bg-transparent z-10">
         <div class="max-w-[960px] mx-auto relative">
-          <!-- Pending Dispatch Approval Deck -->
-          <div
-            v-if="pendingDispatches.length > 0"
-            class="mb-2 rounded-[11px] border border-solid border-warn/45 bg-surface-strong glass shadow-card p-3 flex flex-col gap-2.5"
-          >
-            <div
-              v-for="pd in pendingDispatches"
-              :key="pd.id"
-              class="flex flex-col gap-2"
-            >
-              <div class="flex items-center justify-between gap-2 flex-wrap">
-                <div class="flex items-center gap-2 min-w-0">
-                  <span class="w-[22px] h-[22px] grid place-items-center flex-none">
-                    <BotAvatar :avatar="botAvatarOf(pd.leaderBotId)" :name="pd.leaderName" :size="18" state="notifying" :halo="false" />
-                  </span>
-                  <span class="text-[12.5px] fw-600 text-ink truncate">
-                    {{ pd.leaderName }} 提议派发 {{ pd.entries.length }} 项任务
-                  </span>
-                  <span class="text-[11px] px-1.5 py-[1px] rounded-full bg-warn-soft text-warn fw-540 flex-none">
-                    待你确认
-                  </span>
-                </div>
-                <div class="flex items-center gap-1.5 flex-none flex-wrap">
-                  <button
-                    type="button"
-                    class="h-6 px-2.5 rounded-[6px] border border-solid border-ink-solid bg-ink-solid text-ink-inv text-[11.5px] fw-540 cursor-pointer transition-opacity hover:opacity-90 disabled:opacity-45 disabled:cursor-not-allowed"
-                    :disabled="dispatchBusyId === pd.id || selectedDispatchRunIds(pd.id, pd.entries).length === 0"
-                    @click="onApproveDispatch(pd.id, pd.entries)"
-                  >
-                    批准执行 ({{ selectedDispatchRunIds(pd.id, pd.entries).length }}/{{ pd.entries.length }})
-                  </button>
-                  <button
-                    v-if="hasDraftContent"
-                    type="button"
-                    class="h-6 px-2.5 rounded-[6px] border border-solid border-warn/45 bg-warn-soft text-warn text-[11.5px] fw-540 cursor-pointer transition-opacity hover:opacity-90 disabled:opacity-45"
-                    :disabled="dispatchBusyId === pd.id"
-                    @click="onRejectDispatch(pd.id, true)"
-                  >
-                    驳回并按下方意见重做
-                  </button>
-                  <button
-                    type="button"
-                    class="h-6 px-2 rounded-[6px] border border-solid border-line bg-transparent text-[11.5px] text-ink-3 cursor-pointer hover:bg-err-soft hover:text-err disabled:opacity-45"
-                    :disabled="dispatchBusyId === pd.id"
-                    @click="onRejectDispatch(pd.id, false)"
-                  >
-                    驳回
-                  </button>
-                </div>
-              </div>
-
-              <div class="flex flex-col gap-1.5 max-h-[180px] overflow-y-auto pr-0.5">
-                <label
-                  v-for="entry in pd.entries"
-                  :key="entry.runId"
-                  class="flex items-start gap-2 px-2.5 py-1.5 rounded-[8px] border border-solid border-line/80 bg-modal/85 cursor-pointer hover:border-line-strong transition-colors"
-                >
-                  <Checkbox
-                    class="mt-[2px]"
-                    :checked="dispatchSelectedMap[pd.id]?.[entry.runId] !== false"
-                    @change="(e) => toggleDispatchEntry(pd.id, entry.runId, Boolean(e.target.checked))"
-                  />
-                  <span class="w-[20px] h-[20px] grid place-items-center flex-none mt-[1px]">
-                    <BotAvatar :avatar="botAvatarOf(entry.botId)" :name="entry.botName" :size="16" :halo="false" />
-                  </span>
-                  <div class="min-w-0 flex-1 flex flex-col gap-0.5">
-                    <span class="text-[12px] fw-580 text-ink">@{{ entry.botName }}</span>
-                    <span class="text-[11.5px] text-ink-2 leading-[1.45] break-words whitespace-pre-wrap">{{ entry.task }}</span>
-                  </div>
-                </label>
-              </div>
-            </div>
-          </div>
-
-          <!-- Queued Tasks Deck (visible, revocable, steerable) -->
-          <div
-            v-if="queuedTasks.length > 0"
-            class="mb-2 rounded-[10px] border border-solid border-line-strong bg-surface/95 glass shadow-card overflow-hidden"
-          >
-            <button
-              type="button"
-              class="w-full px-3 py-1.5 border-0 bg-transparent flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-hover/60 transition-colors"
-              @click="queueExpanded = !queueExpanded"
-            >
-              <div class="flex items-center gap-1.5 text-[11.5px] fw-560 text-ink-2">
-                <Icon icon="lucide:list-ordered" :width="13" :height="13" class="text-ink-3" />
-                <span>排队中的任务 ({{ queuedTasks.length }})</span>
-              </div>
-              <Icon
-                :icon="queueExpanded ? 'lucide:chevron-down' : 'lucide:chevron-up'"
-                :width="13"
-                :height="13"
-                class="text-ink-3"
-              />
-            </button>
-            <div v-if="queueExpanded" class="px-2.5 pb-2 flex flex-col gap-1 max-h-[150px] overflow-y-auto">
-              <div
-                v-for="qt in queuedTasks"
-                :key="`${qt.botId}:${qt.runId}`"
-                class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-[7px] bg-modal/80 border border-solid border-line/70"
-              >
-                <div class="flex items-center gap-2 min-w-0 flex-1">
-                  <span class="w-[18px] h-[18px] grid place-items-center flex-none">
-                    <BotAvatar :avatar="botAvatarOf(qt.botId)" :name="qt.botName" :size="15" :halo="false" />
-                  </span>
-                  <span class="text-[11.5px] fw-580 text-ink flex-none">@{{ qt.botName }}</span>
-                  <span class="text-[10.5px] px-1.5 py-[0.5px] rounded bg-hover text-ink-3 flex-none">
-                    {{ queueSourceLabel(qt.source, qt.dispatchedBy) }}
-                  </span>
-                  <span class="text-[11.5px] text-ink-2 truncate min-w-0">{{ qt.preview }}</span>
-                </div>
-                <div class="flex items-center gap-1 flex-none">
-                  <Tooltip title="打断该成员当前任务，立即执行此项" :mouse-enter-delay="0.3">
-                    <button
-                      type="button"
-                      class="h-[22px] px-2 rounded-[5px] border border-solid border-line-strong bg-transparent text-[11px] text-ink-2 cursor-pointer hover:bg-hover hover:text-ink transition-colors"
-                      @click="onSteerQueued(qt.botId, qt.runId)"
-                    >
-                      插队
-                    </button>
-                  </Tooltip>
-                  <Tooltip title="取消此排队任务" :mouse-enter-delay="0.3">
-                    <button
-                      type="button"
-                      class="h-[22px] px-1.5 rounded-[5px] border border-solid border-transparent bg-transparent text-[11px] text-ink-3 cursor-pointer hover:bg-err-soft hover:text-err transition-colors"
-                      @click="onCancelQueued(qt.botId, qt.runId)"
-                    >
-                      取消
-                    </button>
-                  </Tooltip>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Pending Permission Requests Deck -->
-          <div
-            v-if="pendingPerms.length > 0"
-            class="mb-2 rounded-[10px] border border-solid border-warn/45 bg-surface-strong glass shadow-card p-2.5 flex flex-col gap-2"
-          >
-            <div
-              v-for="p in pendingPerms"
-              :key="p.requestId"
-              class="flex items-center justify-between gap-2 flex-wrap"
-            >
-              <div class="flex items-center gap-2 min-w-0">
-                <span class="w-[22px] h-[22px] grid place-items-center flex-none">
-                  <BotAvatar :avatar="botAvatarOf(p.botId)" :name="p.botName" :size="18" state="notifying" :halo="false" />
-                </span>
-                <span class="text-[12px] fw-600 text-ink flex-none">{{ p.botName }}</span>
-                <span class="text-[12px] text-ink-2 truncate">请求权限：{{ p.title }}</span>
-                <span v-if="p.detail" class="text-[11px] font-mono text-ink-3 truncate max-w-[200px]">{{ p.detail }}</span>
-              </div>
-              <div class="flex items-center gap-1.5 flex-none">
-                <button
-                  v-if="!permissionOptions(p).length && p.itemId"
-                  type="button"
-                  class="h-6 px-2.5 rounded-[6px] border border-solid border-line-strong bg-transparent text-[11.5px] text-ink-2 cursor-pointer"
-                  @click="loadPermissionDetail(p)"
-                >加载权限详情</button>
-                <template v-for="opt in permissionOptions(p)" :key="opt.optionId">
-                <button
-                  type="button"
-                  class="h-6 px-2.5 rounded-[6px] border border-solid text-[11.5px] cursor-pointer transition-colors"
-                  :class="
-                    opt.kind.includes('allow')
-                      ? 'border-ink-solid bg-ink-solid text-ink-inv hover:opacity-90'
-                      : 'border-line-strong bg-transparent text-ink-2 hover:bg-hover hover:text-ink'
-                  "
-                  @click="onRespondPerm(p, opt.optionId)"
-                >
-                  {{ opt.name }}
-                </button>
-                </template>
-                <button
-                  type="button"
-                  class="h-6 px-2 rounded-[6px] border border-solid border-line bg-transparent text-[11.5px] text-ink-3 cursor-pointer hover:bg-err-soft hover:text-err"
-                  @click="onRespondPerm(p, '')"
-                >
-                  拒绝
-                </button>
-              </div>
-            </div>
-          </div>
-
           <!-- @ Mention Autocomplete Popup (solid opaque surface) -->
           <div
             v-if="mentionOpen && filteredMentionTargets.length > 0"
@@ -2608,11 +2655,58 @@ async function confirmDelete() {
             </button>
           </div>
 
-          <!-- Two-Layer Deck Wrapper (matching Chat Composer.vue) -->
+          <!-- Layer 0: Back-Deck Peeking Cards (matching Chat Composer.vue) -->
+          <div v-if="backDeckCards.length" class="flex flex-col items-center relative z-1 -mb-[10px]">
+            <button
+              v-for="(kind, idx) in backDeckCards"
+              :key="kind"
+              type="button"
+              class="group/peek flex items-center gap-2 h-[38px] px-[14px] pb-2 border border-solid border-b-0 rounded-t-[14px] glass text-ink-2 text-[12px] cursor-pointer transition-all duration-200 ease-xc hover:-translate-y-[2px] hover:text-ink"
+              :class="[
+                backDeckPosClass(idx),
+                kind === 'permission' || kind === 'dispatch'
+                  ? 'border-[color-mix(in_srgb,var(--warn)_36%,var(--border-strong))] bg-[color-mix(in_srgb,var(--warn-soft)_45%,var(--surface-2))] hover:bg-[color-mix(in_srgb,var(--warn-soft)_65%,var(--surface))]'
+                  : 'border-line-strong bg-surface-2 hover:bg-surface',
+              ]"
+              @click="selectDeck(kind)"
+            >
+              <template v-if="kind === 'permission' && currentPerm">
+                <span class="w-[6px] h-[6px] rounded-full flex-none bg-warn animate-xc-pulse-fast" />
+                <span class="fw-560 text-ink flex-none">权限请求{{ pendingPerms.length > 1 ? ` (${pendingPerms.length})` : '' }}</span>
+                <span class="flex-1 min-w-0 text-left text-ink-2 truncate">@{{ currentPerm.botName }} · {{ currentPerm.title }}</span>
+                <span class="text-[11px] text-ink-3 flex-none px-[6px] py-[1px] rounded-[5px] bg-hover transition-colors duration-140 group-hover/peek:text-ink group-hover/peek:bg-active">切换</span>
+              </template>
+              <template v-else-if="kind === 'dispatch' && currentDispatch">
+                <span class="w-[6px] h-[6px] rounded-full flex-none bg-warn animate-xc-pulse-fast" />
+                <span class="fw-560 text-ink flex-none">派发审批 ({{ pendingDispatchTotal }})</span>
+                <span class="flex-1 min-w-0 text-left text-ink-2 truncate">{{ dispatchSummaryText }}</span>
+                <span class="text-[11px] text-ink-3 flex-none px-[6px] py-[1px] rounded-[5px] bg-hover transition-colors duration-140 group-hover/peek:text-ink group-hover/peek:bg-active">切换</span>
+              </template>
+              <template v-else-if="kind === 'queue' && queuedTasks.length">
+                <span class="w-[6px] h-[6px] rounded-full flex-none bg-ink-solid opacity-70" />
+                <span class="fw-560 text-ink flex-none">排队中 ({{ queuedTasks.length }})</span>
+                <span class="flex-1 min-w-0 text-left text-ink-2 truncate">@{{ queuedTasks[0].botName }} · {{ queuedTasks[0].preview }}</span>
+                <span class="text-[11px] text-ink-3 flex-none px-[6px] py-[1px] rounded-[5px] bg-hover transition-colors duration-140 group-hover/peek:text-ink group-hover/peek:bg-active">切换</span>
+              </template>
+              <template v-else-if="kind === 'files' && attachedFiles.length">
+                <span class="w-[6px] h-[6px] rounded-full flex-none bg-ink-solid opacity-70" />
+                <span class="fw-560 text-ink flex-none">附件 ({{ attachedFiles.length }})</span>
+                <span class="flex-1 min-w-0 text-left text-ink-2 truncate">{{ filesSummary }}</span>
+                <span class="text-[11px] text-ink-3 flex-none px-[6px] py-[1px] rounded-[5px] bg-hover transition-colors duration-140 group-hover/peek:text-ink group-hover/peek:bg-active">切换</span>
+              </template>
+            </button>
+          </div>
+
+          <!-- Layer 1: Unified Deck + Sender Glass Shell (matching Chat Composer.vue) -->
           <div
             class="relative z-2 rounded-[20px] transition-shadow duration-160"
             :class="[
-              attachedFiles.length > 0 ? 'border border-solid border-line-strong bg-surface-2 glass shadow-composer' : '',
+              effectiveDeck !== null ? 'border border-solid glass shadow-composer' : '',
+              effectiveDeck === 'permission' || effectiveDeck === 'dispatch'
+                ? 'border-[color-mix(in_srgb,var(--warn)_38%,var(--border-strong))] bg-[color-mix(in_srgb,var(--warn-soft)_32%,var(--surface-2))]'
+                : effectiveDeck !== null
+                  ? 'border-line-strong bg-surface-2'
+                  : '',
               draggingFiles ? 'ring-2 ring-inset ring-[color-mix(in_srgb,var(--ink)_36%,transparent)]' : '',
             ]"
             @dragenter.prevent="onDragEnter"
@@ -2620,8 +2714,183 @@ async function confirmDelete() {
             @dragleave="onDragLeave"
             @drop.prevent="onDropFiles"
           >
-            <!-- Layer 1: Attached Files / Images Tray -->
-            <div v-if="attachedFiles.length > 0" class="flex items-center gap-[14px] px-4 py-3 bg-transparent">
+            <!-- Active Front Card: Permission Approval -->
+            <div v-if="effectiveDeck === 'permission' && currentPerm" class="px-[14px] py-[11px]">
+              <div class="flex items-center gap-[10px] min-w-0 flex-wrap sm:flex-nowrap">
+                <span class="w-7 h-7 rounded-[8px] inline-grid place-items-center flex-none bg-[color-mix(in_srgb,var(--warn)_15%,transparent)] text-warn" aria-hidden="true">
+                  <Icon icon="lucide:shield-alert" :width="15" :height="15" />
+                </span>
+                <div
+                  class="flex-1 min-w-0"
+                  :class="currentPerm.runId ? 'cursor-pointer' : ''"
+                  @click="currentPerm.runId && scrollToItemStart(currentPerm.runId, true, true)"
+                >
+                  <div class="flex items-center gap-[6px] min-w-0">
+                    <span class="inline-flex items-center gap-1 h-[19px] pl-[3px] pr-[6px] rounded-[6px] bg-surface-strong/80 border border-solid border-line text-[11px] fw-560 text-ink flex-none">
+                      <BotAvatar :avatar="botAvatarOf(currentPerm.botId)" :name="currentPerm.botName" :size="14" state="notifying" :halo="false" />
+                      <span>{{ currentPerm.botName }}</span>
+                    </span>
+                    <span class="text-[13px] fw-580 text-ink truncate">{{ currentPerm.title }}</span>
+                    <span v-if="pendingPerms.length > 1" class="text-[10.5px] leading-4 px-[5px] rounded-[5px] bg-[color-mix(in_srgb,var(--warn)_18%,transparent)] text-warn flex-none font-mono">1 / {{ pendingPerms.length }}</span>
+                  </div>
+                  <div v-if="currentPerm.detail" class="text-[11px] text-ink-3 mt-[2px] truncate font-mono" :title="currentPerm.detail">
+                    {{ currentPerm.detail }}
+                  </div>
+                </div>
+                <div class="inline-flex items-center gap-[6px] flex-none flex-wrap">
+                  <button
+                    v-if="!permissionOptions(currentPerm).length && currentPerm.itemId"
+                    type="button"
+                    class="h-[27px] px-[11px] rounded-[8px] text-[12px] fw-540 cursor-pointer border border-solid border-line-strong bg-surface-strong text-ink-2 whitespace-nowrap transition-all duration-140 hover:bg-hover hover:text-ink"
+                    @click="loadPermissionDetail(currentPerm)"
+                  >
+                    加载权限详情
+                  </button>
+                  <button
+                    v-for="o in permRejects"
+                    :key="o.optionId"
+                    type="button"
+                    class="h-[27px] px-[11px] rounded-[8px] text-[12px] fw-540 cursor-pointer border border-solid border-line-strong bg-surface-strong text-ink-2 whitespace-nowrap transition-all duration-140 hover:text-err hover:border-[color-mix(in_srgb,var(--err)_35%,var(--border-strong))] hover:bg-err-soft"
+                    @click="onRespondPerm(currentPerm, o.optionId)"
+                  >
+                    {{ permOptionLabel(o) }}
+                  </button>
+                  <button
+                    v-if="permRejects.length === 0"
+                    type="button"
+                    class="h-[27px] px-[11px] rounded-[8px] text-[12px] fw-540 cursor-pointer border border-solid border-line-strong bg-surface-strong text-ink-2 whitespace-nowrap transition-all duration-140 hover:text-err hover:border-[color-mix(in_srgb,var(--err)_35%,var(--border-strong))] hover:bg-err-soft"
+                    @click="onRespondPerm(currentPerm, '')"
+                  >
+                    拒绝
+                  </button>
+                  <button
+                    v-for="o in permAllows"
+                    :key="o.optionId"
+                    type="button"
+                    class="h-[27px] px-[11px] rounded-[8px] text-[12px] fw-540 cursor-pointer border border-solid whitespace-nowrap transition-all duration-140"
+                    :class="
+                      o.kind === 'allow_always'
+                        ? 'border-line-strong bg-surface-strong text-ink hover:bg-hover hover:border-[color-mix(in_srgb,var(--ink)_28%,var(--border-strong))]'
+                        : 'bg-ink-solid border-ink-solid text-ink-inv hover:opacity-88'
+                    "
+                    @click="onRespondPerm(currentPerm, o.optionId)"
+                  >
+                    {{ permOptionLabel(o) }}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Active Front Card: Dispatch Approval -->
+            <div v-else-if="effectiveDeck === 'dispatch' && currentDispatch" class="px-[14px] py-[11px]">
+              <div class="flex items-center gap-[10px] min-w-0 flex-wrap sm:flex-nowrap">
+                <span class="w-7 h-7 rounded-[8px] inline-grid place-items-center flex-none bg-[color-mix(in_srgb,var(--warn)_15%,transparent)] text-warn" aria-hidden="true">
+                  <Icon icon="lucide:git-branch-plus" :width="15" :height="15" />
+                </span>
+                <div class="flex-1 min-w-0">
+                  <div class="flex items-center gap-[6px] min-w-0">
+                    <span class="inline-flex items-center gap-1 h-[19px] pl-[3px] pr-[6px] rounded-[6px] bg-surface-strong/80 border border-solid border-line text-[11px] fw-560 text-ink flex-none">
+                      <BotAvatar :avatar="botAvatarOf(currentDispatch.leaderBotId)" :name="currentDispatch.leaderName" :size="14" state="notifying" :halo="false" />
+                      <span>{{ currentDispatch.leaderName }}</span>
+                    </span>
+                    <span class="text-[13px] fw-580 text-ink truncate">提议派发 {{ currentDispatch.entries.length }} 项任务</span>
+                    <span class="text-[10.5px] leading-4 px-[5px] rounded-[5px] bg-[color-mix(in_srgb,var(--warn)_18%,transparent)] text-warn flex-none font-mono">
+                      已选 {{ currentDispatchSelectedIds.length }}/{{ currentDispatch.entries.length }}
+                    </span>
+                    <span v-if="pendingDispatches.length > 1" class="text-[10.5px] leading-4 px-[5px] rounded-[5px] bg-hover text-ink-3 flex-none font-mono">
+                      1 / {{ pendingDispatches.length }}
+                    </span>
+                  </div>
+                </div>
+                <div class="inline-flex items-center gap-[6px] flex-none flex-wrap">
+                  <button
+                    type="button"
+                    class="h-[27px] px-[11px] rounded-[8px] text-[12px] fw-540 cursor-pointer border border-solid border-line-strong bg-surface-strong text-ink-2 whitespace-nowrap transition-all duration-140 hover:text-err hover:border-[color-mix(in_srgb,var(--err)_35%,var(--border-strong))] hover:bg-err-soft disabled:opacity-45"
+                    :disabled="dispatchBusyId === currentDispatch.id"
+                    @click="onRejectDispatch(currentDispatch.id, false)"
+                  >
+                    驳回
+                  </button>
+                  <button
+                    v-if="hasDraftContent"
+                    type="button"
+                    class="h-[27px] px-[11px] rounded-[8px] text-[12px] fw-540 cursor-pointer border border-solid border-[color-mix(in_srgb,var(--warn)_42%,var(--border-strong))] bg-warn-soft text-warn whitespace-nowrap transition-all duration-140 hover:opacity-88 disabled:opacity-45"
+                    :disabled="dispatchBusyId === currentDispatch.id"
+                    @click="onRejectDispatch(currentDispatch.id, true)"
+                  >
+                    驳回并按下方意见重做
+                  </button>
+                  <button
+                    type="button"
+                    class="h-[27px] px-[11px] rounded-[8px] text-[12px] fw-540 cursor-pointer border border-solid border-ink-solid bg-ink-solid text-ink-inv whitespace-nowrap transition-all duration-140 hover:not-disabled:opacity-88 disabled:opacity-45 disabled:cursor-not-allowed"
+                    :disabled="dispatchBusyId === currentDispatch.id || currentDispatchSelectedIds.length === 0"
+                    @click="onApproveDispatch(currentDispatch.id, currentDispatch.entries)"
+                  >
+                    批准执行
+                  </button>
+                </div>
+              </div>
+
+              <div class="mt-2.5 flex flex-col gap-1.5 max-h-[156px] overflow-y-auto pr-0.5">
+                <label
+                  v-for="entry in currentDispatch.entries"
+                  :key="entry.runId"
+                  class="flex items-center gap-2 px-2.5 py-[6px] rounded-[9px] border border-solid border-line/85 bg-surface-strong/75 cursor-pointer transition-colors duration-140 hover:border-line-strong hover:bg-surface-strong"
+                >
+                  <Checkbox
+                    :checked="dispatchSelectedMap[currentDispatch.id]?.[entry.runId] !== false"
+                    @change="(e) => toggleDispatchEntry(currentDispatch.id, entry.runId, Boolean(e.target.checked))"
+                  />
+                  <BotAvatar :avatar="botAvatarOf(entry.botId)" :name="entry.botName" :size="18" :halo="false" />
+                  <span class="text-[12px] fw-580 text-ink flex-none">@{{ entry.botName }}</span>
+                  <span class="text-[12px] text-ink-2 truncate min-w-0 flex-1" :title="entry.task">{{ entry.task }}</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- Active Front Card: Queued Tasks -->
+            <div v-else-if="effectiveDeck === 'queue' && queuedTasks.length" class="px-3 py-2">
+              <div class="w-full flex flex-col gap-1 max-h-[124px] overflow-y-auto">
+                <div
+                  v-for="(qt, qi) in queuedTasks"
+                  :key="`${qt.botId}:${qt.runId}`"
+                  class="flex items-center gap-2 min-h-[28px] py-[2px] pl-[6px] pr-1 rounded-[7px] transition-colors duration-140 ease-xc hover:bg-hover"
+                >
+                  <span class="w-[17px] h-[17px] rounded-[5px] bg-hover border border-solid border-line text-ink-3 text-[10.5px] inline-grid place-items-center flex-none font-mono">{{ qi + 1 }}</span>
+                  <BotAvatar :avatar="botAvatarOf(qt.botId)" :name="qt.botName" :size="16" :halo="false" />
+                  <span class="text-[12px] fw-560 text-ink flex-none">@{{ qt.botName }}</span>
+                  <span class="text-[10.5px] leading-[16px] px-1.5 rounded-[4px] bg-hover text-ink-3 flex-none">
+                    {{ queueSourceLabel(qt.source, qt.dispatchedBy) }}
+                  </span>
+                  <span class="flex-1 min-w-0 text-[12px] text-ink-2 truncate" :title="qt.preview">{{ qt.preview }}</span>
+                  <div class="inline-flex items-center gap-[2px] flex-none">
+                    <Tooltip title="打断该成员当前任务，立即执行此项" :mouse-enter-delay="0.25">
+                      <button
+                        type="button"
+                        class="w-[22px] h-[22px] border-0 p-0 rounded-[6px] bg-transparent text-ink-2 inline-grid place-items-center cursor-pointer transition-colors duration-140 hover:bg-ink-solid hover:text-ink-inv"
+                        aria-label="插队"
+                        @click.stop="onSteerQueued(qt.botId, qt.runId)"
+                      >
+                        <Icon icon="lucide:corner-down-left" :width="12.5" :height="12.5" />
+                      </button>
+                    </Tooltip>
+                    <Tooltip title="取消此排队任务" :mouse-enter-delay="0.25">
+                      <button
+                        type="button"
+                        class="w-[22px] h-[22px] border-0 p-0 rounded-[6px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors duration-140 hover:bg-err-soft hover:text-err"
+                        aria-label="取消"
+                        @click.stop="onCancelQueued(qt.botId, qt.runId)"
+                      >
+                        <Icon icon="lucide:x" :width="12.5" :height="12.5" />
+                      </button>
+                    </Tooltip>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Active Front Card: Attached Files / Images Tray -->
+            <div v-else-if="effectiveDeck === 'files' && attachedFiles.length > 0" class="flex items-center gap-[14px] px-4 py-3 bg-transparent">
               <div
                 class="xc-mini-cards-group flex items-center gap-[10px]"
                 :class="{ 'is-stacked': attachedFiles.length > 1 }"
@@ -2683,7 +2952,7 @@ async function confirmDelete() {
             <!-- Layer 2: Main Sender Card -->
             <div
               class="relative z-2 border border-solid border-line-strong glass rounded-[18px] transition-all duration-180 ease-xc overflow-hidden focus-within:bg-surface-strong focus-within:border-[color-mix(in_srgb,var(--ink)_28%,var(--border-strong))] focus-within:shadow-[var(--shadow-composer),0_0_0_3px_var(--accent-soft)]"
-              :class="attachedFiles.length > 0 ? 'mx-[-1px] mb-[-1px] bg-surface-strong shadow-[0_-2px_12px_rgba(0,0,0,0.1),var(--glass-rim)]' : 'bg-surface shadow-composer'"
+              :class="effectiveDeck !== null ? 'mx-[-1px] mb-[-1px] bg-surface-strong shadow-[0_-2px_12px_rgba(0,0,0,0.1),var(--glass-rim)]' : 'bg-surface shadow-composer'"
               @keydown.capture="onComposerKeydownCapture"
               @keyup="onComposerSelectionChange"
               @mouseup="onComposerSelectionChange()"
@@ -2854,6 +3123,117 @@ async function confirmDelete() {
   background: var(--mention-hover);
 }
 
+.xc-member-strip {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.xc-member-strip::-webkit-scrollbar {
+  display: none;
+}
+.xc-member-strip-fade-l {
+  mask-image: linear-gradient(to right, transparent 0, #000 28px, #000 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 28px, #000 100%);
+}
+.xc-member-strip-fade-r {
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 28px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 28px), transparent 100%);
+}
+.xc-member-strip-fade-both {
+  mask-image: linear-gradient(to right, transparent 0, #000 28px, #000 calc(100% - 28px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 28px, #000 calc(100% - 28px), transparent 100%);
+}
+
+/* 运行中的 bot：头像右下角的高保真绿色呼吸灯（常亮镂空描边 + 微高光核心 + 单向柔和脉冲波） */
+.xc-live-dot {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: radial-gradient(
+    circle at 35% 30%,
+    color-mix(in srgb, #ffffff 36%, var(--ok)),
+    var(--ok) 68%
+  );
+  box-shadow: 0 0 0 2px var(--bg);
+  pointer-events: none;
+}
+.xc-live-dot::before {
+  content: "";
+  position: absolute;
+  inset: -1.5px;
+  border-radius: 999px;
+  background: var(--ok);
+  filter: blur(2.5px);
+  opacity: 0.22;
+  animation: xc-live-glow 2.4s ease-in-out infinite;
+}
+.xc-live-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  border: 1.5px solid var(--ok);
+  opacity: 0;
+  transform: scale(1);
+  animation: xc-live-ripple 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+.xc-live-dot-sm {
+  right: -1px;
+  bottom: -1px;
+  width: 6.5px;
+  height: 6.5px;
+  box-shadow: 0 0 0 1.5px var(--bg);
+}
+.xc-live-dot-sm::after {
+  border-width: 1.25px;
+  animation-name: xc-live-ripple-sm;
+}
+
+@keyframes xc-live-glow {
+  0%,
+  100% {
+    opacity: 0.16;
+    transform: scale(0.95);
+  }
+  45% {
+    opacity: 0.44;
+    transform: scale(1.18);
+  }
+}
+
+@keyframes xc-live-ripple {
+  0% {
+    opacity: 0.62;
+    transform: scale(1);
+  }
+  68% {
+    opacity: 0;
+    transform: scale(2.35);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.35);
+  }
+}
+
+@keyframes xc-live-ripple-sm {
+  0% {
+    opacity: 0.58;
+    transform: scale(1);
+  }
+  68% {
+    opacity: 0;
+    transform: scale(2.05);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.05);
+  }
+}
+
 .xc-skel-bar {
   display: block;
   background: linear-gradient(
@@ -2876,8 +3256,13 @@ async function confirmDelete() {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .xc-live-dot::before,
+  .xc-live-dot::after,
   .xc-skel-bar {
     animation: none;
+  }
+  .xc-live-dot::after {
+    opacity: 0;
   }
 }
 </style>
