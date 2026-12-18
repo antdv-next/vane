@@ -2,9 +2,9 @@ import { defineConfig } from "mygo-cli";
 import pkg from "./package.json" with { type: "json" };
 
 export default defineConfig({
-  name: "x-chat",
-  slug: "x-chat",
-  identifier: "com.antdvnext.xchat",
+  name: "Vane",
+  slug: "vane",
+  identifier: "com.antdvnext.vane",
   version: pkg.version,
   copyright: "© 2026 Antdv Next Team",
   license: "MIT",

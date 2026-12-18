@@ -290,7 +290,7 @@ onBeforeUnmount(() => {
                       <SafetyCertificateOutlined class="text-[18px]" />
                     </div>
                     <div>
-                      <div class="text-[15px] font-semibold text-ink">x-chat 多机工作台</div>
+                      <div class="text-[15px] font-semibold text-ink">Vane 多机工作台</div>
                       <div class="text-[12px] text-ink-3">端到端加密（X25519 + AES-256-GCM），零中心服务器</div>
                     </div>
                   </div>

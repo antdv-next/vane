@@ -1,6 +1,6 @@
 {
-  "name": "x-chat 远程工作台",
-  "short_name": "x-chat",
+  "name": "Vane 远程工作台",
+  "short_name": "Vane",
   "description": "Zero-server E2EE remote control workbench for your coding agents.",
   "start_url": "./",
   "display": "standalone",

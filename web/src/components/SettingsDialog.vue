@@ -991,7 +991,7 @@ const activeNav = computed(() => {
         </nav>
 
         <div class="hidden md:flex pt-2.5 mt-2 border-0 border-t border-solid border-line px-2 flex-col gap-0.5">
-          <div class="text-[11px] font-mono text-ink-3 truncate">x-chat {{ store.boot?.version || "" }}</div>
+          <div class="text-[11px] font-mono text-ink-3 truncate">Vane {{ store.boot?.version || "" }}</div>
         </div>
       </aside>
 
@@ -1873,9 +1873,9 @@ const activeNav = computed(() => {
           <!-- About -->
           <div v-else-if="tab === 'about'" class="flex flex-col gap-4">
             <div class="rounded-[12px] border border-solid border-line bg-hover px-4 py-3.5 flex items-center gap-3.5">
-              <img :src="appLogo" alt="x-chat" class="w-11 h-11 rounded-[12px] flex-none shadow-card" />
+              <img :src="appLogo" alt="Vane" class="w-11 h-11 rounded-[12px] flex-none shadow-card" />
               <div class="min-w-0 flex-1">
-                <div class="text-[14px] fw-600 text-ink leading-tight">x-chat</div>
+                <div class="text-[14px] fw-600 text-ink leading-tight">Vane</div>
                 <div class="text-[11.5px] text-ink-3 mt-[3px] font-mono">v{{ store.boot?.version || "—" }}</div>
               </div>
             </div>

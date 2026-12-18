@@ -22,11 +22,11 @@
       document.documentElement.lang = lang;
     })();
   </script>
-  <title>Antdv Next X-Chat — Every coding agent. Shipping in plain sight.</title>
+  <title>Vane — Every coding agent. Shipping in plain sight.</title>
   <meta name="description" content="Bring Claude Code, Codex and any local ACP agent into one workbench — thoughts, tool calls and line-level diffs laid bare, with you on the trigger.">
   <meta name="theme-color" content="#090a0d">
   <meta name="color-scheme" content="dark">
-  <meta property="og:title" content="Antdv Next X-Chat">
+  <meta property="og:title" content="Vane">
   <meta property="og:description" content="Every coding agent. Shipping in plain sight.">
   <meta property="og:type" content="website">
   <meta property="og:image" content="assets/hero-real.webp">
@@ -44,6 +44,7 @@
   <!-- Icon sprite -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <defs>
+      <symbol id="vane-mark" viewBox="0 0 1024 1024"><path fill="currentColor" stroke="none" fill-rule="evenodd" d="M 209.7 307.5 C 230.8 319.7 249.3 342.9 259.8 364.7 C 269.4 385.5 278.5 406.5 289.6 426.7 C 296.1 443.4 304.5 459.3 314.6 474.4 C 326.3 489.4 341.2 500.2 356.4 509.0 C 492.7 569.6 568.1 379.4 699.8 393.3 C 692.0 396.6 682.4 395.6 674.8 399.3 C 574.6 419.6 520.0 549.9 411.2 549.6 C 400.3 550.5 386.5 548.5 375.5 546.0 C 361.7 541.7 348.9 534.8 336.1 528.1 C 377.5 610.4 411.8 748.3 535.3 733.2 C 547.4 729.7 560.0 727.5 571.0 721.3 C 588.9 713.7 604.2 699.8 618.7 684.3 C 631.9 667.0 641.7 648.4 650.9 629.5 C 662.4 607.8 672.9 585.6 684.3 563.9 C 653.4 605.7 623.2 676.5 560.3 674.8 C 551.4 671.7 542.4 668.9 535.3 661.7 C 527.6 657.4 523.0 648.9 517.4 642.6 C 510.8 633.6 506.3 623.8 501.9 614.0 C 495.2 601.9 490.1 589.2 484.0 577.0 C 484.1 573.2 489.5 575.1 491.1 572.2 C 557.3 551.7 603.7 483.6 681.9 492.3 C 692.8 495.6 704.3 497.2 714.1 503.1 C 715.9 503.8 716.4 501.3 717.7 500.7 C 749.2 435.8 784.9 372.7 815.5 307.5 C 733.5 307.4 647.9 299.0 587.7 351.6 C 577.6 358.1 568.3 366.6 559.1 375.5 C 545.7 386.1 533.8 400.4 520.9 412.4 C 508.9 424.7 496.2 435.3 484.0 447.0 C 469.2 458.2 454.2 468.9 437.5 475.6 C 415.5 436.0 401.8 393.0 375.5 355.2 C 349.8 324.1 315.0 308.8 275.3 308.7 C 267.5 306.0 257.7 308.2 249.1 307.5 C 235.9 307.5 222.8 307.5 209.7 307.5 Z"/></symbol>
       <symbol id="i-github" viewBox="0 0 24 24"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></symbol>
       <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol>
       <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
@@ -96,9 +97,9 @@
   <!-- ───────────────────────── Header ───────────────────────── -->
   <header class="nav">
     <div class="nav-inner rail-width">
-      <a class="brand" href="#top" aria-label="Antdv Next X-Chat">
-        <img src="assets/logo.svg" width="24" height="24" alt="">
-        <span>X-Chat</span>
+      <a class="brand" href="#top" aria-label="Vane">
+        <span class="brand-tile" aria-hidden="true"><svg viewBox="0 0 1024 1024"><use href="#vane-mark"/></svg></span>
+        <span>Vane</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
         <a href="#agents" data-nav="agents"><span data-l="en">Agents</span><span data-l="zh">Agents</span></a>
@@ -152,8 +153,15 @@
         <canvas class="hero-shader" id="hero-shader" aria-hidden="true"></canvas>
 
         <div class="hero-brand-eyebrow">
-          <img src="assets/logo.svg" width="22" height="22" alt="">
-          <span>Antdv Next <b>X-Chat</b></span>
+          <span class="brand-tile brand-tile-hero" aria-hidden="true"><svg viewBox="0 0 1024 1024"><use href="#vane-mark"/></svg></span>
+          <span><b>Vane</b></span>
+          <span class="hero-brand-sep" aria-hidden="true"></span>
+          <div class="logo-swatches" role="group" aria-label="Logo color preview">
+            <button type="button" class="swatch is-active" data-tint="#ffffff" style="--s:#ffffff" title="Chalk White" aria-label="White" aria-pressed="true"></button>
+            <button type="button" class="swatch" data-tint="#60a5fa" style="--s:#60a5fa" title="Cobalt Ice" aria-label="Cobalt" aria-pressed="false"></button>
+            <button type="button" class="swatch" data-tint="#34d399" style="--s:#34d399" title="Emerald" aria-label="Emerald" aria-pressed="false"></button>
+            <button type="button" class="swatch" data-tint="#fb7185" style="--s:#fb7185" title="Coral" aria-label="Coral" aria-pressed="false"></button>
+          </div>
         </div>
 
         <h1 class="display">
@@ -198,15 +206,15 @@
         <div class="app-shell hero-shell">
           <div class="app-chrome" aria-hidden="true">
             <span class="dots"><i></i><i></i><i></i></span>
-            <span class="app-chrome-title">Antdv Next X-Chat</span>
-            <span class="app-chrome-badge">v0.0.20 · REAL CAPTURE</span>
+            <span class="app-chrome-title">Vane</span>
+            <span class="app-chrome-badge">VANE · REAL CAPTURE</span>
           </div>
           <img id="hero-shot" class="hero-img"
                src="assets/hero-real.webp"
                width="2720" height="1700" fetchpriority="high" decoding="async"
-               data-alt-en="Real capture of X-Chat v0.0.20: project sidebar with multiple ACP agents, execution plan, structured operation chain, and worktree composer"
-               data-alt-zh="X-Chat v0.0.20 实机界面：多 Agent 工作目录侧栏、执行计划、结构化操作链与 Worktree 输入栏"
-               alt="Real capture of X-Chat v0.0.20 desktop workbench">
+               data-alt-en="Real capture of Vane: project sidebar with multiple ACP agents, execution plan, structured operation chain, and worktree composer"
+               data-alt-zh="Vane 实机界面：多 Agent 工作目录侧栏、执行计划、结构化操作链与 Worktree 输入栏"
+               alt="Real capture of Vane desktop workbench">
         </div>
       </div>
     </section>
@@ -344,8 +352,8 @@
         </ol>
 
         <div class="demo-canvas">
-          <!-- Faithful replica of real X-Chat v0.0.19 conversation pane -->
-          <figure class="xc-win" id="demo-window" aria-label="Interactive replay of an X-Chat agent turn">
+          <!-- Faithful replica of real Vane conversation pane -->
+          <figure class="xc-win" id="demo-window" aria-label="Interactive replay of a Vane agent turn">
             <div class="xc-bar">
               <span class="xc-title">
                 <span data-l="en">Fix duplicate charges under retry</span><span data-l="zh">高并发重试偶发重复扣款排查</span>
@@ -525,7 +533,7 @@
 
               <div class="xc-statusline" aria-hidden="true">
                 <span><svg class="i i-xs"><use href="#i-shield"/></svg><span data-l="en">Ask every time</span><span data-l="zh">每次确认</span></span>
-                <span><svg class="i i-xs"><use href="#i-folder"/></svg>x-chat</span>
+                <span><svg class="i i-xs"><use href="#i-folder"/></svg>vane</span>
                 <span class="xc-wt"><svg class="i i-xs"><use href="#i-branch"/></svg>Worktree · fix/idempotency-lock</span>
               </div>
             </div>
@@ -745,26 +753,26 @@
         <div class="gallery-stage">
           <div class="shot" role="tabpanel" id="panel-trace" aria-labelledby="tab-trace">
             <img src="assets/trace-diff-real.webp" width="2720" height="1700" loading="lazy" decoding="async"
-                 data-alt-en="Real capture of X-Chat v0.0.20 inline line-by-line code diff inside the operation chain"
-                 data-alt-zh="X-Chat v0.0.20 实机界面：操作链中展开的行级红绿代码 Diff 快照"
+                 data-alt-en="Real capture of Vane inline line-by-line code diff inside the operation chain"
+                 data-alt-zh="Vane 实机界面：操作链中展开的行级红绿代码 Diff 快照"
                  alt="Inline code diff inside the operation chain">
           </div>
           <div class="shot" role="tabpanel" id="panel-picker" aria-labelledby="tab-picker" hidden>
             <img src="assets/agent-picker-real.webp" width="2720" height="1700" loading="lazy" decoding="async"
-                 data-alt-en="Real capture of X-Chat v0.0.20 Agent and Model Picker with official provider icon rail"
-                 data-alt-zh="X-Chat v0.0.20 实机界面：左侧 Agent 图标导轨与右侧模型列表选择器"
+                 data-alt-en="Real capture of Vane Agent and Model Picker with official provider icon rail"
+                 data-alt-zh="Vane 实机界面：左侧 Agent 图标导轨与右侧模型列表选择器"
                  alt="Agent and model picker">
           </div>
           <div class="shot" role="tabpanel" id="panel-perm" aria-labelledby="tab-perm" hidden>
             <img src="assets/permission-real.webp" width="2720" height="1700" loading="lazy" decoding="async"
-                 data-alt-en="Real capture of X-Chat v0.0.20 unified amber permission approval deck wrapping the bottom composer"
-                 data-alt-zh="X-Chat v0.0.20 实机界面：与底部输入框一体化贴合的琥珀色工具权限审批条"
+                 data-alt-en="Real capture of Vane unified amber permission approval deck wrapping the bottom composer"
+                 data-alt-zh="Vane 实机界面：与底部输入框一体化贴合的琥珀色工具权限审批条"
                  alt="Permission approval deck above the composer">
           </div>
           <div class="shot" role="tabpanel" id="panel-workspace" aria-labelledby="tab-workspace" hidden>
             <img src="assets/workspace-real.webp" width="2720" height="1700" loading="lazy" decoding="async"
-                 data-alt-en="Real capture of X-Chat v0.0.20 three-column layout with sidebar, conversation, and CodeMirror 6 editor"
-                 data-alt-zh="X-Chat v0.0.20 实机界面：工作目录侧栏、对话区与 CodeMirror 6 代码工作区三栏并排"
+                 data-alt-en="Real capture of Vane three-column layout with sidebar, conversation, and CodeMirror 6 editor"
+                 data-alt-zh="Vane 实机界面：工作目录侧栏、对话区与 CodeMirror 6 代码工作区三栏并排"
                  alt="Integrated workspace with CodeMirror 6 editor">
           </div>
         </div>
@@ -774,7 +782,7 @@
             <span data-l="en">Line-by-line additions and deletions expanded inline inside the operation chain.</span>
             <span data-l="zh">操作链内直接展开行级红绿代码 Diff，每次改动一眼可审。</span>
           </p>
-          <span class="gallery-badge">X-CHAT v0.0.20 · REAL CAPTURE</span>
+          <span class="gallery-badge">VANE · REAL CAPTURE</span>
         </div>
       </div>
     </section>
@@ -931,8 +939,8 @@ pnpm serve   <span class="c"># browser UI on :4311</span></code></pre>
   <footer class="footer">
     <div class="rail-width footer-inner">
       <div class="brand brand-sm">
-        <img src="assets/logo.svg" width="18" height="18" alt="" loading="lazy">
-        <span>Antdv Next X-Chat</span>
+        <span class="brand-tile brand-tile-sm" aria-hidden="true"><svg viewBox="0 0 1024 1024"><use href="#vane-mark"/></svg></span>
+        <span>Vane</span>
       </div>
       <nav class="footer-links" aria-label="Footer">
         <a href="./app/"><span data-l="en">Web Console</span><span data-l="zh">远程工作台</span></a>

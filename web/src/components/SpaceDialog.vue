@@ -8,7 +8,7 @@ import {
 } from "@antdv-next/icons";
 import { Icon } from "@iconify/vue";
 import { Button, Input, Modal, Popover, Select, Switch, Tooltip, message } from "antdv-next";
-import { computed, ref, watch } from "vue";
+import { computed, h, ref, watch, type VNode } from "vue";
 import { api, inApp } from "../api";
 import { randomBotAvatar, resolveBotAvatar } from "../botAvatar";
 import {
@@ -34,7 +34,7 @@ import {
 import type { Bot, SpaceFiles, SpaceInput, SpaceMemberOverride } from "../types";
 import BotAvatar from "./BotAvatar.vue";
 import BotAvatarPicker from "./BotAvatarPicker.vue";
-import FolderPicker from "./FolderPicker.vue";
+import ProjectDialog from "./ProjectDialog.vue";
 import SpaceAvatarStack, { type SpaceStackAvatar } from "./SpaceAvatarStack.vue";
 import ProviderIcon from "./ProviderIcon.vue";
 
@@ -583,15 +583,52 @@ function onPickLeaderThought(value: string) {
   leaderThoughtConfigId.value = value ? leaderThoughtOpt.value?.id || "thought_level" : "";
 }
 
-const recentDirs = computed(() => (store.settings?.recentDirs ?? []).filter(Boolean).slice(0, 5));
+const cwdSelectOpen = ref(false);
+
+function normalizeDirPath(p: string): string {
+  const trimmed = p.trim().replace(/\\/g, "/");
+  if (!trimmed) return "";
+  if (trimmed === "/" || /^[a-zA-Z]:\/?$/.test(trimmed)) return trimmed.replace(/\/?$/, "/");
+  return trimmed.replace(/\/+$/, "");
+}
 
 function shortDirName(p: string): string {
-  const norm = p.replace(/\\/g, "/").replace(/\/+$/, "");
-  return norm.split("/").filter(Boolean).pop() || p;
+  const norm = normalizeDirPath(p);
+  return norm.split("/").filter(Boolean).pop() || norm || p;
+}
+
+function displayDirPath(p: string): string {
+  const norm = normalizeDirPath(p);
+  const home = normalizeDirPath(store.boot?.home ?? "");
+  if (home && norm === home) return "~";
+  if (home && norm.startsWith(`${home}/`)) return `~${norm.slice(home.length)}`;
+  return norm;
+}
+
+const projectOptions = computed(() => {
+  const seen = new Set<string>();
+  const list: { value: string; label: string; path: string; displayPath: string }[] = [];
+  for (const raw of [...(store.settings?.recentDirs ?? []), cwd.value]) {
+    const dir = normalizeDirPath(raw ?? "");
+    if (!dir || seen.has(dir)) continue;
+    seen.add(dir);
+    list.push({ value: dir, label: shortDirName(dir), path: dir, displayPath: displayDirPath(dir) });
+  }
+  return list;
+});
+
+function filterProject(input: string, option: { label?: string; path?: string; displayPath?: string }) {
+  const q = input.trim().toLowerCase();
+  if (!q) return true;
+  return Boolean(
+    option.label?.toLowerCase().includes(q) ||
+      option.path?.toLowerCase().includes(q) ||
+      option.displayPath?.toLowerCase().includes(q),
+  );
 }
 
 function onPickCwd(picked: string) {
-  const next = picked.trim();
+  const next = normalizeDirPath(picked);
   cwd.value = next;
   if (!isEdit.value && !name.value.trim() && next) {
     name.value = shortDirName(next);
@@ -606,6 +643,45 @@ function clearCwd() {
   if (leaderMode.value === "agent" && leaderAgentId.value) {
     void probeModels(leaderAgentId.value, "");
   }
+}
+
+function onProjectSelectChange(value: unknown) {
+  const next = typeof value === "string" ? value : "";
+  if (!next) {
+    clearCwd();
+    return;
+  }
+  onPickCwd(next);
+}
+
+function clearProjectFromPopup() {
+  cwdSelectOpen.value = false;
+  clearCwd();
+}
+
+function openProjectDialog() {
+  cwdSelectOpen.value = false;
+  folderOpen.value = true;
+}
+
+function renderProjectPopup(menu: VNode) {
+  const item = (label: string, onClick: () => void) =>
+    h(
+      "button",
+      {
+        type: "button",
+        class: "xc-cwd-popup-item",
+        onMousedown: (e: MouseEvent) => e.preventDefault(),
+        onClick,
+      },
+      label,
+    );
+  return h("div", { class: "xc-cwd-popup" }, [
+    menu,
+    h("div", { class: "xc-cwd-popup-divider" }),
+    item("不使用工作目录", clearProjectFromPopup),
+    item("添加工作目录", openProjectDialog),
+  ]);
 }
 
 async function revealSpaceDir() {
@@ -908,70 +984,57 @@ function submit() {
                   />
                 </div>
 
-                <!-- Optional Bound Working Directory (Project Folder) -->
+                <!-- Optional Bound Working Directory (Project Folder — unified with Chat selector) -->
                 <div class="flex flex-col gap-1.5">
-                  <div class="flex items-center justify-between gap-2">
-                    <label class="text-[12px] fw-580 text-ink">
-                      工作目录
-                      <span class="ml-1 text-[11px] fw-400 text-ink-3">可选 · 绑定后作为工作目录使用</span>
-                    </label>
-                  </div>
-                  <div
-                    class="min-h-[36px] px-2.5 py-1.5 rounded-[9px] border border-solid border-line bg-hover/35 flex items-center gap-2 min-w-0"
-                  >
-                    <FolderOpenOutlined
-                      class="text-[13px] flex-none"
-                      :class="cwd ? 'text-ink-2' : 'text-ink-3'"
-                    />
-                    <span
-                      v-if="cwd"
-                      class="flex-1 min-w-0 font-mono text-[12px] text-ink truncate"
-                      :title="cwd"
+                  <label class="text-[12px] fw-580 text-ink">
+                    工作目录
+                    <span class="ml-1 text-[11px] fw-400 text-ink-3">可选 · 绑定后作为工作目录使用</span>
+                  </label>
+                  <div class="flex items-center gap-1.5 min-w-0" :title="cwd || undefined">
+                    <Select
+                      :value="cwd || undefined"
+                      :open="cwdSelectOpen"
+                      :options="projectOptions"
+                      :filter-option="filterProject"
+                      :list-height="220"
+                      :virtual="false"
+                      :popup-render="renderProjectPopup"
+                      :classes="{ popup: { root: 'xc-cwd-select-popup' } }"
+                      show-search
+                      allow-clear
+                      class="flex-1 min-w-0"
+                      placeholder="默认使用空间独立工作区（与章程、记忆隔离）"
+                      @open-change="(v: boolean) => (cwdSelectOpen = v)"
+                      @change="onProjectSelectChange"
                     >
-                      {{ cwd }}
-                    </span>
-                    <span v-else class="flex-1 min-w-0 text-[12px] text-ink-3 truncate">
-                      默认使用空间独立工作区（与章程、记忆隔离）
-                    </span>
-                    <div class="flex items-center gap-1 flex-none">
-                      <button
-                        type="button"
-                        class="h-[24px] px-2 rounded-[6px] border border-solid border-line bg-modal text-[11.5px] text-ink-2 cursor-pointer transition-colors hover:border-line-strong hover:text-ink"
-                        @click="folderOpen = true"
-                      >
-                        {{ cwd ? "更换" : "绑定目录" }}
-                      </button>
-                      <button
-                        v-if="cwd"
-                        type="button"
-                        class="h-[24px] px-2 rounded-[6px] border border-solid border-transparent bg-transparent text-[11.5px] text-ink-3 cursor-pointer transition-colors hover:bg-hover hover:text-ink"
-                        title="解除工作目录绑定，恢复使用空间独立工作区"
-                        @click="clearCwd"
-                      >
-                        清除
-                      </button>
-                    </div>
-                  </div>
-                  <div v-if="recentDirs.length > 0" class="flex items-center flex-wrap gap-1.5 pt-0.5">
-                    <span class="text-[11px] text-ink-3">最近：</span>
-                    <button
-                      v-for="dir in recentDirs"
-                      :key="dir"
-                      type="button"
-                      class="inline-flex items-center gap-1 h-[22px] max-w-[170px] px-2 rounded-[6px] border border-solid text-[11px] font-mono cursor-pointer transition-colors"
-                      :class="
-                        cwd === dir
-                          ? 'border-line-strong bg-modal text-ink fw-540'
-                          : 'border-line bg-transparent text-ink-3 hover:bg-hover hover:text-ink'
-                      "
-                      :title="dir"
-                      @click="onPickCwd(dir)"
-                    >
-                      <span class="truncate">{{ shortDirName(dir) }}</span>
-                    </button>
+                      <template #prefix>
+                        <FolderOpenOutlined
+                          class="text-[13px] mr-0.5"
+                          :class="cwd ? 'text-ink-2' : 'text-ink-3'"
+                        />
+                      </template>
+                      <template #labelRender="{ value }">
+                        <span class="inline-flex items-center gap-1.5 min-w-0 max-w-full">
+                          <span class="text-[12.5px] fw-520 text-ink flex-none">{{ shortDirName(String(value ?? '')) }}</span>
+                          <span class="text-[11px] font-mono text-ink-3 truncate">{{ displayDirPath(String(value ?? '')) }}</span>
+                        </span>
+                      </template>
+                      <template #optionRender="{ option }">
+                        <div class="flex flex-col min-w-0 leading-[1.35]">
+                          <span class="truncate text-[12px]">{{ option.data.label }}</span>
+                          <span class="truncate text-[10.5px] font-mono text-ink-3">{{ option.data.path }}</span>
+                        </div>
+                      </template>
+                    </Select>
+                    <Tooltip title="浏览并添加本地目录" :mouse-enter-delay="0.35">
+                      <Button class="flex-none" @click="openProjectDialog">
+                        <template #icon><FolderOpenOutlined /></template>
+                        浏览
+                      </Button>
+                    </Tooltip>
                   </div>
                   <div class="text-[11px] text-ink-3 leading-[1.5]">
-                    空间章程、共享记忆与聊天记录始终由 x-chat 独立托管，不会写入绑定的工作目录。
+                    空间章程、共享记忆与聊天记录始终由 Vane 独立托管，不会写入绑定的工作目录。
                     <span v-if="isEdit && cwd.trim() !== originalCwd" class="text-warn">
                       保存后，空间成员将在下次发言时切换到新工作目录。
                     </span>
@@ -1491,5 +1554,5 @@ function submit() {
     </div>
   </Modal>
 
-  <FolderPicker v-model:open="folderOpen" :path="cwd" @pick="onPickCwd" />
+  <ProjectDialog v-model:open="folderOpen" :value="cwd" @pick="onPickCwd" />
 </template>

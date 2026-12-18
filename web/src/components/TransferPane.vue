@@ -643,7 +643,7 @@ async function saveExportArchive() {
         try {
           const handle = await picker({
             suggestedName: fileName,
-            types: [{ description: "x-chat 会话迁移包", accept: { "application/zip": [".xchat"] } }],
+            types: [{ description: "Vane 会话迁移包", accept: { "application/zip": [".xchat"] } }],
           });
           writable = await handle.createWritable();
         } catch (e) {
@@ -854,7 +854,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="text-[11.5px] text-ink-3 leading-[1.45] min-w-0 flex-1">
         <template v-if="direction === 'import'">导入导出的 <span class="font-mono">.xchat</span> 迁移包，按 Agent 勾选要导入的会话；不读取各 Agent 的原生历史。</template>
-        <template v-else>勾选要迁移的 x-chat 会话；完整记录与工具输出会打包，不包含登录凭证。</template>
+        <template v-else>勾选要迁移的 Vane 会话；完整记录与工具输出会打包，不包含登录凭证。</template>
       </div>
     </div>
 
@@ -874,7 +874,7 @@ onBeforeUnmount(() => {
           <div class="w-12 h-12 mx-auto rounded-[13px] bg-modal border border-solid border-line inline-grid place-items-center shadow-card text-ink-2">
             <CloudUploadOutlined class="text-[22px]" />
           </div>
-          <div class="mt-3 text-[14px] fw-600 text-ink">选择 x-chat 会话迁移包</div>
+          <div class="mt-3 text-[14px] fw-600 text-ink">选择 Vane 会话迁移包</div>
           <div class="mt-1 text-[12px] text-ink-3 leading-[1.6] max-w-[430px] mx-auto">
             选择或拖入一个 <span class="font-mono">.xchat</span> 文件。读取包内摘要后，可以按 Agent 查看并勾选需要导入的会话。
           </div>
@@ -1080,7 +1080,7 @@ onBeforeUnmount(() => {
         <div class="min-w-0 flex-1">
           <div class="text-[12.5px] fw-560 text-ink truncate" :title="inspection.name">{{ inspection.name }}</div>
           <div class="text-[11px] text-ink-3 mt-[2px] truncate">
-            {{ formatTransferDateTime(inspection.exportedAt) }} 导出 · x-chat {{ inspection.appVersion || "未知版本" }} ·
+            {{ formatTransferDateTime(inspection.exportedAt) }} 导出 · Vane {{ inspection.appVersion || "未知版本" }} ·
             {{ inspection.conversations.length }} 条会话 · {{ formatTransferBytes(inspection.size) }}
           </div>
         </div>

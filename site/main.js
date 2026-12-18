@@ -1,4 +1,4 @@
-// Antdv Next X-Chat landing page — progressive enhancements only. Fully readable without JS.
+// Vane landing page — progressive enhancements only. Fully readable without JS.
 (() => {
   const root = document.documentElement;
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -7,11 +7,11 @@
   /* ── Language ─────────────────────────────────────────────── */
   const META = {
     en: {
-      title: 'Antdv Next X-Chat — Every coding agent. Shipping in plain sight.',
+      title: 'Vane — Every coding agent. Shipping in plain sight.',
       desc: 'Bring Claude Code, Codex and any local ACP agent into one workbench — thoughts, tool calls and line-level diffs laid bare, with you on the trigger.',
     },
     zh: {
-      title: 'Antdv Next X-Chat — 让所有编程 Agent，在透明中交付',
+      title: 'Vane — 让所有编程 Agent，在透明中交付',
       desc: '把你本机的 Claude Code、Codex 与任意 ACP Agent 收进同一个工作台——思考、工具调用与行级 Diff 实时可见，关键时刻由你拍板。',
     },
   };
@@ -68,6 +68,34 @@
   });
 
   applyLang();
+
+  /* ── Live recolorable Vane emblem preview ─────────────────── */
+  const swatches = [...document.querySelectorAll('.logo-swatches .swatch[data-tint]')];
+  if (swatches.length) {
+    const TINT_KEY = 'vane-logo-tint';
+    const applyTint = (tint) => {
+      if (!tint) return;
+      root.style.setProperty('--vane-mark', tint);
+      swatches.forEach((btn) => {
+        const active = btn.dataset.tint === tint;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      });
+    };
+    try {
+      const saved = localStorage.getItem(TINT_KEY);
+      if (saved && swatches.some((b) => b.dataset.tint === saved)) applyTint(saved);
+    } catch {}
+    swatches.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tint = btn.dataset.tint;
+        applyTint(tint);
+        try {
+          localStorage.setItem(TINT_KEY, tint);
+        } catch {}
+      });
+    });
+  }
 
   /* ── Tactile motion: scroll reveal & optical hairline tracking ─ */
   // Everything here is decorative; the page is complete without it.

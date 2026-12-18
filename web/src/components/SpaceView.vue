@@ -64,7 +64,7 @@ import {
 import type { Block, PermissionOption, SpaceIndexItem, SpaceMemberLive, SpaceMention } from "../types";
 import { useDelayedFlag } from "../useDelayedFlag";
 import BotAvatar from "./BotAvatar.vue";
-import FolderPicker from "./FolderPicker.vue";
+import ProjectDialog from "./ProjectDialog.vue";
 import PlanCard from "./PlanCard.vue";
 import SpaceAvatarStack, { type SpaceStackAvatar } from "./SpaceAvatarStack.vue";
 import SpaceCollapsibleText from "./SpaceCollapsibleText.vue";
@@ -3137,7 +3137,7 @@ async function confirmDelete() {
       </p>
     </Modal>
 
-    <FolderPicker v-model:open="folderOpen" :path="space.cwd || ''" @pick="onPickSpaceCwd" />
+    <ProjectDialog v-model:open="folderOpen" :value="space.cwd || ''" @pick="onPickSpaceCwd" />
 
   </div>
 </template>

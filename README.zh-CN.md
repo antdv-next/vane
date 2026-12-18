@@ -1,10 +1,10 @@
 <div align="center">
-  <img src="docs/logo.svg" width="96" height="96" alt="Antdv Next X-Chat 标志" />
-  <h1>Antdv Next X-Chat</h1>
+  <img src="docs/logo.svg" width="96" height="96" alt="Vane 标志" />
+  <h1>Vane</h1>
   <p><strong>本地优先的多 Agent 编程工作台，每一步清晰可见。</strong></p>
   <p><a href="./README.md">English</a> · <strong>简体中文</strong></p>
   <p>
-    <a href="https://github.com/antdv-next/x-chat"><img src="https://img.shields.io/badge/GitHub-antdv--next%2Fx--chat-181717?logo=github" alt="antdv-next/x-chat" /></a>
+    <a href="https://github.com/antdv-next/x-chat"><img src="https://img.shields.io/badge/GitHub-antdv--next%2Fx--chat-181717?logo=github" alt="Vane GitHub" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/antdv-next/x-chat" alt="MIT 许可证" /></a>
   </p>
   <p>
@@ -17,10 +17,10 @@
   </p>
 </div>
 
-**Antdv Next X-Chat** 是一个本地优先的桌面与 Web 编程工作台，通过 [Agent Client Protocol（ACP）](https://agentclientprotocol.com) 连接本机已安装的 **Claude Code**、**Codex**、**Qoder**、**Antigravity**、**OpenCode**、**Grok Build**、**Command Code**、**Pi**、**Oh My Pi** 以及自定义编程 Agent。
+**Vane**（原 *Antdv Next X-Chat*）是一个本地优先的桌面与 Web 编程工作台，通过 [Agent Client Protocol（ACP）](https://agentclientprotocol.com) 连接本机已安装的 **Claude Code**、**Codex**、**Qoder**、**Antigravity**、**OpenCode**、**Grok Build**、**Command Code**、**Pi**、**Oh My Pi** 以及自定义编程 Agent。
 
 <p align="center">
-  <img src="docs/screenshots/hero-dark.png" alt="Antdv Next X-Chat 本地多 Agent 桌面工作台" width="96%" />
+  <img src="docs/screenshots/hero-dark.png" alt="Vane 本地多 Agent 桌面工作台" width="96%" />
 </p>
 
 ## ✨ 功能特性
@@ -174,7 +174,7 @@ pnpm build                        # 安装包输出到 build/<os>-<arch>/
 
 ## 参与贡献
 
-欢迎提交问题、功能建议、文档改进和 Pull Request。反馈问题时，请附上系统、X-Chat 版本、使用的 Agent 和复现步骤。[GitHub Issues](https://github.com/antdv-next/x-chat/issues)
+欢迎提交问题、功能建议、文档改进和 Pull Request。反馈问题时，请附上系统、Vane 版本、使用的 Agent 和复现步骤。[GitHub Issues](https://github.com/antdv-next/x-chat/issues)
 
 提交 PR 时，请 Fork 仓库并从 `main` 创建分支。构建 sidecar 后运行 `pnpm typecheck` 和 `go test ./...`。ACP 实现放在 `sidecar/`，界面通过 Host API 发出请求。[开发约定](AGENTS.md)
 

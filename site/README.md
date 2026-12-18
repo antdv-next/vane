@@ -1,4 +1,4 @@
-# X-Chat landing page
+# Vane landing page
 
 A zero-build static landing page: `index.html`, `styles.css`, `main.js` and `assets/`.
 

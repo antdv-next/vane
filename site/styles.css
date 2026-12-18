@@ -1,13 +1,14 @@
 /* ==========================================================================
-   Antdv Next X-Chat — Swiss-editorial obsidian architecture.
+   Vane — Swiss-editorial obsidian architecture.
    Zero decorative rainbow gradients. Continuous 1px hairline grid + tactile
-   monochrome craft aligned with the X-Chat desktop workbench.
+   monochrome craft aligned with the Vane desktop workbench.
    All motion is gated on prefers-reduced-motion: no-preference.
    ========================================================================== */
 
 :root {
   color-scheme: dark;
 
+  --vane-mark: #ffffff;
   --bg: #090a0d;
   --surface: #0e1015;
   --surface-2: #14171f;
@@ -469,15 +470,42 @@ p {
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   flex-shrink: 0;
   font-weight: 640;
   font-size: 15px;
   letter-spacing: -0.02em;
   white-space: nowrap;
   img {
-    border-radius: 4px;
+    border-radius: 6px;
   }
+}
+.brand-tile {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 6px;
+  background: #111319;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  color: var(--vane-mark, #ffffff);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 2px 8px rgb(0 0 0 / 0.45);
+  transition: color 0.28s var(--ease), border-color 0.24s var(--ease);
+  svg {
+    width: 100%;
+    height: 100%;
+  }
+}
+.brand-tile-hero {
+  width: 22px;
+  height: 22px;
+  border-radius: 5.5px;
+}
+.brand-tile-sm {
+  width: 19px;
+  height: 19px;
+  border-radius: 5px;
 }
 .brand-sm {
   font-size: 13px;
@@ -687,21 +715,55 @@ p {
 .hero-brand-eyebrow {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 20px;
-  font-size: 15px;
+  gap: 10px;
+  margin-bottom: 22px;
+  padding: 5px 12px 5px 6px;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.12);
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.065) 0%, rgb(255 255 255 / 0.02) 100%);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14), 0 8px 24px -10px rgb(0 0 0 / 0.6);
+  font-size: 14px;
   letter-spacing: -0.015em;
   color: var(--text-2);
-  img {
-    border-radius: 4px;
-    box-shadow: 0 2px 10px rgb(0 0 0 / 0.45);
-  }
   b {
     color: var(--text);
     font-weight: 640;
+    letter-spacing: -0.02em;
   }
   @media (prefers-reduced-motion: no-preference) {
     animation: rise-in 0.58s var(--ease-expo) both;
+  }
+}
+.hero-brand-sep {
+  width: 1px;
+  height: 12px;
+  background: rgb(255 255 255 / 0.14);
+}
+.logo-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.logo-swatches .swatch {
+  width: 11px;
+  height: 11px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgb(255 255 255 / 0.25);
+  background: var(--s, #ffffff);
+  cursor: pointer;
+  opacity: 0.55;
+  transition: transform 0.2s var(--ease-spring), opacity 0.18s, box-shadow 0.2s;
+  &:hover {
+    opacity: 0.95;
+    transform: scale(1.18);
+  }
+  &.is-active {
+    opacity: 1;
+    transform: scale(1.12);
+    box-shadow: 0 0 0 2px rgb(9 10 13 / 0.9), 0 0 0 3.2px var(--s, #ffffff);
   }
 }
 
@@ -3317,9 +3379,10 @@ p {
   }
   .hero-brand-eyebrow {
     margin-bottom: 16px;
-    font-size: 14px;
+    font-size: 13.5px;
     gap: 8px;
-    img {
+    padding: 4px 10px 4px 5px;
+    .brand-tile-hero {
       width: 20px;
       height: 20px;
     }

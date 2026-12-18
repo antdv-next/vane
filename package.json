@@ -1,10 +1,10 @@
 {
-  "name": "x-chat",
+  "name": "vane",
   "version": "0.0.22",
   "private": true,
   "license": "MIT",
   "type": "module",
-  "description": "A desktop workbench for the coding agents on your machine, over ACP.",
+  "description": "Vane — A local-first desktop workbench for the coding agents on your machine, over ACP.",
   "author": "Antdv Next Team",
   "homepage": "https://github.com/antdv-next/x-chat",
   "repository": {

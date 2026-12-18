@@ -1,10 +1,10 @@
 <div align="center">
-  <img src="docs/logo.svg" width="96" height="96" alt="Antdv Next X-Chat logo" />
-  <h1>Antdv Next X-Chat</h1>
+  <img src="docs/logo.svg" width="96" height="96" alt="Vane logo" />
+  <h1>Vane</h1>
   <p><strong>A local-first multi-agent coding workbench — every step visible.</strong></p>
   <p><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a></p>
   <p>
-    <a href="https://github.com/antdv-next/x-chat"><img src="https://img.shields.io/badge/GitHub-antdv--next%2Fx--chat-181717?logo=github" alt="antdv-next/x-chat" /></a>
+    <a href="https://github.com/antdv-next/x-chat"><img src="https://img.shields.io/badge/GitHub-antdv--next%2Fx--chat-181717?logo=github" alt="Vane on GitHub" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/antdv-next/x-chat" alt="MIT License" /></a>
   </p>
   <p>
@@ -17,12 +17,12 @@
   </p>
 </div>
 
-**Antdv Next X-Chat** is a local-first desktop and web workbench for **Claude Code**, **Codex**, **Qoder**, **Antigravity**, **OpenCode**, **Grok Build**, **Command Code**, **Pi**, **Oh My Pi**, and custom coding agents — connecting to the agents already installed on your machine via the [Agent Client Protocol (ACP)](https://agentclientprotocol.com).
+**Vane** (formerly *Antdv Next X-Chat*) is a local-first desktop and web workbench for **Claude Code**, **Codex**, **Qoder**, **Antigravity**, **OpenCode**, **Grok Build**, **Command Code**, **Pi**, **Oh My Pi**, and custom coding agents — connecting to the agents already installed on your machine via the [Agent Client Protocol (ACP)](https://agentclientprotocol.com).
 
 <p align="center">
-  <img src="docs/screenshots/hero-dark.png" alt="Antdv Next X-Chat — local-first multi-agent desktop workbench" width="96%" />
+  <img src="docs/screenshots/hero-dark.png" alt="Vane — local-first multi-agent desktop workbench" width="96%" />
   <br />
-  <sub><em>All screenshots are real captures of X-Chat v0.0.19 with demo data (the app UI is currently in Chinese).</em></sub>
+  <sub><em>Real captures of Vane with demo data (the app UI is currently in Chinese).</em></sub>
 </p>
 
 ## ✨ Features
@@ -176,7 +176,7 @@ pnpm build                        # package installers under build/<os>-<arch>/
 
 ## Contributing
 
-Bug reports, feature suggestions, documentation improvements, and pull requests are welcome. When reporting a bug, include your OS, X-Chat version, agent, and steps to reproduce it. [GitHub Issues](https://github.com/antdv-next/x-chat/issues)
+Bug reports, feature suggestions, documentation improvements, and pull requests are welcome. When reporting a bug, include your OS, Vane version, agent, and steps to reproduce it. [GitHub Issues](https://github.com/antdv-next/x-chat/issues)
 
 For a pull request, fork the repository, create a branch from `main`, and run `pnpm typecheck` and `go test ./...` after building the sidecar. Keep the ACP implementation in `sidecar/` and send UI requests through the Host API. [Development guidelines](AGENTS.md)
 
