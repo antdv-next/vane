@@ -154,6 +154,19 @@ watch(btwUnsupported, (bad) => {
   closePanelTab(tab.id);
 });
 
+// Changes diffs belong to the active conversation only; close any leftover
+// changes tab when switching conversations or entering space mode so opening
+// the panel never lands on an empty "变更" tab.
+watch(
+  () => [store.activeId, store.navMode] as const,
+  (_next, prev) => {
+    if (!prev) return;
+    store.workspaceChangeTarget = null;
+    const tab = workspaceTabs.tabs.find((t) => t.kind === "changes");
+    if (tab) closePanelTab(tab.id);
+  },
+);
+
 // Always keep at least one visible, active tab for the current mode — including on
 // initial panel mount/open when restored tabs belong to another mode (e.g. botPanel/bots),
 // and after closing the last visible tab while another mode's tab remains hidden.

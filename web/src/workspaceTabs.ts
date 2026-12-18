@@ -36,7 +36,6 @@ const PERSISTABLE_KINDS = new Set<WorkspacePanelTabKind>([
   "new",
   "files",
   "search",
-  "changes",
   "notifications",
   "bots",
   "botPanel",
@@ -175,6 +174,7 @@ export function isTabVisibleInMode(tab: WorkspacePanelTab, mode: WorkspaceNavMod
   if (tab.kind === "bots" && mode !== "space") return false;
   if (tab.kind === "botPanel" && mode !== "bot") return false;
   if (tab.kind === "btw" && mode !== "chat") return false;
+  if (tab.kind === "changes" && mode === "space") return false;
   return true;
 }
 

@@ -81,6 +81,13 @@ describe("workspaceTabs", () => {
     expect(getVisiblePanelTabs("space").map((t) => t.kind)).not.toContain("btw");
   });
 
+  it("hides changes tab in space mode", () => {
+    openSingletonTab("changes", workspaceTabs.activeId);
+    expect(getVisiblePanelTabs("chat").map((t) => t.kind)).toContain("changes");
+    expect(getVisiblePanelTabs("bot").map((t) => t.kind)).toContain("changes");
+    expect(getVisiblePanelTabs("space").map((t) => t.kind)).not.toContain("changes");
+  });
+
   it("does not stack duplicate new tabs when clicking + while already on a new tab", () => {
     const initial = workspaceTabs.tabs[0];
     const seqBefore = workspaceTabs.newTabFocusSeq;
