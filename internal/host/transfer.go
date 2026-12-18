@@ -41,6 +41,11 @@ const (
 	transferUploadNameFallback = "conversations.xchat"
 )
 
+// transferMaxPackageBytes bounds exported packages so an archive can always be
+// imported again (import rejects files above transferUploadLimit). It is a
+// variable so tests can exercise the limit with small fixtures.
+var transferMaxPackageBytes = transferUploadLimit
+
 var transferSafeID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 // TransferFeatures tells the page which file transport it should use. Native
@@ -251,15 +256,17 @@ type transferJobState struct {
 type transferManager struct {
 	h *Host
 
-	mu       sync.Mutex
-	dir      string
-	uploads  map[string]*transferUpload
-	sources  map[string]*transferSource
-	archives map[string]*transferArchive
-	jobs     map[string]*transferJobState
-	jobOrder []string
-	wg       sync.WaitGroup
-	closed   bool
+	mu            sync.Mutex
+	dir           string
+	uploads       map[string]*transferUpload
+	sources       map[string]*transferSource
+	sourceUses    map[string]int
+	sourceDeletes map[string]string
+	archives      map[string]*transferArchive
+	jobs          map[string]*transferJobState
+	jobOrder      []string
+	wg            sync.WaitGroup
+	closed        bool
 }
 
 func newTransferManager(h *Host) *transferManager {
@@ -277,12 +284,14 @@ func newTransferManager(h *Host) *transferManager {
 	_ = os.RemoveAll(dir)
 	_ = os.MkdirAll(dir, 0o700)
 	return &transferManager{
-		h:        h,
-		dir:      dir,
-		uploads:  map[string]*transferUpload{},
-		sources:  map[string]*transferSource{},
-		archives: map[string]*transferArchive{},
-		jobs:     map[string]*transferJobState{},
+		h:             h,
+		dir:           dir,
+		uploads:       map[string]*transferUpload{},
+		sources:       map[string]*transferSource{},
+		sourceUses:    map[string]int{},
+		sourceDeletes: map[string]string{},
+		archives:      map[string]*transferArchive{},
+		jobs:          map[string]*transferJobState{},
 	}
 }
 
@@ -380,15 +389,38 @@ func (m *transferManager) beginJob(kind string, total int, message string) (stri
 	}
 	m.jobs[id] = &transferJobState{job: j, cancel: cancel}
 	m.jobOrder = append(m.jobOrder, id)
-	// Keep a bounded in-memory job history. Finished archives are still
-	// governed by the temp directory lifetime and explicit discard.
+	// Keep a bounded in-memory job history and release the temp archives of
+	// evicted jobs so they cannot become unreachable disk leaks.
+	var evictedCancels []context.CancelFunc
+	var evictedArchives []string
 	for len(m.jobOrder) > 40 {
 		oldest := m.jobOrder[0]
 		m.jobOrder = m.jobOrder[1:]
+		st := m.jobs[oldest]
 		delete(m.jobs, oldest)
+		if st == nil {
+			continue
+		}
+		if st.job.Status == "running" && st.cancel != nil {
+			evictedCancels = append(evictedCancels, st.cancel)
+		}
+		if token := st.job.DownloadToken; token != "" {
+			if ar := m.archives[token]; ar != nil {
+				evictedArchives = append(evictedArchives, ar.path)
+				delete(m.archives, token)
+			}
+		}
 	}
 	m.wg.Add(1)
 	m.mu.Unlock()
+	for _, cancel := range evictedCancels {
+		cancel()
+	}
+	for _, path := range evictedArchives {
+		if path != "" {
+			_ = os.Remove(path)
+		}
+	}
 	return id, ctx
 }
 
@@ -589,6 +621,39 @@ func (m *transferManager) source(token string) (transferSource, error) {
 	return *src, nil
 }
 
+// acquireSource pins a source while an import job reads it. Discarding the
+// source during the job removes it from the picker immediately but defers
+// deleting its owned temp file until the job releases it.
+func (m *transferManager) acquireSource(token string) (transferSource, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	src := m.sources[token]
+	if src == nil {
+		return transferSource{}, errors.New("迁移文件已失效，请重新选择")
+	}
+	m.sourceUses[token]++
+	return *src, nil
+}
+
+func (m *transferManager) releaseSourceUse(token string) {
+	var removePath string
+	m.mu.Lock()
+	if m.sourceUses[token] > 0 {
+		m.sourceUses[token]--
+		if m.sourceUses[token] == 0 {
+			delete(m.sourceUses, token)
+			if path, ok := m.sourceDeletes[token]; ok {
+				delete(m.sourceDeletes, token)
+				removePath = path
+			}
+		}
+	}
+	m.mu.Unlock()
+	if removePath != "" {
+		_ = os.Remove(removePath)
+	}
+}
+
 func (m *transferManager) archive(token string) (transferArchive, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -723,10 +788,11 @@ func (a *API) PreviewTransferConversation(req TransferPreviewRequest) (TransferP
 	var events []Event
 	if req.Package {
 		tm := h.transferManager()
-		src, err := tm.source(req.Token)
+		src, err := tm.acquireSource(req.Token)
 		if err != nil {
 			return TransferPreview{}, err
 		}
+		defer tm.releaseSourceUse(req.Token)
 		zr, err := zip.OpenReader(src.path)
 		if err != nil {
 			return TransferPreview{}, fmt.Errorf("打开迁移文件失败：%w", err)
@@ -763,10 +829,16 @@ func (a *API) PreviewTransferConversation(req TransferPreviewRequest) (TransferP
 func (a *API) StartTransferImport(req TransferImportRequest) (TransferJob, error) {
 	h := a.h
 	tm := h.transferManager()
-	src, err := tm.source(req.Token)
+	src, err := tm.acquireSource(req.Token)
 	if err != nil {
 		return TransferJob{}, err
 	}
+	acquired := true
+	defer func() {
+		if acquired {
+			tm.releaseSourceUse(req.Token)
+		}
+	}()
 	if len(req.IDs) == 0 {
 		return TransferJob{}, errors.New("请至少勾选一条要导入的对话")
 	}
@@ -792,6 +864,7 @@ func (a *API) StartTransferImport(req TransferImportRequest) (TransferJob, error
 	if jobID == "" {
 		return TransferJob{}, errors.New("应用正在退出，无法开始导入")
 	}
+	acquired = false
 	go h.runTransferImport(ctx, jobID, src.path, manifest, ids, req)
 	job, _ := tm.job(jobID)
 	return job, nil
@@ -833,6 +906,9 @@ func (a *API) StartTransferExport(req TransferExportRequest) (TransferJob, error
 		if !ok {
 			return TransferJob{}, fmt.Errorf("对话不存在：%s", id)
 		}
+		if m.Ephemeral {
+			return TransferJob{}, errors.New("旁聊会话仅存在于内存，不能导出")
+		}
 		if h.transferConversationBusy(id) {
 			return TransferJob{}, fmt.Errorf("“%s”当前回合仍在运行，请先结束或停止后再导出", m.Title)
 		}
@@ -850,6 +926,7 @@ func (a *API) StartTransferExport(req TransferExportRequest) (TransferJob, error
 func (h *Host) runTransferImport(ctx context.Context, jobID, sourcePath string, manifest transferManifest, ids []string, req TransferImportRequest) {
 	tm := h.transferManager()
 	defer tm.wg.Done()
+	defer tm.releaseSourceUse(req.Token)
 	zr, err := zip.OpenReader(sourcePath)
 	if err != nil {
 		tm.failJob(jobID, "打开迁移文件失败："+err.Error())
@@ -1016,6 +1093,7 @@ func (h *Host) runTransferExport(ctx context.Context, jobID string, ids []string
 	entries := []transferManifestEntry{}
 	failures := []TransferFailure{}
 	exportedTitles := []string{}
+	var packageBytes int64
 	for i, id := range ids {
 		if ctx.Err() != nil {
 			_ = zw.Close()
@@ -1041,7 +1119,9 @@ func (h *Host) runTransferExport(ctx context.Context, jobID string, ids []string
 			j.Current = title
 			j.Message = "正在打包"
 		}, true)
-		if h.transferConversationBusy(id) {
+		if m.Ephemeral {
+			failures = append(failures, TransferFailure{ID: id, Title: title, Error: "旁聊会话仅存在于内存，不能导出"})
+		} else if h.transferConversationBusy(id) {
 			failures = append(failures, TransferFailure{ID: id, Title: title, Error: "当前回合仍在运行，未能导出"})
 		} else if !transferSafeID.MatchString(m.ID) {
 			failures = append(failures, TransferFailure{ID: id, Title: title, Error: "对话 ID 不适合写入迁移包"})
@@ -1056,11 +1136,17 @@ func (h *Host) runTransferExport(ctx context.Context, jobID string, ids []string
 					failures = append(failures, TransferFailure{ID: id, Title: title, Error: "序列化对话失败：" + jerr.Error()})
 				} else if int64(len(data)) > transferConversationLimit {
 					failures = append(failures, TransferFailure{ID: id, Title: title, Error: "单条对话超过 " + formatTransferBytes(transferConversationLimit) + "，暂不支持导出"})
+				} else if packageBytes+int64(len(data)) > transferMaxPackageBytes {
+					tm.failJob(jobID, fmt.Sprintf("迁移包超过 %s 上限，请减少导出的会话数量", formatTransferBytes(transferMaxPackageBytes)))
+					_ = zw.Close()
+					cleanup()
+					return
 				} else if werr := writeTransferZipEntry(zw, "conversations/"+m.ID+".json", data); werr != nil {
 					tm.failJob(jobID, "写入迁移包失败："+werr.Error())
 					cleanup()
 					return
 				} else {
+					packageBytes += int64(len(data))
 					sum := sha256.Sum256(data)
 					entries = append(entries, transferManifestEntry{
 						ID:         m.ID,
@@ -1130,6 +1216,15 @@ func (h *Host) runTransferExport(ctx context.Context, jobID string, ids []string
 		tm.failJob(jobID, "完成迁移包失败："+err.Error())
 		return
 	}
+	if pst, err := os.Stat(partPath); err != nil {
+		_ = os.Remove(partPath)
+		tm.failJob(jobID, "完成迁移包失败："+err.Error())
+		return
+	} else if pst.Size() > transferMaxPackageBytes {
+		_ = os.Remove(partPath)
+		tm.failJob(jobID, fmt.Sprintf("迁移包超过 %s 上限，请减少导出的会话数量", formatTransferBytes(transferMaxPackageBytes)))
+		return
+	}
 	token := transferToken()
 	finalPath := filepath.Join(dir, token+".xchat")
 	if err := os.Rename(partPath, finalPath); err != nil {
@@ -1185,6 +1280,8 @@ func transferPortableMeta(m Meta) Meta {
 	out.WorktreeBase = ""
 	out.BotID = ""
 	out.BotName = ""
+	out.Ephemeral = false
+	out.BtwParentID = ""
 	out.ScheduleJobID = ""
 	out.ScheduleJobName = ""
 	out.Status = ""
@@ -1356,8 +1453,234 @@ func validateTransferEvents(events []Event, want int) error {
 		if ev == nil {
 			return fmt.Errorf("迁移包第 %d 条消息为空", i+1)
 		}
-		if t, _ := ev["type"].(string); strings.TrimSpace(t) == "" {
+		t, ok := ev["type"].(string)
+		if !ok || strings.TrimSpace(t) == "" {
 			return fmt.Errorf("迁移包第 %d 条消息缺少类型", i+1)
+		}
+		var err error
+		switch t {
+		case "user_message":
+			err = validateTransferUserMessage(ev)
+		case "message_delta", "thought_delta":
+			if _, ok := ev["text"].(string); !ok {
+				err = errors.New("text 字段不是字符串")
+			}
+		case "tool_call", "tool_call_update":
+			err = validateTransferToolCall(ev["toolCall"])
+		case "plan":
+			err = validateTransferPlan(ev["entries"])
+		case "permission_request":
+			err = validateTransferPermissionRequest(ev)
+		case "permission_resolved":
+			if _, ok := ev["requestId"].(string); !ok {
+				err = errors.New("requestId 字段不是字符串")
+			}
+		case "turn_end":
+			if _, ok := ev["stopReason"].(string); !ok {
+				err = errors.New("stopReason 字段不是字符串")
+			}
+		case "notice":
+			if _, ok := ev["text"].(string); !ok {
+				err = errors.New("text 字段不是字符串")
+			}
+		case "agent_error":
+			if _, ok := ev["message"].(string); !ok {
+				err = errors.New("message 字段不是字符串")
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("迁移包第 %d 条消息格式不正确：%w", i+1, err)
+		}
+	}
+	return nil
+}
+
+func transferBlockMaps(raw any) ([]map[string]any, bool) {
+	switch v := raw.(type) {
+	case nil:
+		return nil, true
+	case []any:
+		out := make([]map[string]any, 0, len(v))
+		for _, item := range v {
+			bm, ok := item.(map[string]any)
+			if !ok || bm == nil {
+				return nil, false
+			}
+			out = append(out, bm)
+		}
+		return out, true
+	case []Block:
+		out := make([]map[string]any, 0, len(v))
+		for _, bm := range v {
+			if bm == nil {
+				return nil, false
+			}
+			out = append(out, bm)
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
+func validateTransferUserMessage(ev Event) error {
+	blocks, ok := transferBlockMaps(ev["blocks"])
+	if !ok {
+		return errors.New("blocks 必须是对象数组")
+	}
+	for i, bm := range blocks {
+		bt, ok := bm["type"].(string)
+		if !ok || strings.TrimSpace(bt) == "" {
+			return fmt.Errorf("blocks[%d] 缺少类型", i)
+		}
+		switch bt {
+		case "text":
+			if _, ok := bm["text"].(string); !ok {
+				return fmt.Errorf("blocks[%d].text 不是字符串", i)
+			}
+		case "image":
+			for _, key := range []string{"data", "mimeType", "uri"} {
+				if v, ok := bm[key]; ok && v != nil {
+					if _, ok := v.(string); !ok {
+						return fmt.Errorf("blocks[%d].%s 不是字符串", i, key)
+					}
+				}
+			}
+		case "resource_link":
+			for _, key := range []string{"uri", "name", "mimeType"} {
+				if v, ok := bm[key]; ok && v != nil {
+					if _, ok := v.(string); !ok {
+						return fmt.Errorf("blocks[%d].%s 不是字符串", i, key)
+					}
+				}
+			}
+		case "resource":
+			res, ok := bm["resource"].(map[string]any)
+			if !ok || res == nil {
+				return fmt.Errorf("blocks[%d].resource 必须是对象", i)
+			}
+			if v, ok := res["uri"]; ok && v != nil {
+				if _, ok := v.(string); !ok {
+					return fmt.Errorf("blocks[%d].resource.uri 不是字符串", i)
+				}
+			}
+			if v, ok := res["text"]; ok && v != nil {
+				if _, ok := v.(string); !ok {
+					return fmt.Errorf("blocks[%d].resource.text 不是字符串", i)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func validateTransferToolCall(raw any) error {
+	call, ok := raw.(map[string]any)
+	if !ok || call == nil {
+		return errors.New("toolCall 必须是对象")
+	}
+	for _, key := range []string{"toolCallId", "status", "kind", "title", "detailRef"} {
+		if v, ok := call[key]; ok && v != nil {
+			if _, ok := v.(string); !ok {
+				return fmt.Errorf("toolCall.%s 不是字符串", key)
+			}
+		}
+	}
+	if v, ok := call["content"]; ok && v != nil {
+		items, ok := v.([]any)
+		if !ok {
+			return errors.New("toolCall.content 必须是数组")
+		}
+		for i, item := range items {
+			m, ok := item.(map[string]any)
+			if !ok || m == nil {
+				return fmt.Errorf("toolCall.content[%d] 不是对象", i)
+			}
+			if t, ok := m["type"]; ok && t != nil {
+				if _, ok := t.(string); !ok {
+					return fmt.Errorf("toolCall.content[%d].type 不是字符串", i)
+				}
+			}
+		}
+	}
+	if v, ok := call["locations"]; ok && v != nil {
+		items, ok := v.([]any)
+		if !ok {
+			return errors.New("toolCall.locations 必须是数组")
+		}
+		for i, item := range items {
+			m, ok := item.(map[string]any)
+			if !ok || m == nil {
+				return fmt.Errorf("toolCall.locations[%d] 不是对象", i)
+			}
+			if p, ok := m["path"]; ok && p != nil {
+				if _, ok := p.(string); !ok {
+					return fmt.Errorf("toolCall.locations[%d].path 不是字符串", i)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func validateTransferPlan(raw any) error {
+	entries, ok := raw.([]any)
+	if !ok {
+		return errors.New("entries 必须是数组")
+	}
+	for i, item := range entries {
+		m, ok := item.(map[string]any)
+		if !ok || m == nil {
+			return fmt.Errorf("entries[%d] 不是对象", i)
+		}
+		for _, key := range []string{"content", "priority", "status"} {
+			if v, ok := m[key]; ok && v != nil {
+				if _, ok := v.(string); !ok {
+					return fmt.Errorf("entries[%d].%s 不是字符串", i, key)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func validateTransferPermissionRequest(ev Event) error {
+	if _, ok := ev["requestId"].(string); !ok {
+		return errors.New("requestId 字段不是字符串")
+	}
+	if v, ok := ev["options"]; ok && v != nil {
+		options, ok := v.([]any)
+		if !ok {
+			return errors.New("options 必须是数组")
+		}
+		for i, item := range options {
+			m, ok := item.(map[string]any)
+			if !ok || m == nil {
+				return fmt.Errorf("options[%d] 不是对象", i)
+			}
+			for _, key := range []string{"optionId", "name", "kind"} {
+				if val, ok := m[key]; ok && val != nil {
+					if _, ok := val.(string); !ok {
+						return fmt.Errorf("options[%d].%s 不是字符串", i, key)
+					}
+				}
+			}
+		}
+	}
+	if v, ok := ev["toolCall"]; ok && v != nil {
+		if err := validateTransferToolCall(v); err != nil {
+			return err
+		}
+	}
+	if v, ok := ev["resolved"]; ok && v != nil {
+		resolved, ok := v.(map[string]any)
+		if !ok || resolved == nil {
+			return errors.New("resolved 必须是对象")
+		}
+		if oid, ok := resolved["optionId"]; ok && oid != nil {
+			if _, ok := oid.(string); !ok {
+				return errors.New("resolved.optionId 不是字符串")
+			}
 		}
 	}
 	return nil
@@ -1386,13 +1709,10 @@ func (h *Host) inspectTransferPackage(path, name string, size int64) (TransferIn
 	avail := h.transferAgentAvailability()
 	summaries := make([]TransferConversationSummary, 0, len(manifest.Conversations))
 	for _, entry := range manifest.Conversations {
+		// Inspection only reads the manifest. Opening every conversation body
+		// here would let a crafted package stall the picker by hash-checking
+		// thousands of large entries; previews/imports verify bodies lazily.
 		turnCount := entry.TurnCount
-		if turnCount == 0 && entry.EventCount > 0 {
-			// Old or hand-written manifests may omit the derived turn count.
-			if conv, e := readTransferConversation(zr, entry); e == nil {
-				turnCount = countTransferTurns(conv.Events)
-			}
-		}
 		summaries = append(summaries, TransferConversationSummary{
 			ID:             entry.ID,
 			Title:          entry.Title,
@@ -1610,17 +1930,47 @@ func saveTransferFileAtomically(src, dest string) error {
 	}
 	_ = os.Chmod(tmpName, 0o600)
 	// The native save dialog has already confirmed replacement. Windows
-	// refuses to rename over an existing target, so remove that target only
-	// after the complete temporary file is in place.
+	// refuses to rename over an existing target; keep the old file as a backup
+	// until the replacement rename succeeds so a failure cannot delete it.
 	if err := os.Rename(tmpName, abs); err != nil {
-		if removeErr := os.Remove(abs); removeErr == nil {
-			err = os.Rename(tmpName, abs)
-		}
-		if err != nil {
-			return fmt.Errorf("保存导出文件失败：%w", err)
+		if rerr := replaceTransferFile(tmpName, abs); rerr != nil {
+			return fmt.Errorf("保存导出文件失败：%w", rerr)
 		}
 	}
 	ok = true
+	return nil
+}
+
+func replaceTransferFile(tmpName, abs string) error {
+	info, err := os.Stat(abs)
+	if err != nil {
+		return os.Rename(tmpName, abs)
+	}
+	if info.IsDir() {
+		return errors.New("目标路径是一个目录")
+	}
+	backup, err := os.CreateTemp(filepath.Dir(abs), ".xchat-old-*")
+	if err != nil {
+		return err
+	}
+	backupName := backup.Name()
+	if err := backup.Close(); err != nil {
+		_ = os.Remove(backupName)
+		return err
+	}
+	if err := os.Remove(backupName); err != nil {
+		return err
+	}
+	if err := os.Rename(abs, backupName); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, abs); err != nil {
+		if restoreErr := os.Rename(backupName, abs); restoreErr != nil {
+			return fmt.Errorf("%w（原文件备份在 %s）", err, backupName)
+		}
+		return err
+	}
+	_ = os.Remove(backupName)
 	return nil
 }
 
@@ -1636,9 +1986,31 @@ func (a *API) DiscardTransferSource(token string) error {
 	}
 	delete(m.sources, token)
 	path, owned := src.path, src.owned
+	if owned && path != "" && m.sourceUses[token] > 0 {
+		m.sourceDeletes[token] = path
+		path = ""
+	}
 	m.mu.Unlock()
 	if owned && path != "" {
 		_ = os.Remove(path)
+	}
+	return nil
+}
+
+// DiscardTransferUpload aborts an incomplete browser upload and removes its
+// temporary file.
+func (a *API) DiscardTransferUpload(id string) error {
+	m := a.h.transferManager()
+	m.mu.Lock()
+	up := m.uploads[id]
+	if up == nil {
+		m.mu.Unlock()
+		return nil
+	}
+	delete(m.uploads, id)
+	m.mu.Unlock()
+	if up.path != "" {
+		_ = os.Remove(up.path)
 	}
 	return nil
 }
@@ -1653,9 +2025,21 @@ func (a *API) DiscardTransferArchive(token string) error {
 		return nil
 	}
 	delete(m.archives, token)
+	var changed *TransferJob
+	for _, st := range m.jobs {
+		if st != nil && st.job.DownloadToken == token {
+			st.job.DownloadToken = ""
+			st.job.UpdatedAt = now()
+			cp := cloneTransferJob(st.job)
+			changed = &cp
+		}
+	}
 	m.mu.Unlock()
 	if ar.path != "" {
 		_ = os.Remove(ar.path)
+	}
+	if changed != nil {
+		m.h.opts.Push(Push{Kind: "transfer", Transfer: changed})
 	}
 	return nil
 }

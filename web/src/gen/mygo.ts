@@ -1330,6 +1330,11 @@ export const Host = {
    * belongs to the user and is never deleted.
    */
   discardTransferSource: bind<[string], void>("Host.DiscardTransferSource", (token: string) => [token]),
+  /**
+   * DiscardTransferUpload aborts an incomplete browser upload and removes its
+   * temporary file.
+   */
+  discardTransferUpload: bind<[string], void>("Host.DiscardTransferUpload", (id: string) => [id]),
   /** EditorClose closes the detached editor window if open. */
   editorClose: bind<[], void>("Host.EditorClose", () => []),
   /** EditorOpen opens or focuses a file in the detached desktop editor window. */

@@ -83,6 +83,7 @@ const fileInput = ref<HTMLInputElement | null>(null);
 const dragActive = ref(false);
 const picking = ref(false);
 const uploading = ref(false);
+let uploadAbort = false;
 const uploadPercent = ref(0);
 const uploadError = ref("");
 const startingImport = ref(false);
@@ -322,11 +323,16 @@ function adoptJob(job: TransferJob) {
   else exportJob.value = chosen;
 }
 
-function resetImportFlow(discardSource = true) {
-  if (discardSource && inspection.value?.token) {
-    void api.discardTransferSource(inspection.value.token).catch(() => {});
-  }
+function discardInspectionSource() {
+  const token = inspection.value?.token;
   inspection.value = null;
+  if (token) {
+    void api.discardTransferSource(token).catch(() => {});
+  }
+}
+
+function resetImportFlow() {
+  discardInspectionSource();
   importStage.value = "pick";
   for (const id of Object.keys(importSelected)) delete importSelected[id];
   for (const key of Object.keys(cwdMap)) delete cwdMap[key];
@@ -356,6 +362,7 @@ function changeDirection(next: Direction) {
 }
 
 function loadInspection(insp: TransferInspection) {
+  discardInspectionSource();
   inspection.value = insp;
   for (const id of Object.keys(importSelected)) delete importSelected[id];
   for (const key of Object.keys(cwdMap)) delete cwdMap[key];
@@ -423,25 +430,39 @@ function base64ToBytes(data: string): Uint8Array {
 async function uploadImportFile(file: File) {
   if (uploading.value) return;
   uploading.value = true;
+  uploadAbort = false;
   uploadPercent.value = 0;
   uploadError.value = "";
+  let uploadID = "";
+  let finished = false;
   try {
-    const uploadID = await api.beginTransferUpload(file.name, file.size);
+    uploadID = await api.beginTransferUpload(file.name, file.size);
     const chunk = 512 * 1024;
     for (let offset = 0; offset < file.size; offset += chunk) {
+      if (uploadAbort) return;
       const end = Math.min(file.size, offset + chunk);
       const buf = await file.slice(offset, end).arrayBuffer();
       await api.writeTransferUpload(uploadID, offset, bytesToBase64(new Uint8Array(buf)));
+      if (uploadAbort) return;
       uploadPercent.value = Math.floor((end / file.size) * 100);
     }
     const insp = await api.finishTransferUpload(uploadID);
+    finished = true;
+    if (uploadAbort) {
+      void api.discardTransferSource(insp.token).catch(() => {});
+      return;
+    }
     loadInspection(insp);
   } catch (e) {
+    if (uploadAbort) return;
     const msg = errorText(e);
     uploadError.value = msg;
     message.error(msg);
   } finally {
     uploading.value = false;
+    if (!finished && uploadID) {
+      void api.discardTransferUpload(uploadID).catch(() => {});
+    }
   }
 }
 
@@ -553,6 +574,21 @@ async function openPreview(item: TransferPickView) {
   }
 }
 
+interface TransferWritable {
+  write(data: Uint8Array): Promise<void>;
+  close(): Promise<void>;
+  abort?(): Promise<void>;
+}
+
+interface TransferSaveHandle {
+  createWritable(): Promise<TransferWritable>;
+}
+
+type TransferSavePicker = (options: {
+  suggestedName?: string;
+  types?: { description?: string; accept: Record<string, string[]> }[];
+}) => Promise<TransferSaveHandle>;
+
 function triggerBlobDownload(blob: Blob, fileName: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -568,35 +604,70 @@ function triggerBlobDownload(blob: Blob, fileName: string) {
 async function saveExportArchive() {
   const job = activeJob.value;
   if (!job || job.kind !== "export" || job.status !== "done" || !job.downloadToken || saving.value) return;
+  const token = job.downloadToken;
   saving.value = true;
   savedError.value = "";
   savedPath.value = "";
   savePercent.value = 0;
   try {
     if (nativeFiles.value) {
-      const path = await api.saveTransferArchive(job.downloadToken);
+      const path = await api.saveTransferArchive(token);
       if (!path) return; // Cancelled in the native save dialog.
       savedPath.value = path;
+      await api.discardTransferArchive(token).catch(() => {});
       message.success("迁移包已保存");
     } else {
-      const token = job.downloadToken;
+      const fileName = job.fileName || "x-chat-export.xchat";
+      const picker = (window as unknown as { showSaveFilePicker?: TransferSavePicker }).showSaveFilePicker;
+      let writable: TransferWritable | null = null;
+      if (typeof picker === "function") {
+        try {
+          const handle = await picker({
+            suggestedName: fileName,
+            types: [{ description: "x-chat 会话迁移包", accept: { "application/zip": [".xchat"] } }],
+          });
+          writable = await handle.createWritable();
+        } catch (e) {
+          if ((e as { name?: string })?.name === "AbortError") return;
+          throw e;
+        }
+      }
+      const usedPicker = Boolean(writable);
       const parts: BlobPart[] = [];
       let offset = 0;
-      for (;;) {
-        const chunk = await api.readTransferArchive(token, offset, 512 * 1024);
-        const raw = base64ToBytes(chunk.data);
-        if (raw.length) {
-          parts.push(raw.slice().buffer);
-          offset += raw.length;
-          if (chunk.size > 0) savePercent.value = Math.min(100, Math.floor((offset / chunk.size) * 100));
+      try {
+        for (;;) {
+          const chunk = await api.readTransferArchive(token, offset, 512 * 1024);
+          const raw = base64ToBytes(chunk.data);
+          if (raw.length) {
+            if (writable) await writable.write(raw);
+            else parts.push(raw.slice().buffer);
+            offset += raw.length;
+            if (chunk.size > 0) savePercent.value = Math.min(100, Math.floor((offset / chunk.size) * 100));
+          }
+          if (chunk.eof) break;
+          if (!raw.length) throw new Error("读取导出文件时没有读到数据");
         }
-        if (chunk.eof) break;
-        if (!raw.length) throw new Error("读取导出文件时没有读到数据");
+        if (writable) {
+          await writable.close();
+          writable = null;
+        } else {
+          triggerBlobDownload(new Blob(parts, { type: "application/zip" }), fileName);
+        }
+      } catch (e) {
+        if (writable) {
+          try {
+            await writable.abort?.();
+          } catch {
+            // Preserve the original error.
+          }
+        }
+        throw e;
       }
-      triggerBlobDownload(new Blob(parts, { type: "application/zip" }), job.fileName || "x-chat-export.xchat");
       savePercent.value = 100;
-      savedPath.value = `浏览器下载 · ${job.fileName || "x-chat-export.xchat"}`;
-      message.success("已开始下载迁移包");
+      savedPath.value = `${usedPicker ? "浏览器保存" : "浏览器下载"} · ${fileName}`;
+      await api.discardTransferArchive(token).catch(() => {});
+      message.success(usedPicker ? "迁移包已保存" : "已开始下载迁移包");
     }
   } catch (e) {
     const msg = errorText(e);
@@ -639,7 +710,10 @@ watch(
 watch(
   () => activeJob.value?.status,
   (status) => {
-    if (status && status !== "running") cancelling.value = false;
+    if (status && status !== "running") {
+      cancelling.value = false;
+      if (activeJob.value?.kind === "import") discardInspectionSource();
+    }
     if (status === "done" && activeJob.value?.kind === "export") {
       void loadCandidates();
     }
@@ -702,10 +776,12 @@ onUpdated(async () => {
 });
 
 onBeforeUnmount(() => {
+  uploadAbort = true;
   window.removeEventListener("keydown", onGlobalKeydown);
   resizeObserver?.disconnect();
   resizeObserver = null;
   observedViewport = null;
+  discardInspectionSource();
 });
 </script>
 
@@ -1296,11 +1372,11 @@ onBeforeUnmount(() => {
                 type="primary"
                 size="small"
                 :loading="saving"
-                :disabled="!activeJob.downloadToken || Boolean(savedPath) && nativeFiles"
+                :disabled="!activeJob.downloadToken || Boolean(savedPath)"
                 @click="saveExportArchive"
               >
                 <template #icon><CloudDownloadOutlined /></template>
-                {{ saving ? "正在准备…" : savedPath && nativeFiles ? "已保存" : nativeFiles ? "保存到…" : "下载迁移包" }}
+                {{ saving ? "正在准备…" : savedPath ? (nativeFiles ? "已保存" : "已下载") : nativeFiles ? "保存到…" : "下载迁移包" }}
               </Button>
             </div>
             <div v-if="saving && !nativeFiles" class="mt-3">

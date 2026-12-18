@@ -63,7 +63,9 @@ const contextDividerContent = computed(() =>
           ? `已自动衔接前文上下文给 ${props.agentName || "当前 Agent"}`
           : parsedPromptContext.value.kind === "fork"
             ? "已把分叉前的对话作为上下文带入"
-            : `已加载「${props.botName || "Bot"}」人设与长期记忆`,
+            : parsedPromptContext.value.kind === "import"
+              ? "已把导入前的对话历史作为上下文带入"
+              : `已加载「${props.botName || "Bot"}」人设与长期记忆`,
       ),
       h("span", { class: "text-[11px] opacity-70" }, showBotContext.value ? "收起" : "查看"),
     ],

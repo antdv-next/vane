@@ -259,6 +259,7 @@ export const api = {
   saveTransferArchive: (token: string) => call<string>("SaveTransferArchive", token),
   discardTransferArchive: (token: string) => call<void>("DiscardTransferArchive", token),
   discardTransferSource: (token: string) => call<void>("DiscardTransferSource", token),
+  discardTransferUpload: (id: string) => call<void>("DiscardTransferUpload", id),
 };
 
 /** Subscribes to the host's pushes. `onReconnect` runs after a dropped stream comes back. */

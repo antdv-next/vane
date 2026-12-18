@@ -417,6 +417,11 @@ func TestTransferArchiveChunksAndNativeSave(t *testing.T) {
 	if _, err := os.Stat(archive.path); !os.IsNotExist(err) {
 		t.Fatalf("discarded archive still exists: %v", err)
 	}
+	for _, listed := range api.ListTransferJobs() {
+		if listed.ID == job.ID && listed.DownloadToken != "" {
+			t.Fatalf("discarded archive token still advertised: %+v", listed)
+		}
+	}
 }
 
 func TestTransferUploadAndPreview(t *testing.T) {
@@ -734,5 +739,175 @@ func TestTransferRejectsOversizedManifestSummary(t *testing.T) {
 	defer zr.Close()
 	if _, err := readTransferManifest(zr); err == nil {
 		t.Fatal("oversized manifest string was accepted")
+	}
+}
+
+func TestTransferRejectsEphemeralAndStripsBtwMeta(t *testing.T) {
+	h := newTransferTestHost(t)
+	api := NewAPI(h)
+	m := Meta{
+		ID: "btw-1", Title: "旁聊", AgentID: "claude-code", AgentName: "Claude Code",
+		Ephemeral: true, BtwParentID: "parent-1", UpdatedAt: 2,
+	}
+	h.store.createEphemeral(m)
+	candidates, err := api.ListTransferCandidates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(candidates) != 0 {
+		t.Fatalf("ephemeral conversation listed as candidate: %+v", candidates)
+	}
+	if _, err := api.StartTransferExport(TransferExportRequest{IDs: []string{m.ID}}); err == nil {
+		t.Fatal("ephemeral conversation was allowed to export")
+	}
+	portable := transferPortableMeta(m)
+	if portable.Ephemeral || portable.BtwParentID != "" {
+		t.Fatalf("portable meta leaked btw state: %+v", portable)
+	}
+}
+
+func TestTransferValidationRejectsMalformedEvents(t *testing.T) {
+	valid := []Event{
+		{"type": "user_message", "blocks": []any{map[string]any{"type": "text", "text": "hi"}}},
+		{"type": "message_delta", "text": "hello"},
+		{"type": "thought_delta", "text": "thinking"},
+		{"type": "tool_call", "toolCall": map[string]any{"toolCallId": "tc-1", "status": "in_progress"}},
+		{"type": "plan", "entries": []any{map[string]any{"content": "step", "priority": "high", "status": "pending"}}},
+		{"type": "permission_request", "requestId": "req-1", "options": []any{map[string]any{"optionId": "allow", "name": "Allow", "kind": "allow_once"}}},
+		{"type": "permission_resolved", "requestId": "req-1", "optionId": "allow"},
+		{"type": "notice", "level": "info", "text": "note"},
+		{"type": "agent_error", "message": "boom"},
+		{"type": "turn_end", "stopReason": "end_turn"},
+	}
+	if err := validateTransferEvents(valid, len(valid)); err != nil {
+		t.Fatalf("valid events rejected: %v", err)
+	}
+	bad := []struct {
+		name string
+		ev   Event
+	}{
+		{"blocks not array", Event{"type": "user_message", "blocks": "bad"}},
+		{"block missing type", Event{"type": "user_message", "blocks": []any{map[string]any{"text": "x"}}}},
+		{"text block non-string text", Event{"type": "user_message", "blocks": []any{map[string]any{"type": "text", "text": 12}}}},
+		{"toolCall missing", Event{"type": "tool_call"}},
+		{"toolCall not object", Event{"type": "tool_call_update", "toolCall": "bad"}},
+		{"plan entries not array", Event{"type": "plan", "entries": "bad"}},
+		{"permission options not array", Event{"type": "permission_request", "requestId": "r", "options": "bad"}},
+		{"permission missing requestId", Event{"type": "permission_request", "options": []any{}}},
+		{"message text non-string", Event{"type": "message_delta", "text": 42}},
+		{"turn_end missing stopReason", Event{"type": "turn_end"}},
+	}
+	for _, tc := range bad {
+		if err := validateTransferEvents([]Event{tc.ev}, 1); err == nil {
+			t.Errorf("%s was accepted", tc.name)
+		}
+	}
+}
+
+func TestTransferExportRespectsPackageSizeLimit(t *testing.T) {
+	h := newTransferTestHost(t)
+	api := NewAPI(h)
+	m := Meta{ID: "size-source", Title: "超限", AgentID: "codex", AgentName: "Codex", CreatedAt: 1, UpdatedAt: 2}
+	seedTransferConversation(t, h, m)
+	oldLimit := transferMaxPackageBytes
+	transferMaxPackageBytes = 1
+	defer func() { transferMaxPackageBytes = oldLimit }()
+
+	job, err := api.StartTransferExport(TransferExportRequest{IDs: []string{m.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job = waitTransferJob(t, api, job.ID)
+	if job.Status != "error" || !strings.Contains(job.Error, "上限") || job.DownloadToken != "" {
+		t.Fatalf("oversized export job = %+v", job)
+	}
+	tm := h.transferManager()
+	tm.mu.Lock()
+	archives := len(tm.archives)
+	tm.mu.Unlock()
+	if archives != 0 {
+		t.Fatalf("oversized export left %d archive(s) behind", archives)
+	}
+}
+
+func TestDiscardTransferUploadRemovesTempFile(t *testing.T) {
+	h := newTransferTestHost(t)
+	api := NewAPI(h)
+	id, err := api.BeginTransferUpload("partial.xchat", 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tm := h.transferManager()
+	tm.mu.Lock()
+	up := tm.uploads[id]
+	tm.mu.Unlock()
+	if up == nil {
+		t.Fatal("upload session missing")
+	}
+	if err := api.DiscardTransferUpload(id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(up.path); !os.IsNotExist(err) {
+		t.Fatalf("discarded upload still exists: %v", err)
+	}
+	if err := api.WriteTransferUpload(id, 0, base64.StdEncoding.EncodeToString([]byte("x"))); err == nil {
+		t.Fatal("write succeeded after upload was discarded")
+	}
+}
+
+func TestDiscardTransferSourceDefersDeletionUntilImportReleases(t *testing.T) {
+	h := newTransferTestHost(t)
+	api := NewAPI(h)
+	tm := h.transferManager()
+	path := filepath.Join(t.TempDir(), "pinned.xchat")
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tm.mu.Lock()
+	tm.sources["tok"] = &transferSource{name: "pinned.xchat", path: path, size: 1, owned: true}
+	tm.mu.Unlock()
+	if _, err := tm.acquireSource("tok"); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.DiscardTransferSource("tok"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("source file deleted while import still holds it: %v", err)
+	}
+	tm.releaseSourceUse("tok")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("source file not deleted after import released it: %v", err)
+	}
+}
+
+func TestReplaceTransferFileKeepsNewContentsAndCleansBackup(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "export.xchat")
+	tmpPath := filepath.Join(dir, "new.tmp")
+	if err := os.WriteFile(dest, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tmpPath, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceTransferFile(tmpPath, dest); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "new" {
+		t.Fatalf("dest = %q, want new", got)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".xchat-old-") {
+			t.Fatalf("backup file left behind: %s", entry.Name())
+		}
 	}
 }
