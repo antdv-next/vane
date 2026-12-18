@@ -1,19 +1,14 @@
 <script setup lang="ts">
+import type { CoreCastId } from "@aora-bot/engine";
 import { MenuUnfoldOutlined } from "@antdv-next/icons";
 import { Icon } from "@iconify/vue";
 import { Tooltip, message } from "antdv-next";
 import { computed } from "vue";
+import { AORA_CAST, formatAoraAvatar } from "../botAvatar";
 import { botById, hasTrafficLights, isMac, openBots, openSpaceDialog, selectSpace, sortedSpaces, store } from "../store";
 import type { Space } from "../types";
-import BotAvatar from "./BotAvatar.vue";
+import SpaceAvatarStack, { type SpaceStackAvatar } from "./SpaceAvatarStack.vue";
 import WindowControls from "./WindowControls.vue";
-
-interface AvatarEntry {
-  key: string;
-  avatar?: string;
-  name: string;
-  isLead?: boolean;
-}
 
 const spaces = computed(() => sortedSpaces.value.filter((s) => !s.archived));
 const hasBots = computed(() => (store.settings?.bots?.length ?? 0) > 0);
@@ -22,35 +17,46 @@ function hasDedicatedLeader(sp: Space): boolean {
   return sp.leaderMode === "agent" || (!sp.leaderMode && Boolean(sp.leaderAgentId));
 }
 
-function spaceMembersOf(sp: Space): AvatarEntry[] {
-  const list: AvatarEntry[] = [];
+function spaceMembersOf(sp: Space): SpaceStackAvatar[] {
+  const list: SpaceStackAvatar[] = [];
   if (hasDedicatedLeader(sp)) {
     list.push({
-      key: `lead:${sp.id}`,
       avatar: sp.leaderAvatar,
       name: sp.leaderName || "超管",
-      isLead: true,
     });
   }
   for (const bid of sp.memberBotIds ?? []) {
     const b = botById(bid);
     list.push({
-      key: `bot:${bid}`,
       avatar: b?.avatar,
       name: b?.name || bid,
-      isLead: !hasDedicatedLeader(sp) && bid === sp.leadBotId,
     });
   }
   return list;
 }
 
-const HERO_MASCOTS = [
-  { key: "shades", avatar: "aora:c=dot&f=shades", name: "墨镜" },
-  { key: "glossy", avatar: "aora:c=dot&f=glossy", name: "水润眼" },
-  { key: "cute", avatar: "aora:c=dot&f=cute", name: "可爱豆眼" },
-  { key: "droopy", avatar: "aora:c=dot&f=droopy", name: "慵懒眼" },
-  { key: "pie", avatar: "aora:c=dot&f=pie", name: "复古派眼" },
-] as const;
+const DEFAULT_HERO_MASCOTS: SpaceStackAvatar[] = AORA_CAST.slice(0, 4).map((preset) => ({
+  avatar: formatAoraAvatar({ character: preset.id as CoreCastId }),
+  name: preset.id,
+}));
+
+const heroAvatars = computed<SpaceStackAvatar[]>(() => {
+  const out: SpaceStackAvatar[] = [];
+  const seenAvatars = new Set<string>();
+  for (const b of store.settings?.bots ?? []) {
+    const key = b.avatar || b.name;
+    if (seenAvatars.has(key)) continue;
+    seenAvatars.add(key);
+    out.push({ avatar: b.avatar, name: b.name });
+    if (out.length >= 4) return out;
+  }
+  for (const fallback of DEFAULT_HERO_MASCOTS) {
+    if (out.length >= 4) break;
+    if (fallback.avatar && seenAvatars.has(fallback.avatar)) continue;
+    out.push(fallback);
+  }
+  return out;
+});
 
 const DEFAULT_SPACE_SESSION_NAME_RE = /^会话 \d+$/;
 
@@ -86,30 +92,17 @@ async function enterSpace(spaceId: string) {
 
     <div class="flex-1 min-h-0 flex px-4 sm:px-6 pb-12">
       <div class="m-auto max-h-full min-h-0 max-w-[520px] w-full flex flex-col items-center gap-7 animate-xc-bubble-in">
-        <!-- Centered Hero with Fixed Dot Mascot Deck -->
+        <!-- Centered Hero with 2x2 Mosaic Tile -->
         <div class="flex-none flex flex-col items-center text-center gap-3">
-          <div
-            class="xc-space-avatar-deck is-stacked cursor-pointer"
-            :style="{ '--fan-count': HERO_MASCOTS.length }"
+          <SpaceAvatarStack
+            :avatars="heroAvatars"
+            :size="68"
+            state="happy"
+            animated
+            interactive
+            class="cursor-pointer shadow-card transition-all duration-160 ease-xc hover:scale-[1.04] hover:border-line-strong"
             @click="openSpaceDialog(null)"
-          >
-            <div
-              v-for="(m, mi) in HERO_MASCOTS"
-              :key="m.key"
-              class="xc-space-avatar-card w-[60px] h-[60px] grid place-items-center select-none"
-              :style="{ '--fan-index': mi }"
-            >
-              <BotAvatar
-                :avatar="m.avatar"
-                :name="m.name"
-                :size="48"
-                state="idle"
-                animated
-                interactive
-                :halo="false"
-              />
-            </div>
-          </div>
+          />
 
           <div class="flex flex-col items-center gap-1">
             <h1 class="m-0 text-[18px] font-semibold tracking-[-0.02em] text-ink">协作空间</h1>
@@ -156,52 +149,7 @@ async function enterSpace(spaceId: string) {
               @click="enterSpace(sp.id)"
               @keydown.enter.prevent="enterSpace(sp.id)"
             >
-              <!-- Group Avatar Mosaic (matches 38x38 rounded-[11px] geometry of BotWelcome) -->
-              <div class="w-[38px] h-[38px] rounded-[11px] bg-modal border border-solid border-line grid place-items-center flex-none overflow-hidden">
-                <template v-if="spaceMembersOf(sp).length === 0">
-                  <Icon icon="lucide:orbit" :width="17" :height="17" class="text-ink-2" />
-                </template>
-                <template v-else-if="spaceMembersOf(sp).length === 1">
-                  <BotAvatar
-                    :avatar="spaceMembersOf(sp)[0].avatar"
-                    :name="spaceMembersOf(sp)[0].name"
-                    :size="30"
-                    state="happy"
-                    :halo="false"
-                  />
-                </template>
-                <div
-                  v-else-if="spaceMembersOf(sp).length === 2"
-                  class="flex items-center justify-center -space-x-1.5"
-                >
-                  <BotAvatar
-                    v-for="m in spaceMembersOf(sp)"
-                    :key="m.key"
-                    :avatar="m.avatar"
-                    :name="m.name"
-                    :size="19"
-                    :halo="false"
-                  />
-                </div>
-                <div
-                  v-else
-                  class="w-full h-full grid grid-cols-2 place-items-center p-[3px] gap-[1px]"
-                >
-                  <div
-                    v-for="(m, idx) in spaceMembersOf(sp).slice(0, 4)"
-                    :key="m.key"
-                    class="grid place-items-center"
-                    :class="spaceMembersOf(sp).length === 3 && idx === 0 ? 'col-span-2' : ''"
-                  >
-                    <BotAvatar
-                      :avatar="m.avatar"
-                      :name="m.name"
-                      :size="15"
-                      :halo="false"
-                    />
-                  </div>
-                </div>
-              </div>
+              <SpaceAvatarStack :avatars="spaceMembersOf(sp)" :size="38" />
 
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2 min-w-0">

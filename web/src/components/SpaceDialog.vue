@@ -723,7 +723,7 @@ function submit() {
       <aside class="w-full md:w-[204px] flex-none min-h-0 border-0 border-b md:border-b-0 md:border-r border-solid border-line bg-hover/35 flex flex-col select-none">
         <!-- Compact Space Identity -->
         <div class="flex-none h-[44px] md:h-[48px] px-3.5 flex items-center gap-2 border-0 border-b border-solid border-line/70">
-          <SpaceAvatarStack :avatars="railAvatars" :max="3" :size="20" />
+          <SpaceAvatarStack :avatars="railAvatars" :size="28" />
           <span class="text-[13px] fw-600 text-ink truncate min-w-0 flex-1">
             {{ isEdit ? (name || "协作空间") : "新建协作空间" }}
           </span>

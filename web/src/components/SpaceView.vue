@@ -66,6 +66,8 @@ import { useDelayedFlag } from "../useDelayedFlag";
 import BotAvatar from "./BotAvatar.vue";
 import FolderPicker from "./FolderPicker.vue";
 import PlanCard from "./PlanCard.vue";
+import SpaceAvatarStack, { type SpaceStackAvatar } from "./SpaceAvatarStack.vue";
+import SpaceCollapsibleText from "./SpaceCollapsibleText.vue";
 import SpaceDispatchBar from "./SpaceDispatchBar.vue";
 import SpaceMessageRail from "./SpaceMessageRail.vue";
 import SpaceTranscriptScroller from "./SpaceTranscriptScroller.vue";
@@ -114,6 +116,12 @@ const isDedicatedLeaderSpace = computed(
   () => space.value.leaderMode === "agent" || (!space.value.leaderMode && Boolean(space.value.leaderAgentId)),
 );
 const membersLive = activeSpaceMembersLive;
+const emptyStateAvatars = computed<SpaceStackAvatar[]>(() =>
+  membersLive.value.map((m) => ({
+    avatar: botAvatarOf(m.botId),
+    name: m.botName,
+  })),
+);
 const pendingDispatches = activeSpacePendingDispatches;
 const queuedTasks = activeSpaceQueuedTasks;
 
@@ -1540,6 +1548,14 @@ provide(spaceMarkdownKey, {
 });
 
 const expandedWorkerQuotes = ref<Set<string>>(new Set());
+const expandedTextBlocks = ref<Set<string>>(new Set());
+
+function setTextBlockExpanded(key: string, expanded: boolean) {
+  const next = new Set(expandedTextBlocks.value);
+  if (expanded) next.add(key);
+  else next.delete(key);
+  expandedTextBlocks.value = next;
+}
 
 function toggleWorkerQuote(runId: string) {
   const next = new Set(expandedWorkerQuotes.value);
@@ -2087,40 +2103,14 @@ async function confirmDelete() {
           class="absolute inset-0 z-5 flex items-center justify-center px-6 pointer-events-none"
         >
           <div class="max-w-[420px] w-full flex flex-col items-center text-center gap-3.5 -mt-8 animate-xc-bubble-in pointer-events-auto">
-            <!-- Stacked Fan-Out Animated Bot Avatars -->
-            <div
-              class="xc-space-avatar-deck cursor-pointer"
-              :class="{ 'is-stacked': membersLive.length > 1 }"
-              :style="{ '--fan-count': Math.min(membersLive.length, 5) }"
-            >
-              <Tooltip
-                v-for="(m, mi) in membersLive.slice(0, 5)"
-                :key="m.botId"
-                :title="m.isLead ? `${m.botName}（超管）` : m.botName"
-                :mouse-enter-delay="0.25"
-              >
-                <div
-                  class="xc-space-avatar-card w-[64px] h-[64px] grid place-items-center select-none"
-                  :style="{ '--fan-index': mi }"
-                >
-                  <BotAvatar
-                    :avatar="botAvatarOf(m.botId)"
-                    :name="m.botName"
-                    :size="52"
-                    state="happy"
-                    animated
-                    interactive
-                    :halo="false"
-                  />
-                  <span
-                    v-if="m.isLead"
-                    class="absolute -top-1.5 -left-1.5 z-20 w-[19px] h-[19px] rounded-full bg-modal border border-solid border-line-strong grid place-items-center text-warn shadow-card"
-                  >
-                    <Icon icon="lucide:crown" :width="10.5" :height="10.5" />
-                  </span>
-                </div>
-              </Tooltip>
-            </div>
+            <SpaceAvatarStack
+              :avatars="emptyStateAvatars"
+              :size="68"
+              state="happy"
+              animated
+              interactive
+              class="shadow-card"
+            />
 
             <div class="flex flex-col items-center gap-1">
               <h2 class="m-0 text-[16px] font-semibold tracking-[-0.02em] text-ink">{{ space.name }}</h2>
@@ -2462,11 +2452,13 @@ async function confirmDelete() {
                         />
 
                         <div v-else-if="block.kind === 'text'" class="mb-[6px]">
-                          <TextBlock
+                          <SpaceCollapsibleText
                             :content="block.text"
                             :streaming="isRunStreaming(item) && block.isLast"
                             :config="spaceMarkdownConfig"
                             :space-run-id="item.id"
+                            :expanded="expandedTextBlocks.has(`${item.id}:${block.id}`)"
+                            @update:expanded="(v) => setTextBlockExpanded(`${item.id}:${block.id}`, v)"
                           />
                         </div>
 
