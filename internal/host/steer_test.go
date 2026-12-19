@@ -52,23 +52,24 @@ func TestConversationSteerQueuesAtTurnBoundaryWithoutCancelling(t *testing.T) {
 	// Completing the active turn naturally must immediately dispatch the steered message at turn boundary.
 	h.finishTurn("chat-steer", Event{"type": "turn_end", "stopReason": "end_turn"})
 
+	if !waitForUserMessage(h, "chat-steer", "steer-1") {
+		t.Fatal("expected turn-boundary steer message dispatched right after finishTurn")
+	}
+}
+
+// waitForUserMessage reports whether the user message sent with idempotencyKey
+// reaches the transcript of conversation id within a few seconds.
+func waitForUserMessage(h *Host, id, idempotencyKey string) bool {
 	deadline := time.Now().Add(3 * time.Second)
-	found := false
 	for time.Now().Before(deadline) {
-		for _, ev := range h.store.transcript("chat-steer") {
-			if ev["type"] == "user_message" && ev["idempotencyKey"] == "steer-1" {
-				found = true
-				break
+		for _, ev := range h.store.transcript(id) {
+			if ev["type"] == "user_message" && ev["idempotencyKey"] == idempotencyKey {
+				return true
 			}
-		}
-		if found {
-			break
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	if !found {
-		t.Fatal("expected turn-boundary steer message dispatched right after finishTurn")
-	}
+	return false
 }
 
 func TestConversationInterruptMarksForceAfterCancel(t *testing.T) {
@@ -100,10 +101,23 @@ func TestConversationInterruptMarksForceAfterCancel(t *testing.T) {
 	if err := api.Interrupt(context.Background(), "chat-int", []Block{{"type": "text", "text": "abort and redo"}}, "int-1"); err != nil {
 		t.Fatalf("Interrupt: %v", err)
 	}
+
+	// With a sidecar running, its "cancel" answers a session it does not know
+	// with turn_end/cancelled, so the steer may already have been taken and
+	// dispatched by now. Without one it is still pending.
+	var ps *pendingConversationSteer
 	h.liveMu.Lock()
-	ps := h.lives["chat-int"].pendingSteer
+	if l := h.lives["chat-int"]; l != nil {
+		ps = l.pendingSteer
+	}
 	h.liveMu.Unlock()
-	if ps == nil || !ps.forceAfterCancel {
+	if ps != nil && !ps.forceAfterCancel {
 		t.Fatalf("expected pendingSteer with forceAfterCancel=true, got %+v", ps)
+	}
+
+	// Either way the message must go out once the cancelled turn settles.
+	h.finishTurn("chat-int", Event{"type": "turn_end", "stopReason": "cancelled"})
+	if !waitForUserMessage(h, "chat-int", "int-1") {
+		t.Fatal("expected interrupt message dispatched after the cancelled turn settled")
 	}
 }
