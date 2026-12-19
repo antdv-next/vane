@@ -4,7 +4,7 @@
   <p><strong>A local-first multi-agent coding workbench — every step visible.</strong></p>
   <p><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a></p>
   <p>
-    <a href="https://github.com/antdv-next/vane"><img src="https://img.shields.io/badge/GitHub-antdv--next%2Fx--chat-181717?logo=github" alt="Vane on GitHub" /></a>
+    <a href="https://github.com/antdv-next/vane"><img src="https://img.shields.io/badge/GitHub-antdv--next%2Fvane-181717?logo=github" alt="Vane on GitHub" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/antdv-next/vane" alt="MIT License" /></a>
   </p>
   <p>
@@ -134,9 +134,9 @@ flowchart LR
 
 | Platform | Default Data Directory |
 | --- | --- |
-| **macOS** | `~/Library/Application Support/vane` |
-| **Linux** | `~/.config/vane` |
-| **Windows** | `%AppData%\vane` |
+| **macOS** | `~/Library/Application Support/x-chat` |
+| **Linux** | `~/.config/x-chat` |
+| **Windows** | `%AppData%\x-chat` |
 
 Set `X_CHAT_DATA` to override the data directory. In `serve` mode, `X_CHAT_TOKEN` sets the access token unless `-token` or `-no-auth` overrides it.
 
