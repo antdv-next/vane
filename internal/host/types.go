@@ -961,7 +961,12 @@ type PushReplayResult struct {
 
 // Bootstrap is everything the page needs to draw its first frame.
 type Bootstrap struct {
-	Version            string              `json:"version"`
+	Version string `json:"version"`
+	// ExecutableName is the file name the app was launched from (for example
+	// Vane.exe or the legacy x-chat.exe on Windows). The page uses it to warn
+	// installs still running the legacy name that a future major release may
+	// drop that launcher.
+	ExecutableName     string              `json:"executableName,omitempty"`
 	Platform           string              `json:"platform"`
 	Mode               string              `json:"mode"` // desktop | web
 	Hostname           string              `json:"hostname,omitempty"`

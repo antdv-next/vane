@@ -59,8 +59,13 @@ func (a *API) Bootstrap() Bootstrap {
 		schedules = h.scheduler.listJobs("")
 	}
 	pushSeq, pushEpoch := h.pushLog.cursor()
+	exeName := ""
+	if exe, err := os.Executable(); err == nil {
+		exeName = filepath.Base(exe)
+	}
 	return Bootstrap{
 		Version:            h.opts.Version,
+		ExecutableName:     exeName,
 		Platform:           runtime.GOOS,
 		Mode:               h.opts.Mode,
 		Hostname:           hostname,
