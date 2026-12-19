@@ -4,7 +4,7 @@
   <p><strong>本地优先的多 Agent 编程工作台，每一步清晰可见。</strong></p>
   <p><a href="./README.md">English</a> · <strong>简体中文</strong></p>
   <p>
-    <a href="https://github.com/antdv-next/vane"><img src="https://img.shields.io/badge/GitHub-antdv--next%2Fx--chat-181717?logo=github" alt="Vane GitHub" /></a>
+    <a href="https://github.com/antdv-next/vane"><img src="https://img.shields.io/badge/GitHub-antdv--next%2Fvane-181717?logo=github" alt="Vane GitHub" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/antdv-next/vane" alt="MIT 许可证" /></a>
   </p>
   <p>
@@ -17,7 +17,7 @@
   </p>
 </div>
 
-**Vane**（原 *Antdv Next x-chat*）是一个本地优先的桌面与 Web 编程工作台，通过 [Agent Client Protocol（ACP）](https://agentclientprotocol.com) 连接本机已安装的 **Claude Code**、**Codex**、**Qoder**、**Antigravity**、**OpenCode**、**Grok Build**、**Command Code**、**Pi**、**Oh My Pi** 以及自定义编程 Agent。
+**Vane**（原 *Antdv Next X-Chat*）是一个本地优先的桌面与 Web 编程工作台，通过 [Agent Client Protocol（ACP）](https://agentclientprotocol.com) 连接本机已安装的 **Claude Code**、**Codex**、**Qoder**、**Antigravity**、**OpenCode**、**Grok Build**、**Command Code**、**Pi**、**Oh My Pi** 以及自定义编程 Agent。
 
 <p align="center">
   <img src="docs/screenshots/hero-dark.png" alt="Vane 本地多 Agent 桌面工作台" width="96%" />
@@ -132,9 +132,9 @@ flowchart LR
 
 | 操作系统 | 默认数据目录 |
 | --- | --- |
-| **macOS** | `~/Library/Application Support/vane` |
-| **Linux** | `~/.config/vane` |
-| **Windows** | `%AppData%\vane` |
+| **macOS** | `~/Library/Application Support/x-chat` |
+| **Linux** | `~/.config/x-chat` |
+| **Windows** | `%AppData%\x-chat` |
 
 可用 `X_CHAT_DATA` 指定其他数据目录；在 `serve` 模式下可用 `X_CHAT_TOKEN` 设置访问令牌，`-token` 和 `-no-auth` 优先。
 
