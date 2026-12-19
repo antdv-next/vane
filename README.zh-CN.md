@@ -4,8 +4,8 @@
   <p><strong>本地优先的多 Agent 编程工作台，每一步清晰可见。</strong></p>
   <p><a href="./README.md">English</a> · <strong>简体中文</strong></p>
   <p>
-    <a href="https://github.com/antdv-next/x-chat"><img src="https://img.shields.io/badge/GitHub-antdv--next%2Fx--chat-181717?logo=github" alt="Vane GitHub" /></a>
-    <a href="LICENSE"><img src="https://img.shields.io/github/license/antdv-next/x-chat" alt="MIT 许可证" /></a>
+    <a href="https://github.com/antdv-next/vane"><img src="https://img.shields.io/badge/GitHub-antdv--next%2Fvane-181717?logo=github" alt="Vane GitHub" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/antdv-next/vane" alt="MIT 许可证" /></a>
   </p>
   <p>
     <a href="#-功能特性">功能特性</a> ·
@@ -53,7 +53,7 @@
     </td>
     <td width="50%" valign="top">
       <h3>🖥️ 单二进制兼顾桌面端与浏览器</h3>
-      <p>应用内置前端与 Node.js sidecar，从 Dock 启动也能读取登录 Shell 环境；运行 <code>x-chat serve</code> 即可在局域网浏览器中打开完全一致的界面。</p>
+      <p>应用内置前端与 Node.js sidecar，从 Dock 启动也能读取登录 Shell 环境；运行 <code>vane serve</code> 即可在局域网浏览器中打开完全一致的界面。</p>
     </td>
   </tr>
 </table>
@@ -98,16 +98,16 @@
 
 克隆仓库后运行 `pnpm install`。使用 `pnpm dev` 启动桌面应用，或使用 `pnpm serve` 在浏览器中打开工作台。
 
-在浏览器使用时，打开 `x-chat serve` 打印的网址。
+在浏览器使用时，打开 `vane serve` 打印的网址。
 
 ```bash
-x-chat serve                                          # 本机 4311 端口，随机令牌
-x-chat serve -addr 0.0.0.0:4311 -token '<your-token>'  # 允许局域网访问
-x-chat serve -no-auth                                 # 用于本地开发
-x-chat serve -pair -remote-url https://mac.example.com  # 用自有域名做端到端加密远程配对
+vane serve                                          # 本机 4311 端口，随机令牌
+vane serve -addr 0.0.0.0:4311 -token '<your-token>'  # 允许局域网访问
+vane serve -no-auth                                 # 用于本地开发
+vane serve -pair -remote-url https://mac.example.com  # 用自有域名做端到端加密远程配对
 ```
 
-配对链接与审批通知默认打开托管在 `https://antdv-next.github.io/x-chat/app` 的远程工作台（`https://antdv-next.github.io/x-chat/` 为项目落地页，并会自动兼容跳转旧版 `?pair=` / `?host=` 链接）；选择「自定义 / Tailscale」方式时会改用你自己的地址，而在「设置 → 远程控制」里二维码旁的「配对链接域名」（或 `-remote-webapp-url`、`X_CHAT_WEBAPP_URL`）填写的域名始终优先。远程控制监听端口本身就带着这套页面，反代过去即可，无需另外托管。
+配对链接与审批通知默认打开托管在 `https://antdv-next.github.io/vane/app` 的远程工作台（`https://antdv-next.github.io/vane/` 为项目落地页，并会自动兼容跳转旧版 `?pair=` / `?host=` 链接）；选择「自定义 / Tailscale」方式时会改用你自己的地址，而在「设置 → 远程控制」里二维码旁的「配对链接域名」（或 `-remote-webapp-url`、`X_CHAT_WEBAPP_URL`）填写的域名始终优先。远程控制监听端口本身就带着这套页面，反代过去即可，无需另外托管。
 
 ## Git Worktree
 
@@ -146,8 +146,8 @@ flowchart LR
 使用 Node.js 22.6 或更新版本。pnpm 和 Go 版本分别见 `package.json` 与 `go.mod`。
 
 ```bash
-git clone https://github.com/antdv-next/x-chat.git
-cd x-chat
+git clone https://github.com/antdv-next/vane.git
+cd vane
 pnpm install
 pnpm build:sidecar                 # 打包到 internal/sidecar/dist
 pnpm dev                           # 桌面窗口 + Vite（5173 端口）
@@ -166,7 +166,7 @@ pnpm build                        # 安装包输出到 build/<os>-<arch>/
 
 | 路径 | 用途 |
 | --- | --- |
-| `main.go` | `x-chat` 和 `x-chat serve` 的入口 |
+| `main.go` | `vane` 和 `vane serve` 的入口 |
 | `internal/host/` | 会话、存储、sidecar 生命周期、Host API 和 HTTP 服务 |
 | `sidecar/src/main.ts` | ACP 协议桥接与 Agent 适配 |
 | `web/src/` | 使用 Antdv Next 和 Antdv X 的 Vue 前端 |
@@ -174,7 +174,7 @@ pnpm build                        # 安装包输出到 build/<os>-<arch>/
 
 ## 参与贡献
 
-欢迎提交问题、功能建议、文档改进和 Pull Request。反馈问题时，请附上系统、Vane 版本、使用的 Agent 和复现步骤。[GitHub Issues](https://github.com/antdv-next/x-chat/issues)
+欢迎提交问题、功能建议、文档改进和 Pull Request。反馈问题时，请附上系统、Vane 版本、使用的 Agent 和复现步骤。[GitHub Issues](https://github.com/antdv-next/vane/issues)
 
 提交 PR 时，请 Fork 仓库并从 `main` 创建分支。构建 sidecar 后运行 `pnpm typecheck` 和 `go test ./...`。ACP 实现放在 `sidecar/`，界面通过 Host API 发出请求。[开发约定](AGENTS.md)
 
