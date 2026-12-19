@@ -4,8 +4,8 @@
   <p><strong>A local-first multi-agent coding workbench — every step visible.</strong></p>
   <p><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a></p>
   <p>
-    <a href="https://github.com/antdv-next/x-chat"><img src="https://img.shields.io/badge/GitHub-antdv--next%2Fx--chat-181717?logo=github" alt="Vane on GitHub" /></a>
-    <a href="LICENSE"><img src="https://img.shields.io/github/license/antdv-next/x-chat" alt="MIT License" /></a>
+    <a href="https://github.com/antdv-next/vane"><img src="https://img.shields.io/badge/GitHub-antdv--next%2Fvane-181717?logo=github" alt="Vane on GitHub" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/antdv-next/vane" alt="MIT License" /></a>
   </p>
   <p>
     <a href="#-features">Features</a> ·
@@ -100,16 +100,16 @@
 
 Clone the repository and run `pnpm install`. Start the desktop app with `pnpm dev` or open the browser UI with `pnpm serve`.
 
-To use the same UI in a browser, open the URL printed by `x-chat serve`:
+To use the same UI in a browser, open the URL printed by `vane serve`:
 
 ```bash
-x-chat serve                                          # localhost:4311, random token
-x-chat serve -addr 0.0.0.0:4311 -token '<your-token>'  # listen on the LAN
-x-chat serve -no-auth                                 # local development
-x-chat serve -pair -remote-url https://mac.example.com  # E2EE remote pairing on your own domain
+vane serve                                          # localhost:4311, random token
+vane serve -addr 0.0.0.0:4311 -token '<your-token>'  # listen on the LAN
+vane serve -no-auth                                 # local development
+vane serve -pair -remote-url https://mac.example.com  # E2EE remote pairing on your own domain
 ```
 
-Pairing links and approval notifications open the hosted web console at `https://antdv-next.github.io/x-chat/app` (while `https://antdv-next.github.io/x-chat/` hosts the project landing page and redirects legacy `?pair=` / `?host=` links automatically). In **Custom / Tailscale** mode they follow your own address instead, and any domain you enter beside the pairing QR under **Settings → Remote Control** (or `-remote-webapp-url`, `X_CHAT_WEBAPP_URL`) wins outright — the app ships in the remote listener, so a reverse proxy to it needs no extra hosting.
+Pairing links and approval notifications open the hosted web console at `https://antdv-next.github.io/vane/app` (while `https://antdv-next.github.io/vane/` hosts the project landing page and redirects legacy `?pair=` / `?host=` links automatically). In **Custom / Tailscale** mode they follow your own address instead, and any domain you enter beside the pairing QR under **Settings → Remote Control** (or `-remote-webapp-url`, `X_CHAT_WEBAPP_URL`) wins outright — the app ships in the remote listener, so a reverse proxy to it needs no extra hosting.
 
 ## Git Worktrees
 
@@ -148,8 +148,8 @@ Set `X_CHAT_DATA` to override the data directory. In `serve` mode, `X_CHAT_TOKEN
 Use Node.js 22.6 or later, the pnpm version in `package.json`, and the Go version in `go.mod`.
 
 ```bash
-git clone https://github.com/antdv-next/x-chat.git
-cd x-chat
+git clone https://github.com/antdv-next/vane.git
+cd vane
 pnpm install
 pnpm build:sidecar                 # bundle into internal/sidecar/dist
 pnpm dev                           # desktop window + Vite on port 5173
@@ -168,7 +168,7 @@ pnpm build                        # package installers under build/<os>-<arch>/
 
 | Path | Purpose |
 | --- | --- |
-| `main.go` | Entry point for `x-chat` and `x-chat serve` |
+| `main.go` | Entry point for `vane` and `vane serve` |
 | `internal/host/` | Sessions, persistence, sidecar lifecycle, Host API, and HTTP service |
 | `sidecar/src/main.ts` | ACP protocol bridge and agent adapters |
 | `web/src/` | Vue frontend built with Antdv Next and Antdv X |
@@ -176,7 +176,7 @@ pnpm build                        # package installers under build/<os>-<arch>/
 
 ## Contributing
 
-Bug reports, feature suggestions, documentation improvements, and pull requests are welcome. When reporting a bug, include your OS, Vane version, agent, and steps to reproduce it. [GitHub Issues](https://github.com/antdv-next/x-chat/issues)
+Bug reports, feature suggestions, documentation improvements, and pull requests are welcome. When reporting a bug, include your OS, Vane version, agent, and steps to reproduce it. [GitHub Issues](https://github.com/antdv-next/vane/issues)
 
 For a pull request, fork the repository, create a branch from `main`, and run `pnpm typecheck` and `go test ./...` after building the sidecar. Keep the ACP implementation in `sidecar/` and send UI requests through the Host API. [Development guidelines](AGENTS.md)
 
