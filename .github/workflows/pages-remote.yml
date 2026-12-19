@@ -6,6 +6,7 @@ on:
     paths:
       - "site/**"
       - "web/**"
+      - "scripts/build-site.mjs"
       - "vite.config.ts"
       - "uno.config.ts"
       - "package.json"
@@ -37,23 +38,13 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec vite build
-
-      - name: Assemble Pages bundle
-        run: |
-          rm -rf .pages-dist
-          mkdir -p .pages-dist/app
-          cp -R site/. .pages-dist/
-          rm -f .pages-dist/README.md
-          cp -R internal/webdist/dist/. .pages-dist/app/
-          rm -f .pages-dist/app/.gitkeep
-          touch .pages-dist/.nojekyll
+      - run: pnpm build:site
 
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: .pages-dist
+          path: site-dist
 
   deploy:
     name: Deploy to GitHub Pages
