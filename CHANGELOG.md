@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.0.24
+
+### English
+
+- Fixed the Windows self-update loop introduced by the 0.0.23 rebrand: the update feed now points directly to the renamed repository instead of relying on GitHub's 301 redirect from `antdv-next/x-chat`.
+- Added a release guard (`scripts/check-app-name.mjs`, run in CI and before publishing) that fails the build if the app name — and therefore the Windows executable name — ever changes without an explicit migration, so a future rebrand cannot silently break in-app updates again.
+- **Windows users who saw the same update prompt repeat after 0.0.23:** the 0.0.23 archive renamed `x-chat.exe` to `Vane.exe`, and mygo's updater keeps the name of the *running* executable, so installs upgraded through the app kept launching the old `x-chat.exe`. In-app updates cannot retroactively fix those installs — please download and run the `vane-setup-0.0.24-amd64.exe` installer to complete the upgrade. Fresh installs and upgrades from 0.0.23 are unaffected.
+
+### 简体中文
+
+- 修复 0.0.23 品牌升级引入的 Windows 自更新死循环:更新源现在直接指向改名后的仓库,不再依赖 GitHub 对旧仓库 `antdv-next/x-chat` 的 301 跳转。
+- 新增发版守卫(`scripts/check-app-name.mjs`,在 CI 和发布前运行):一旦应用名称(也就是 Windows 可执行文件名)在没有明确迁移方案的情况下被改动,构建即失败,避免未来再次因改名破坏应用内更新。
+- **在 0.0.23 后反复看到同一更新提示的 Windows 用户:** 0.0.23 安装包把 `x-chat.exe` 改名为 `Vane.exe`,而 mygo 更新器会保留「正在运行的可执行文件」的名字,因此通过应用内更新升级的安装仍会启动旧的 `x-chat.exe`。应用内更新无法追溯修复这类安装,请下载并运行 `vane-setup-0.0.24-amd64.exe` 安装器完成升级。全新安装以及从 0.0.23 升级不受影响。
+
 ## 0.0.23
 
 ### English
