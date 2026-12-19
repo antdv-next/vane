@@ -188,6 +188,10 @@ func run(dir, archiveName, canonical, legacy string) error {
 	if err := m.setField("size", int64(len(data))); err != nil {
 		return err
 	}
+	// mygo built deltas from a stage without the legacy name, and the updater
+	// prefers a matching delta over the full archive: drop them so every
+	// Windows install gets the archive that carries both names.
+	delete(m.fields, "deltas")
 	if err := m.setField("signature", base64.StdEncoding.EncodeToString(ed25519.Sign(key, sum[:]))); err != nil {
 		return err
 	}
@@ -203,6 +207,9 @@ func run(dir, archiveName, canonical, legacy string) error {
 }
 
 func refreshChecksums(dir, archiveName string) error {
+	if dir == "" {
+		dir = filepath.Join("build", "windows-amd64")
+	}
 	if archiveName == "" {
 		manifestBytes, err := os.ReadFile(filepath.Join(dir, "update-windows-amd64.json"))
 		if err != nil {
@@ -237,7 +244,11 @@ func updateChecksums(path, archiveName string, data []byte) error {
 		return err
 	}
 	sum := fmt.Sprintf("%x", sha256.Sum256(data))
-	lines := strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")
+	raw := strings.TrimRight(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")
+	var lines []string
+	if raw != "" {
+		lines = strings.Split(raw, "\n")
+	}
 	found := false
 	for i, line := range lines {
 		fields := strings.Fields(line)

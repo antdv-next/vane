@@ -156,7 +156,7 @@ const MANAGED_AGENT_SPECS = [
 
 const agents = computed(() => store.agents);
 const appLogo = `${import.meta.env.BASE_URL}favicon.svg`;
-const REPO_URL = "https://github.com/antdv-next/x-chat";
+const REPO_URL = "https://github.com/antdv-next/vane";
 const ISSUES_URL = `${REPO_URL}/issues`;
 const DOWNLOAD_URL = "https://github.com/antdv-next/vane/releases/latest";
 // Installs that upgraded in-app before the rebrand are still launched from
@@ -164,7 +164,11 @@ const DOWNLOAD_URL = "https://github.com/antdv-next/vane/releases/latest";
 // those installs need the installer once to switch to the Vane.exe launcher.
 const legacyLauncher = computed(() => {
   const name = store.boot?.executableName?.toLowerCase() ?? "";
-  return name === "x-chat.exe" || name === "x-chat";
+  return (
+    store.boot?.mode === "desktop" &&
+    store.boot.platform === "windows" &&
+    name === "x-chat.exe"
+  );
 });
 const managedRows = computed(() =>
   MANAGED_AGENT_SPECS.map((spec) => {

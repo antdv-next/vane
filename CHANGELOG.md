@@ -4,13 +4,13 @@
 
 ### English
 
-- Fixed the Windows self-update loop introduced by the 0.0.23 rebrand: the update feed now points directly to the renamed repository instead of relying on GitHub's 301 redirect from `antdv-next/x-chat`.
+- Fixed the Windows self-update loop introduced by the 0.0.23 rebrand: the update feed, About repository links, and default remote pairing Web Console URL (`https://antdv-next.github.io/vane/app`) now point directly to the renamed repository instead of relying on redirects from `antdv-next/x-chat`.
 - Added a release guard (`scripts/check-app-name.mjs`, run in CI and before publishing) that fails the build if the app name — and therefore the Windows executable name — ever changes without an explicit migration, so a future rebrand cannot silently break in-app updates again.
 - **Windows users who saw the same update prompt repeat after 0.0.23 are now upgraded automatically.** The 0.0.23 archive renamed `x-chat.exe` to `Vane.exe`, and mygo's updater keeps the name of the *running* executable, so installs upgraded through the app kept launching the old `x-chat.exe`. The 0.0.24 update archive carries both `Vane.exe` and `x-chat.exe`, so whichever launcher a user is running is replaced and everyone reaches 0.0.24. Settings › About now warns installs still launched from `x-chat.exe` to switch to the `Vane.exe` launcher via the installer; a future major release may drop the legacy launcher.
 
 ### 简体中文
 
-- 修复 0.0.23 品牌升级引入的 Windows 自更新死循环:更新源现在直接指向改名后的仓库,不再依赖 GitHub 对旧仓库 `antdv-next/x-chat` 的 301 跳转。
+- 修复 0.0.23 品牌升级引入的 Windows 自更新死循环：更新源、关于页仓库链接与默认远程配对工作台地址（`https://antdv-next.github.io/vane/app`）现在直接指向改名后的仓库，不再依赖旧仓库 `antdv-next/x-chat` 的跳转。
 - 新增发版守卫(`scripts/check-app-name.mjs`,在 CI 和发布前运行):一旦应用名称(也就是 Windows 可执行文件名)在没有明确迁移方案的情况下被改动,构建即失败,避免未来再次因改名破坏应用内更新。
 - **在 0.0.23 后反复看到同一更新提示的 Windows 用户,现在会自动升级。** 0.0.23 安装包把 `x-chat.exe` 改名为 `Vane.exe`,而 mygo 更新器会保留「正在运行的可执行文件」的名字,因此通过应用内更新升级的安装仍会启动旧的 `x-chat.exe`。0.0.24 的更新包同时携带 `Vane.exe` 与 `x-chat.exe`,无论用户当前用哪个启动器都会被替换,所有用户都能升级到 0.0.24。「设置 › 关于」现在会提醒仍从 `x-chat.exe` 启动的安装改用 `Vane.exe` 启动器,后续大版本可能移除旧启动器的支持。
 
