@@ -1,5 +1,6 @@
 node_modules/
 build/
+site-dist/
 .mygo/
 internal/webdist/dist/*
 !internal/webdist/dist/.gitkeep

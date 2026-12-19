@@ -1,0 +1,100 @@
+name: deploy-site
+
+# Deploys the landing page and the web console (/app/) to the 1Panel servers,
+# the same way as antdv-next/antdv-next. GitHub Pages (pages-remote.yml) stays:
+# the app's default pairing URL points at it.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  # Redeploy main by hand, e.g. after adding a server.
+  workflow_dispatch:
+
+# Only runs that will actually deploy share the `deploy-site-main` group. CI
+# runs of pull requests start a run that is skipped below; a group of their own
+# keeps them from cancelling a deployment in progress.
+concurrency:
+  group: ${{ ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')) && 'deploy-site-main' || format('deploy-site-skip-{0}', github.run_id) }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # CI green + push to main (the head_branch of a fork's PR may also be
+    # called main, hence the event check). Skipped until DEPLOY_TARGETS is set.
+    if: >-
+      ${{
+        github.repository == 'antdv-next/vane' &&
+        vars.DEPLOY_TARGETS != '' &&
+        (
+          (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+          (
+            github.event.workflow_run.conclusion == 'success' &&
+            github.event.workflow_run.event == 'push' &&
+            github.event.workflow_run.head_branch == 'main'
+          )
+        )
+      }}
+    name: Build site & web console
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The commit CI tested, not the current head of main.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:site
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site-dist
+          path: site-dist
+          if-no-files-found: error
+
+  deploy:
+    needs: build
+
+    # One job per server; a server that fails does not hold back the others.
+    # The servers are the GitHub Environments listed in the repository variable
+    # DEPLOY_TARGETS, a JSON array such as ["production","production-cn"]. Every
+    # environment holds its server's settings under the same names:
+    #   secrets: ONEPANEL_BASE_URL, ONEPANEL_API_KEY, ONEPANEL_KEY_ID (optional)
+    #   vars:    ONEPANEL_SITE, ONEPANEL_VERIFY_URL (optional), ONEPANEL_SIGNATURE (optional)
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: ${{ fromJSON(vars.DEPLOY_TARGETS) }}
+
+    name: Deploy (${{ matrix.environment }})
+    environment: ${{ matrix.environment }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: site-dist
+          path: site-dist
+
+      - name: Deploy to 1Panel
+        uses: aibayanyu20/deploy-1panel@v1
+        with:
+          base-url: ${{ secrets.ONEPANEL_BASE_URL }}
+          api-key: ${{ secrets.ONEPANEL_API_KEY }}
+          key-id: ${{ secrets.ONEPANEL_KEY_ID }}
+          site: ${{ vars.ONEPANEL_SITE }}
+          signature: ${{ vars.ONEPANEL_SIGNATURE }}
+          verify-url: ${{ vars.ONEPANEL_VERIFY_URL }}
+          dir: site-dist
+          keep: 5
+          # Under workflow_run, GITHUB_SHA is the head of main, not the tested commit.
+          sha: ${{ github.event.workflow_run.head_sha || github.sha }}
+          target: ${{ matrix.environment }}

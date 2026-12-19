@@ -27,6 +27,28 @@ cd site && python3 -m http.server 4399   # or any static file server
 - **GitHub stats**: star count and latest release tag are fetched from the public
   GitHub API (cached for an hour); the static fallbacks stay if the request fails.
 
-## Deployment (GitHub Pages)
+## Deployment
 
-`.github/workflows/pages-remote.yml` publishes this landing page at the GitHub Pages root (`https://antdv-next.github.io/x-chat/`) and places the Vue remote web console at `/app/` (`https://antdv-next.github.io/x-chat/app/`). Legacy `?pair=`, `?data=`, `?host=`, and `?conv=` links arriving at the root are redirected to `./app/` before first paint.
+`pnpm build:site` assembles `site-dist/`: this landing page at the root and the Vue remote web console under `app/`. All paths are relative, so one bundle serves both targets below. Legacy `?pair=`, `?data=`, `?host=`, and `?conv=` links arriving at the root are redirected to `./app/` before first paint.
+
+### GitHub Pages
+
+`.github/workflows/pages-remote.yml` publishes it to `https://antdv-next.github.io/vane/` (console at `https://antdv-next.github.io/vane/app/`, the app's default pairing URL).
+
+### 1Panel servers
+
+`.github/workflows/deploy-site.yml` deploys every push to `main` that passes CI, through [deploy-1panel](https://github.com/aibayanyu20/deploy-1panel); it can also be started by hand on `main`. Each server is a GitHub Environment, so adding one is a settings change:
+
+| Where | Name | Kind | Example |
+|---|---|---|---|
+| Each environment | `ONEPANEL_BASE_URL` | secret | `https://203.0.113.7:12345` |
+| Each environment | `ONEPANEL_API_KEY` | secret | |
+| Each environment | `ONEPANEL_KEY_ID` | secret, optional | |
+| Each environment | `ONEPANEL_SITE` | variable | `vane.example.com` |
+| Each environment | `ONEPANEL_VERIFY_URL` | variable, optional | `https://vane.example.com` |
+| Each environment | `ONEPANEL_SIGNATURE` | variable, optional | `hmac-sha256` |
+| Repository | `DEPLOY_TARGETS` | variable | `["production","production-cn"]` |
+
+Create the static website in 1Panel first, and set `DEPLOY_TARGETS` last: the workflow is skipped until it exists. The site must own its website, since a deploy switches the website's whole root. Serve it over HTTPS.
+
+`.github/workflows/rollback-site.yml` points a server back at an earlier release (the last 5 are kept).

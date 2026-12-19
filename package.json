@@ -19,6 +19,7 @@
     "dev:web": "pnpm build:sidecar && vite",
     "build": "mygo build",
     "build:web": "pnpm build:sidecar && vite build",
+    "build:site": "node scripts/build-site.mjs",
     "build:sidecar": "node scripts/build-sidecar.mjs",
     "serve": "pnpm build:web && go run . serve -addr 0.0.0.0:4311",
     "typecheck": "vue-tsc --noEmit -p tsconfig.json",
