@@ -231,12 +231,34 @@ jobs:
         shell: bash
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           sign=()
           if [ -n "${MACOS_SIGNING_IDENTITY:-}" ]; then
             sign=(-sign "$MACOS_SIGNING_IDENTITY")
           fi
+          if [ "${{ runner.os }}" != "Windows" ]; then
+            pnpm exec mygo build -platform "${{ matrix.platform }}" "${sign[@]}" -upload
+            exit 0
+          fi
+
+          # Windows gets the normal signed build first, so the installer,
+          # install.ps1 and the checksums are published exactly as mygo makes
+          # them. We then patch the update archive to carry both executable
+          # names (Vane.exe and the legacy x-chat.exe) and replace just the
+          # archive, its manifest and the checksums. See tools/dualexe.
           pnpm exec mygo build -platform "${{ matrix.platform }}" "${sign[@]}" -upload
+
+          go run ./tools/dualexe -dir build/windows-amd64
+
+          # Refresh the cumulative checksums that mygo left on the release.
+          gh release download "$TAG" --repo "$GH_REPO" --pattern SHA256SUMS --dir build/windows-amd64 --clobber
+          go run ./tools/dualexe -dir build/windows-amd64 -checksums-only
+
+          gh release upload "$TAG" --repo "$GH_REPO" --clobber \
+            build/windows-amd64/*.tar.gz \
+            build/windows-amd64/update-windows-amd64.json \
+            build/windows-amd64/SHA256SUMS
 
   publish:
     name: Publish Release

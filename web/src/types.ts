@@ -816,6 +816,8 @@ export interface PushReplayResult {
 
 export interface Bootstrap {
   version: string;
+  /** File name the app was launched from, e.g. Vane.exe or the legacy x-chat.exe. */
+  executableName?: string;
   platform: string;
   mode: "desktop" | "web";
   hostname?: string;

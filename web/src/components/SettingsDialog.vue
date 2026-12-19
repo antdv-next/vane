@@ -158,6 +158,14 @@ const agents = computed(() => store.agents);
 const appLogo = `${import.meta.env.BASE_URL}favicon.svg`;
 const REPO_URL = "https://github.com/antdv-next/x-chat";
 const ISSUES_URL = `${REPO_URL}/issues`;
+const DOWNLOAD_URL = "https://github.com/antdv-next/vane/releases/latest";
+// Installs that upgraded in-app before the rebrand are still launched from
+// x-chat.exe. mygo's updater keeps the running exe's name across updates, so
+// those installs need the installer once to switch to the Vane.exe launcher.
+const legacyLauncher = computed(() => {
+  const name = store.boot?.executableName?.toLowerCase() ?? "";
+  return name === "x-chat.exe" || name === "x-chat";
+});
 const managedRows = computed(() =>
   MANAGED_AGENT_SPECS.map((spec) => {
     const known = store.agents.find((a) => a.id === spec.id);
@@ -1887,6 +1895,22 @@ const activeNav = computed(() => {
               </div>
               <Button size="small" @click="checkUpdates">检查更新</Button>
             </section>
+
+            <div
+              v-if="legacyLauncher"
+              class="rounded-[10px] border border-solid border-warn bg-warn-soft/35 px-3.5 py-3 text-[11.5px] text-ink-2 leading-[1.65]"
+            >
+              <div class="flex items-center gap-1.5 text-[12.5px] fw-600 text-warn">
+                <InfoCircleOutlined />
+                <span>请改用 Vane 启动</span>
+              </div>
+              <div class="mt-1.5">
+                检测到你仍通过 <code class="font-mono">x-chat.exe</code> 启动本应用。自品牌升级后，新版本已改用
+                <code class="font-mono">Vane.exe</code> 启动；后续大版本可能移除对 <code class="font-mono">x-chat.exe</code>
+                启动方式的支持。建议下载并安装最新版安装器，切换到 Vane 启动，以确保后续能持续、无感地更新。
+              </div>
+              <Button class="mt-2" size="small" @click="openExternalUrl(DOWNLOAD_URL)">下载安装器</Button>
+            </div>
 
             <section class="flex items-center gap-[14px] py-[10px] border-0 border-b border-solid border-line last-of-type:border-b-0">
               <div class="flex-1 min-w-0">
