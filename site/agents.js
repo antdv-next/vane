@@ -1,9 +1,9 @@
-// Vane landing page — the agents drift freely; Vane reaches out to one when it
-// has a task and lets go once the result is back. A button switches to delegation:
+// Vane landing page — the agent grid can open into a stage that shows delegation:
 // a lead agent hands its plan to Vane, which dispatches to several agents at once
-// and returns their results together. Without JS the list stays a grid.
+// and returns their results together. The grid is the default; a button switches.
 (() => {
   const sea = document.getElementById('agent-sea');
+  const stage = sea?.querySelector('.sea-stage');
   const canvas = sea?.querySelector('.sea-canvas');
   const ctx = canvas?.getContext('2d');
   if (!ctx) return;
@@ -11,38 +11,23 @@
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const toggle = sea.querySelector('.sea-toggle');
   const hub = sea.querySelector('.sea-hub');
-  const bar = document.getElementById('sea-bar');
-  const statusText = bar.querySelector('.sea-status');
+  const statusText = sea.querySelector('.sea-status');
   const modeBtn = document.getElementById('sea-mode');
 
-  // Scattered resting spots, as fractions of the stage. Each agent roams around its own.
+  // Where everyone floats, as fractions of the stage: the lead on one side of Vane, the
+  // first two workers on the other, the rest close to the grid cell they come from.
   const WIDE = [
-    [0.09, 0.6], [0.67, 0.74], [0.18, 0.2], [0.38, 0.2], [0.2, 0.85],
-    [0.62, 0.17], [0.82, 0.24], [0.33, 0.66], [0.91, 0.6], [0.81, 0.84],
+    [0.14, 0.48], [0.74, 0.3], [0.32, 0.14], [0.56, 0.12], [0.9, 0.15],
+    [0.75, 0.68], [0.32, 0.86], [0.57, 0.87], [0.9, 0.47], [0.9, 0.83],
   ];
   const NARROW = [
-    [0.5, 0.21], [0.8, 0.56], [0.2, 0.12], [0.8, 0.14], [0.22, 0.88],
-    [0.17, 0.3], [0.82, 0.33], [0.32, 0.7], [0.18, 0.47], [0.74, 0.79],
+    [0.5, 0.11], [0.83, 0.27], [0.17, 0.27], [0.83, 0.47], [0.17, 0.47],
+    [0.8, 0.69], [0.2, 0.69], [0.5, 0.75], [0.3, 0.89], [0.7, 0.89],
   ];
-  // Delegation: the lead on one side of Vane, the others mostly on the far side. Every
-  // spot is a short swim from the drifting one, so nobody has to pass through Vane.
-  const LEAD_WIDE = [
-    [0.14, 0.48], [0.75, 0.68], [0.32, 0.14], [0.56, 0.12], [0.32, 0.86],
-    [0.74, 0.3], [0.9, 0.15], [0.57, 0.87], [0.9, 0.47], [0.9, 0.83],
-  ];
-  const LEAD_NARROW = [
-    [0.5, 0.11], [0.8, 0.69], [0.17, 0.27], [0.83, 0.27], [0.3, 0.89],
-    [0.17, 0.47], [0.83, 0.47], [0.5, 0.75], [0.2, 0.69], [0.7, 0.89],
-  ];
-  // Coloured and monochrome brands take turns, so the stage never goes all white.
-  const ORDER = [0, 5, 8, 2, 7, 3, 1, 9, 6, 4];
 
-  // One task: reach out, work, bring the result back, then idle. Fractions of CYCLE seconds.
-  const CYCLE = 17;
-  const OUT = 0.09;
-  const WORK = 0.2;
-  const BACK = 0.29;
   const SPEED = 15; // px per second
+
+  const MOVE = 0.8; // seconds between the grid and the stage
 
   // Delegation rounds: the lead, and who gets which task. Times are in seconds.
   const LEAD = 0;
@@ -66,7 +51,7 @@
     el,
     i,
     color: el.style.getPropertyValue('--c').trim(),
-    x: 0, y: 0, vx: 0, vy: 0, hx: 0, hy: 0, halfW: 0,
+    x: 0, y: 0, vx: 0, vy: 0, hx: 0, hy: 0, sx: 0, sy: 0, gx: 0, gy: 0, halfW: 0,
     held: false, focus: 0, lit: -1, bend: 0.16, linked: false,
   }));
   for (const n of nodes) n.glow = glowSprite(n.color);
@@ -75,18 +60,16 @@
   let w = 0;
   let h = 0;
   let dpr = 1;
-  let time = 6;
+  let time = 0;
   let last = 0;
   let frame = 0;
   let inView = false;
   let paused = false;
-  let leading = false; // what the button asks for
-  let shownLeading = false; // what the links show; lags behind while they fade
-  let veil = 1;
+  let mode = 'grid'; // grid → opening → open → closing → grid
+  let moved = 0; // progress of opening or closing, 0 to 1
+  let veil = 0; // links fade in and out with the stage
   let round = 0;
   let clock = 0;
-  let settling = 0;
-  let hurry = 0; // seconds left of swimming briskly to a new place
   let step = '';
 
   function rgba(hex, a) {
@@ -116,32 +99,38 @@
   }
 
   function layout() {
-    const rect = sea.getBoundingClientRect();
-    const first = !w;
-    const sx = first ? 1 : rect.width / w;
-    const sy = first ? 1 : rect.height / h;
-    w = rect.width;
-    h = rect.height;
+    const sx = w ? stage.clientWidth / w : 1;
+    const sy = h ? stage.clientHeight / h : 1;
+    w = stage.clientWidth;
+    h = stage.clientHeight;
     dpr = Math.min(devicePixelRatio || 1, 2);
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
-    setHomes();
+    const spots = w <= 700 ? NARROW : WIDE;
     for (const n of nodes) {
       n.halfW = n.el.offsetWidth / 2;
-      n.x = first || reduceMotion.matches ? n.hx : n.x * sx;
-      n.y = first || reduceMotion.matches ? n.hy : n.y * sy;
-      keepInside(n);
+      n.hx = clamp(spots[n.i][0] * w, n.halfW + 14, w - n.halfW - 14);
+      n.hy = clamp(spots[n.i][1] * h, 38, h - 62);
+      n.x *= sx;
+      n.y *= sy;
     }
-    if (!frame) render();
   }
 
-  function setHomes() {
-    const narrow = w <= 700;
-    const spots = leading ? (narrow ? LEAD_NARROW : LEAD_WIDE) : narrow ? NARROW : WIDE;
+  // Icon centres in the grid. Reads the grid layout without painting it.
+  function measureGrid() {
+    const live = sea.classList.contains('is-live');
+    const transforms = nodes.map((n) => n.el.style.transform);
+    sea.classList.remove('is-live');
+    for (const n of nodes) n.el.style.transform = '';
+    const origin = sea.getBoundingClientRect();
     for (const n of nodes) {
-      n.hx = spots[n.i][0] * w;
-      n.hy = spots[n.i][1] * h;
+      const r = n.el.querySelector('.ag-i').getBoundingClientRect();
+      n.gx = r.left - origin.left + r.width / 2;
+      n.gy = r.top - origin.top + r.height / 2;
     }
+    sea.classList.toggle('is-live', live);
+    nodes.forEach((n, i) => (n.el.style.transform = transforms[i]));
+    return origin.height;
   }
 
   // x/y is the centre of the icon; the name hangs below it.
@@ -164,7 +153,7 @@
       const dy = n.hy - n.y;
       const away = Math.hypot(dx, dy);
       if (away > roam) {
-        const pull = hurry > 0 ? Math.min(190, (away - roam) * 2) : (away - roam) * 0.5;
+        const pull = (away - roam) * 0.5;
         fx += (dx / away) * pull;
         fy += (dy / away) * pull;
       }
@@ -185,7 +174,7 @@
       push(w / 2, h / 2 + 10, narrow ? 92 : 170, narrow ? 92 : 120);
 
       // Hovered or focused: hold still so it can be clicked.
-      const grip = Math.min(1, dt * (n.held ? 10 : hurry > 0 ? 3.5 : 1.6));
+      const grip = Math.min(1, dt * (n.held ? 10 : 1.6));
       n.vx += ((n.held ? 0 : fx) - n.vx) * grip;
       n.vy += ((n.held ? 0 : fy) - n.vy) * grip;
       n.x += n.vx * dt;
@@ -282,15 +271,6 @@
   const IDLE = { from: 0, to: 0, head: 0, dir: 0, alpha: 1, lit: 0 };
   const reaching = (reach, dir) => ({ from: 0, to: reach, head: reach, dir, alpha: 1, lit: clamp((reach - 0.75) * 4, 0, 1) });
 
-  function driftLink(n, still) {
-    if (still) return { ...reaching(1, 0), alpha: 0.45 };
-    const phase = (time / CYCLE + ORDER[n.i] / nodes.length) % 1;
-    if (phase < OUT) return reaching(ease(phase / OUT), 1);
-    if (phase < WORK) return reaching(1, 0);
-    if (phase < BACK) return reaching(1 - ease((phase - WORK) / (BACK - WORK)), -1);
-    return IDLE;
-  }
-
   const lastBack = () => RETURN + (ROUNDS[round].length - 1) * STAGGER + TRIP;
   const reportAt = () => lastBack() + 0.4;
   const roundLength = () => reportAt() + TRIP + 2;
@@ -327,7 +307,7 @@
 
   // Vane lights up briefly whenever a message or a result reaches it.
   function hubLevel() {
-    if (!shownLeading || reduceMotion.matches) return 0;
+    if (reduceMotion.matches) return 0;
     const arrivals = [TRIP, ...ROUNDS[round].map((_, k) => RETURN + k * STAGGER + TRIP)];
     return Math.max(...arrivals.map((at) => (clock < at ? 0 : clamp(1 - (clock - at) / 0.9, 0, 1)))) * veil;
   }
@@ -340,11 +320,9 @@
 
   function updateStatus() {
     const t = clock;
-    const next = !leading
-      ? 'drift'
-      : reduceMotion.matches
-        ? 'still'
-        : `${round}-${t < 0 ? 'ready' : t < DISPATCH ? 'plan' : t < DISPATCH + TRIP + 1 ? 'dispatch' : t < RETURN ? 'work' : t < reportAt() ? 'collect' : 'report'}`;
+    const next = reduceMotion.matches
+      ? 'still'
+      : `${round}-${t < 0 ? 'ready' : t < DISPATCH ? 'plan' : t < DISPATCH + TRIP + 1 ? 'dispatch' : t < RETURN ? 'work' : t < reportAt() ? 'collect' : 'report'}`;
     if (next === step) return;
     step = next;
     const lead = nameOf(LEAD);
@@ -352,7 +330,6 @@
     const names = team.map(([i]) => nameOf(i));
     const list = { zh: names.join('、'), en: `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` };
     const text = {
-      drift: ['需要哪个 Agent，Vane 就连上哪个。', 'Vane reaches out to whichever agent you need.'],
       still: [`${lead} 拆解任务，Vane 同时派给 ${list.zh}，再把结果一起交回。`, `${lead} plans the work, Vane dispatches it to ${list.en}, then returns the results together.`],
       ready: [`${lead} 担任主控，正在拆解任务。`, `${lead} takes the lead and breaks the work down.`],
       plan: [`${lead} 把任务分好，交给 Vane。`, `${lead} hands its plan to Vane.`],
@@ -377,7 +354,7 @@
     const others = Math.max(...nodes.map((n) => n.focus));
 
     for (const n of nodes) {
-      const link = shownLeading ? leadLink(n, still) : driftLink(n, still);
+      const link = leadLink(n, still);
       const dim = 1 - 0.65 * others * (1 - n.focus);
       const from = link.from * (1 - n.focus);
       const to = Math.max(link.to, n.focus);
@@ -398,7 +375,7 @@
         n.lit = level;
         n.el.style.setProperty('--lit', level);
       }
-      const idle = leading && n.i !== LEAD && !ROUNDS[round].some(([i]) => i === n.i);
+      const idle = n.i !== LEAD && !ROUNDS[round].some(([i]) => i === n.i);
       if (idle !== n.idle) {
         n.idle = idle;
         n.el.classList.toggle('is-idle', idle);
@@ -408,58 +385,120 @@
 
   const iconTop = () => (w <= 560 ? -21 : -24);
 
-  // Links of the old mode fade out before the new mode starts.
-  function advance(dt) {
-    if (leading !== shownLeading) {
-      veil = Math.max(0, veil - dt / 0.35);
-      if (veil === 0) {
-        shownLeading = leading;
-        round = 0;
-        clock = -0.5;
-        settling = 0;
-      }
-      return;
-    }
-    veil = Math.min(1, veil + dt / 0.35);
-    if (!leading) return;
-    // The first round waits until everyone has swum to their new place.
-    if (clock < 0 && settling < 6 && nodes.some((n) => Math.hypot(n.hx - n.x, n.hy - n.y) > (w <= 700 ? 40 : 90))) {
-      settling += dt;
-      return;
-    }
-    clock += dt;
-    if (clock >= roundLength()) {
-      round = (round + 1) % ROUNDS.length;
-      clock = 0;
-    }
+  function place(n, x, y) {
+    n.x = x;
+    n.y = y;
+    n.vx = n.vy = 0;
   }
 
-  function setLeading(next) {
-    hurry = next === leading ? 0 : 3;
-    leading = next;
-    sea.classList.toggle('is-leading', next);
-    setText(modeBtn, next ? '回到自由游动' : '看主控派活', next ? 'Back to free drift' : 'See a lead delegate');
-    setHomes();
-    if (reduceMotion.matches) {
-      shownLeading = next;
-      round = 0;
-      layout();
+  function advance(dt) {
+    if (mode === 'open') {
+      veil = Math.min(1, veil + dt / 0.35);
+      clock += dt;
+      if (clock >= roundLength()) {
+        round = (round + 1) % ROUNDS.length;
+        clock = 0;
+      }
+      swim(dt);
+      return;
     }
+    veil = Math.max(0, veil - dt / 0.25);
+    moved = Math.min(1, moved + dt / MOVE);
+    const opening = mode === 'opening';
+    const p = ease(moved);
+    for (const n of nodes) {
+      const tx = opening ? n.hx : n.gx;
+      const ty = opening ? n.hy : n.gy;
+      place(n, n.sx + (tx - n.sx) * p, n.sy + (ty - n.sy) * p);
+      n.focus = Math.max(0, n.focus - dt / 0.25);
+    }
+    if (moved === 1) opening ? settle() : backToGrid();
+  }
+
+  function settle() {
+    mode = 'open';
+    veil = 0;
+    round = 0;
+    clock = -0.3;
+  }
+
+  function backToGrid() {
+    mode = 'grid';
+    sea.classList.remove('is-live', 'is-leaving');
+    for (const n of nodes) {
+      n.el.style.transform = '';
+      n.el.style.removeProperty('--lit');
+      n.el.classList.remove('is-idle');
+      n.lit = -1;
+      n.idle = undefined;
+      if (reduceMotion.matches) continue;
+      for (const el of n.el.querySelectorAll('.ag-num, .ag-foot')) el.animate({ opacity: [0, 1] }, 300);
+    }
+    sync();
+  }
+
+  function resizeTo(from, to) {
+    for (const a of sea.getAnimations()) a.cancel();
+    if (!reduceMotion.matches) sea.animate({ height: [`${from}px`, `${to}px`] }, { duration: MOVE * 1000, easing: 'cubic-bezier(0.45, 0, 0.55, 1)' });
+  }
+
+  function open() {
+    const from = sea.getBoundingClientRect().height;
+    if (mode === 'grid') {
+      measureGrid();
+      for (const n of nodes) place(n, n.gx, n.gy);
+      w = h = 0;
+    }
+    sea.classList.add('is-live');
+    sea.classList.remove('is-leaving');
+    layout();
+    for (const n of nodes) [n.sx, n.sy] = [n.x, n.y];
+    mode = 'opening';
+    moved = 0;
+    round = 0;
+    clock = -1;
+    setPaused(false);
+    resizeTo(from, stage.offsetHeight + statusText.offsetHeight + 2);
+    if (reduceMotion.matches) showStill();
+    else render();
+  }
+
+  function close() {
+    const from = sea.getBoundingClientRect().height;
+    const to = measureGrid();
+    for (const n of nodes) [n.sx, n.sy] = [n.x, n.y];
+    mode = 'closing';
+    moved = 0;
+    setPaused(false);
+    if (reduceMotion.matches) return backToGrid();
+    sea.classList.add('is-leaving');
+    resizeTo(from, to);
+  }
+
+  function showStill() {
+    for (const n of nodes) place(n, n.hx, n.hy);
+    settle();
+    veil = 1;
+    render();
+  }
+
+  function labelButton() {
+    const opened = mode === 'opening' || mode === 'open';
+    setText(modeBtn, opened ? '回到宫格' : '看主控派活', opened ? 'Back to the grid' : 'See a lead delegate');
   }
 
   function tick(now) {
     const dt = clamp((now - last) / 1000, 0, 0.05);
     last = now;
     time += dt;
-    hurry = Math.max(0, hurry - dt);
     advance(dt);
-    swim(dt);
+    if (mode === 'grid') return;
     render();
     frame = requestAnimationFrame(tick);
   }
 
   function sync() {
-    const run = inView && !document.hidden && !paused && !reduceMotion.matches;
+    const run = mode !== 'grid' && inView && !document.hidden && !paused && !reduceMotion.matches;
     if (run && !frame) {
       last = performance.now();
       frame = requestAnimationFrame(tick);
@@ -469,11 +508,17 @@
     }
   }
 
+  function setPaused(next) {
+    paused = next;
+    toggle.setAttribute('aria-pressed', String(paused));
+    sync();
+  }
+
   for (const n of nodes) {
     const link = n.el.querySelector('.ag-link');
     const hold = (held) => () => {
       n.held = held;
-      if (!frame) {
+      if (mode === 'open' && !frame) {
         n.focus = held ? 1 : 0;
         render();
       }
@@ -484,32 +529,31 @@
     link.addEventListener('blur', hold(false));
   }
 
-  toggle.addEventListener('click', () => {
-    paused = !paused;
-    toggle.setAttribute('aria-pressed', String(paused));
-    sync();
-  });
   modeBtn.addEventListener('click', () => {
-    if (!shownLeading) {
-      round = 0;
-      clock = -1;
-    }
-    setLeading(!leading);
-    if (paused && !reduceMotion.matches) toggle.click();
+    if (mode === 'opening' || mode === 'open') close();
+    else open();
+    labelButton();
   });
+  toggle.addEventListener('click', () => setPaused(!paused));
   document.addEventListener('visibilitychange', sync);
-  reduceMotion.addEventListener('change', () => {
+
+  // A new width moves the grid cells too, so finish any transition right away.
+  const relayout = () => {
+    if (mode === 'grid' || stage.clientWidth === w) return;
+    if (mode === 'closing') return backToGrid();
     layout();
+    if (reduceMotion.matches) showStill();
+    else if (!frame) render();
+  };
+  new ResizeObserver(relayout).observe(stage);
+  reduceMotion.addEventListener('change', () => {
+    if (mode === 'closing') backToGrid();
+    else if (mode !== 'grid' && reduceMotion.matches) showStill();
     sync();
-    render();
   });
 
-  sea.classList.add('is-live');
-  bar.hidden = false;
-  setLeading(false);
-  new ResizeObserver(layout).observe(sea);
-  document.fonts?.ready.then(layout);
-  layout();
+  labelButton();
+  modeBtn.hidden = false;
   new IntersectionObserver((entries) => {
     inView = entries[entries.length - 1].isIntersecting;
     sync();

@@ -1111,47 +1111,42 @@ p {
 .sea-canvas,
 .sea-hub,
 .sea-lead,
-.sea-toggle {
+.sea-toggle,
+.sea-status {
   display: none;
 }
-.sea-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 24px;
-  min-height: 64px;
-  padding: 12px var(--pad-x);
-  border-bottom: 1px solid var(--line);
+.sea-mode {
+  margin-top: 18px;
   &[hidden] {
     display: none;
   }
-  .sea-status {
-    margin: 0;
-    color: var(--text-2);
-    font-size: 13.5px;
-    line-height: 20px;
-  }
-  .btn {
-    flex: none;
-  }
-  @media (max-width: 700px) {
-    flex-direction: column;
-    align-items: flex-start;
-    .sea-status {
-      min-height: 40px;
-    }
-  }
 }
 
-/* Live mode: the grid dissolves and the agents drift around Vane (agents.js) */
+/* Live mode: the grid opens into a stage where a lead delegates through Vane (agents.js) */
 .agent-sea.is-live {
-  position: relative;
-  height: 540px;
   overflow: hidden;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
-  @media (max-width: 560px) {
-    height: 620px;
+  .sea-stage {
+    position: relative;
+    height: 540px;
+    @media (max-width: 560px) {
+      height: 620px;
+    }
+  }
+  .sea-status {
+    display: block;
+    min-height: 44px;
+    margin: 0;
+    padding: 0 var(--pad-x) 20px;
+    color: var(--text-2);
+    font-size: 13.5px;
+    line-height: 22px;
+    text-align: center;
+    text-wrap: balance;
+    @media (max-width: 560px) {
+      min-height: 64px;
+    }
   }
   .sea-canvas {
     display: block;
@@ -1224,29 +1219,37 @@ p {
     opacity: 1;
     transform: none;
   }
-  /* Delegation mode: the lead is tagged, agents without a task step back */
-  &.is-leading {
-    .ag-link {
-      transition: opacity 0.5s;
-    }
-    .ag-cell.is-idle .ag-link:not(:hover, :focus-visible) {
-      opacity: 0.45;
-    }
-    .sea-lead {
-      position: absolute;
-      top: -9px;
-      left: 50%;
-      display: block;
-      padding: 0 7px;
-      border-radius: 999px;
-      background: var(--c);
-      color: #14100e;
-      font-size: 11px;
-      font-weight: 600;
-      line-height: 18px;
-      white-space: nowrap;
-      transform: translateX(-50%);
-    }
+  /* Agents without a task step back; the lead is tagged */
+  .ag-link {
+    transition: opacity 0.5s;
+  }
+  .ag-cell.is-idle .ag-link:not(:hover, :focus-visible) {
+    opacity: 0.45;
+  }
+  .sea-lead {
+    position: absolute;
+    top: -9px;
+    left: 50%;
+    display: block;
+    padding: 0 7px;
+    border-radius: 999px;
+    background: var(--c);
+    color: #14100e;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 18px;
+    white-space: nowrap;
+    transform: translateX(-50%);
+  }
+  .sea-hub,
+  .sea-lead,
+  .sea-status,
+  .sea-toggle {
+    animation: sea-in 0.45s var(--ease) 0.35s backwards;
+    transition: opacity 0.2s;
+  }
+  &.is-leaving :is(.sea-hub, .sea-lead, .sea-status, .sea-toggle) {
+    opacity: 0;
   }
   .ag-foot b {
     overflow: visible;
@@ -1312,6 +1315,11 @@ p {
         height: 42px;
       }
     }
+  }
+}
+@keyframes sea-in {
+  from {
+    opacity: 0;
   }
 }
 

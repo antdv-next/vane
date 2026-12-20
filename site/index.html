@@ -233,102 +233,101 @@
           </h2>
           <p class="band-sub" data-l="en">No API keys to re-enter. Any terminal ACP agent works out of the box.</p>
           <p class="band-sub" data-l="zh">免配密钥，终端里能跑的 ACP Agent 开箱即用。</p>
+          <button type="button" class="btn btn-ghost btn-sm sea-mode" id="sea-mode" hidden>
+            <span data-l="en"></span><span data-l="zh"></span>
+          </button>
         </div>
       </div>
 
-      <!-- Without JS this is a plain grid; agents.js sets .is-live and lets the agents drift. -->
+      <!-- A plain grid. The button above sets .is-live (agents.js) and shows a lead delegating. -->
       <div class="agent-sea" id="agent-sea">
-        <canvas class="sea-canvas" aria-hidden="true"></canvas>
-        <div class="sea-hub" aria-hidden="true">
-          <svg><use href="#vane-mark"/></svg>
-          <b>Vane</b>
+        <div class="sea-stage">
+          <canvas class="sea-canvas" aria-hidden="true"></canvas>
+          <div class="sea-hub" aria-hidden="true">
+            <svg><use href="#vane-mark"/></svg>
+            <b>Vane</b>
+          </div>
+          <ul class="agent-matrix" role="list">
+            <li class="ag-cell" style="--c:#d97757">
+              <a class="ag-link" href="https://docs.anthropic.com/en/docs/claude-code" rel="noopener">
+                <span class="ag-num">01</span>
+                <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-claude"/></svg>
+                <span class="sea-lead"><span data-l="en">Lead</span><span data-l="zh">主控</span></span>
+                <div class="ag-foot"><b>Claude Code</b><span>ACP</span></div>
+              </a>
+            </li>
+            <li class="ag-cell" style="--c:#f1f4f9">
+              <a class="ag-link" href="https://github.com/openai/codex" rel="noopener">
+                <span class="ag-num">02</span>
+                <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-codex"/></svg>
+                <div class="ag-foot"><b>Codex</b><span>ACP</span></div>
+              </a>
+            </li>
+            <li class="ag-cell" style="--c:#2adb5c">
+              <a class="ag-link" href="https://qoder.com" rel="noopener">
+                <span class="ag-num">03</span>
+                <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-qoder"/></svg>
+                <div class="ag-foot"><b>Qoder</b><span>ACP</span></div>
+              </a>
+            </li>
+            <li class="ag-cell" style="--c:#4285f4">
+              <a class="ag-link" href="https://antigravity.google/docs/cli/overview" rel="noopener">
+                <span class="ag-num">04</span>
+                <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-antigravity"/></svg>
+                <div class="ag-foot"><b>Antigravity</b><span>ACP</span></div>
+              </a>
+            </li>
+            <li class="ag-cell" style="--c:#f1f4f9">
+              <a class="ag-link" href="https://opencode.ai" rel="noopener">
+                <span class="ag-num">05</span>
+                <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-opencode"/></svg>
+                <div class="ag-foot"><b>OpenCode</b><span>ACP</span></div>
+              </a>
+            </li>
+            <li class="ag-cell" style="--c:#f1f4f9">
+              <a class="ag-link" href="https://x.ai/cli" rel="noopener">
+                <span class="ag-num">06</span>
+                <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-grok"/></svg>
+                <div class="ag-foot"><b>Grok Build</b><span>ACP</span></div>
+              </a>
+            </li>
+            <li class="ag-cell" style="--c:#f1f4f9">
+              <a class="ag-link" href="https://commandcode.ai" rel="noopener">
+                <span class="ag-num">07</span>
+                <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-commandcode"/></svg>
+                <div class="ag-foot"><b>Command Code</b><span>ACP</span></div>
+              </a>
+            </li>
+            <li class="ag-cell" style="--c:#f1f4f9">
+              <a class="ag-link" href="https://github.com/earendil-works/pi" rel="noopener">
+                <span class="ag-num">08</span>
+                <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-pi"/></svg>
+                <div class="ag-foot"><b>Pi</b><span>ACP</span></div>
+              </a>
+            </li>
+            <li class="ag-cell" style="--c:#38bdf8">
+              <a class="ag-link" href="https://github.com/can1357/oh-my-pi" rel="noopener">
+                <span class="ag-num">09</span>
+                <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-omp"/></svg>
+                <div class="ag-foot"><b>Oh My Pi</b><span>ACP</span></div>
+              </a>
+            </li>
+            <li class="ag-cell" style="--c:#00bc90">
+              <a class="ag-link" href="https://cnb.cool/codebuddy/codebuddy-code" rel="noopener">
+                <span class="ag-num">10</span>
+                <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-codebuddy"/></svg>
+                <div class="ag-foot"><b>CodeBuddy</b><span>ACP</span></div>
+              </a>
+            </li>
+          </ul>
+          <button type="button" class="sea-toggle" aria-pressed="false">
+            <span class="sr-only" data-l="en">Pause animation</span><span class="sr-only" data-l="zh">暂停动画</span>
+            <svg class="sea-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9M11 3.5v9"/></svg>
+            <svg class="sea-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5l7 4.5-7 4.5z"/></svg>
+          </button>
         </div>
-        <ul class="agent-matrix" role="list">
-          <li class="ag-cell" style="--c:#d97757">
-            <a class="ag-link" href="https://docs.anthropic.com/en/docs/claude-code" rel="noopener">
-              <span class="ag-num">01</span>
-              <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-claude"/></svg>
-              <span class="sea-lead"><span data-l="en">Lead</span><span data-l="zh">主控</span></span>
-              <div class="ag-foot"><b>Claude Code</b><span>ACP</span></div>
-            </a>
-          </li>
-          <li class="ag-cell" style="--c:#f1f4f9">
-            <a class="ag-link" href="https://github.com/openai/codex" rel="noopener">
-              <span class="ag-num">02</span>
-              <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-codex"/></svg>
-              <div class="ag-foot"><b>Codex</b><span>ACP</span></div>
-            </a>
-          </li>
-          <li class="ag-cell" style="--c:#2adb5c">
-            <a class="ag-link" href="https://qoder.com" rel="noopener">
-              <span class="ag-num">03</span>
-              <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-qoder"/></svg>
-              <div class="ag-foot"><b>Qoder</b><span>ACP</span></div>
-            </a>
-          </li>
-          <li class="ag-cell" style="--c:#4285f4">
-            <a class="ag-link" href="https://antigravity.google/docs/cli/overview" rel="noopener">
-              <span class="ag-num">04</span>
-              <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-antigravity"/></svg>
-              <div class="ag-foot"><b>Antigravity</b><span>ACP</span></div>
-            </a>
-          </li>
-          <li class="ag-cell" style="--c:#f1f4f9">
-            <a class="ag-link" href="https://opencode.ai" rel="noopener">
-              <span class="ag-num">05</span>
-              <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-opencode"/></svg>
-              <div class="ag-foot"><b>OpenCode</b><span>ACP</span></div>
-            </a>
-          </li>
-          <li class="ag-cell" style="--c:#f1f4f9">
-            <a class="ag-link" href="https://x.ai/cli" rel="noopener">
-              <span class="ag-num">06</span>
-              <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-grok"/></svg>
-              <div class="ag-foot"><b>Grok Build</b><span>ACP</span></div>
-            </a>
-          </li>
-          <li class="ag-cell" style="--c:#f1f4f9">
-            <a class="ag-link" href="https://commandcode.ai" rel="noopener">
-              <span class="ag-num">07</span>
-              <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-commandcode"/></svg>
-              <div class="ag-foot"><b>Command Code</b><span>ACP</span></div>
-            </a>
-          </li>
-          <li class="ag-cell" style="--c:#f1f4f9">
-            <a class="ag-link" href="https://github.com/earendil-works/pi" rel="noopener">
-              <span class="ag-num">08</span>
-              <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-pi"/></svg>
-              <div class="ag-foot"><b>Pi</b><span>ACP</span></div>
-            </a>
-          </li>
-          <li class="ag-cell" style="--c:#38bdf8">
-            <a class="ag-link" href="https://github.com/can1357/oh-my-pi" rel="noopener">
-              <span class="ag-num">09</span>
-              <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-omp"/></svg>
-              <div class="ag-foot"><b>Oh My Pi</b><span>ACP</span></div>
-            </a>
-          </li>
-          <li class="ag-cell" style="--c:#00bc90">
-            <a class="ag-link" href="https://cnb.cool/codebuddy/codebuddy-code" rel="noopener">
-              <span class="ag-num">10</span>
-              <svg class="ag-i ag-i-lg" aria-hidden="true"><use href="#ag-codebuddy"/></svg>
-              <div class="ag-foot"><b>CodeBuddy</b><span>ACP</span></div>
-            </a>
-          </li>
-        </ul>
-        <button type="button" class="sea-toggle" aria-pressed="false">
-          <span class="sr-only" data-l="en">Pause animation</span><span class="sr-only" data-l="zh">暂停动画</span>
-          <svg class="sea-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9M11 3.5v9"/></svg>
-          <svg class="sea-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5l7 4.5-7 4.5z"/></svg>
-        </button>
-      </div>
-      <div class="sea-bar" id="sea-bar" hidden>
         <p class="sea-status"><span data-l="en"></span><span data-l="zh"></span></p>
-        <button type="button" class="btn btn-ghost btn-sm" id="sea-mode">
-          <span data-l="en"></span><span data-l="zh"></span>
-        </button>
       </div>
-
       <div class="agent-custom-bar">
         <svg class="i i-sm" aria-hidden="true"><use href="#i-terminal"/></svg>
         <span data-l="en"><b>+ Custom ACP agent</b> — register any local stdio command in Settings.</span>

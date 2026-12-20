@@ -14,12 +14,11 @@ cd site && python3 -m http.server 4399   # or any static file server
   and the hero tilt use native scroll-driven animations only where supported; all
   motion is gated on `prefers-reduced-motion: no-preference`. The live demo shows its
   final state when motion is reduced.
-- **Drifting agents** (`agents.js`): the agent list is a plain grid of links without JS. With
-  JS the agents drift around Vane and a strand links them only while they have a task. It
-  pauses offscreen and from its own button, holds still on hover or focus, and renders one
-  static frame when motion is reduced. The button below the stage switches to delegation,
-  which mirrors a collaboration space: the lead plans, Vane dispatches to several agents at
-  once, then returns the whole batch to the lead.
+- **Agent grid & delegation** (`agents.js`): the agents are a plain grid of links. A button
+  opens it into a stage that mirrors a collaboration space: the lead plans, Vane dispatches
+  to several agents at once, then returns the whole batch to the lead. It pauses offscreen
+  and from its own button, holds an agent still on hover or focus, and renders one static
+  frame when motion is reduced. Without JS the button stays hidden.
 - **AE-grade motion & Hero WebGL shader** (bottom of `styles.css` + `main.js`): minimalist
   obsidian surfaces, Apple Liquid Glass pill buttons, and a restrained dark cobalt-silk
   WebGL GLSL shader behind the Hero (pauses offscreen via `IntersectionObserver`, renders
