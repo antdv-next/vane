@@ -135,16 +135,19 @@ func TestSpaceFilesInitAndRosterAutoSync(t *testing.T) {
 	if !strings.Contains(files.Memory, "共享长期记忆") {
 		t.Fatalf("MEMORY.md missing default header: %s", files.Memory)
 	}
+	if !strings.Contains(files.Leader, "空间超管设定") || files.Leader != api.DefaultSpaceLeaderPrompt() {
+		t.Fatalf("LEADER.md missing default template: %s", files.Leader)
+	}
 	if !strings.Contains(files.Roster, "架构师") || !strings.Contains(files.Roster, "Lead") || !strings.Contains(files.Roster, "前端") {
 		t.Fatalf("ROSTER.md missing members: %s", files.Roster)
 	}
 
-	// User customizes SOUL.md and MEMORY.md
-	if _, err := api.SaveSpaceFiles(sp.ID, "# 自定义群规\n严格 Code Review", "# 决策\n采用星型调度"); err != nil {
+	// User customizes SOUL.md, MEMORY.md, and LEADER.md
+	if _, err := api.SaveSpaceFiles(sp.ID, "# 自定义群规\n严格 Code Review", "# 决策\n采用星型调度", "# 自定义超管\n直接推进，少问多干"); err != nil {
 		t.Fatal(err)
 	}
 
-	// Update members + switch Lead -> ROSTER.md updates, SOUL.md & MEMORY.md untouched!
+	// Update members + switch Lead -> ROSTER.md updates, SOUL.md / MEMORY.md / LEADER.md untouched!
 	updated, err := api.UpdateSpace(sp.ID, SpaceInput{
 		Name:         "核心研发群",
 		Description:  "推进 v2 新功能协作",
@@ -167,6 +170,9 @@ func TestSpaceFilesInitAndRosterAutoSync(t *testing.T) {
 	}
 	if files2.Memory != "# 决策\n采用星型调度" {
 		t.Fatalf("MEMORY.md was overwritten on member update: %q", files2.Memory)
+	}
+	if files2.Leader != "# 自定义超管\n直接推进，少问多干" {
+		t.Fatalf("LEADER.md was overwritten on member update: %q", files2.Leader)
 	}
 	if strings.Contains(files2.Roster, "bot-fe") || !strings.Contains(files2.Roster, "测试") || !strings.Contains(files2.Roster, "Lead") {
 		t.Fatalf("ROSTER.md did not reflect member/lead update:\n%s", files2.Roster)
@@ -710,13 +716,17 @@ func TestSpaceDispatchEdgeCases(t *testing.T) {
 func TestLazyHashContextSyncInSpacePrompt(t *testing.T) {
 	sp := Space{ID: "sp-1", Name: "研发群", LeadBotID: "bot-lead", MemberBotIDs: []string{"bot-lead", "bot-fe"}}
 	lead := Bot{ID: "bot-lead", Name: "架构师"}
+	worker := Bot{ID: "bot-fe", Name: "前端"}
 	sf := SpaceFiles{
 		SpaceID:    "sp-1",
 		Dir:        "/tmp/spaces/sp-1",
 		Soul:       "# 群规 v1",
 		Memory:     "# 记忆 v1",
 		Roster:     "# 花名册 v1",
+		Leader:     defaultSpaceLeaderPrompt,
+		SoulPath:   "/tmp/spaces/sp-1/SOUL.md",
 		MemoryPath: "/tmp/spaces/sp-1/MEMORY.md",
+		LeaderPath: "/tmp/spaces/sp-1/LEADER.md",
 	}
 	bf := BotFiles{
 		BotID:      "bot-lead",
@@ -726,13 +736,23 @@ func TestLazyHashContextSyncInSpacePrompt(t *testing.T) {
 	}
 	h1 := computeSpacePromptHashes(sp, sf, bf, true, false)
 
-	// 1. Fresh session gets full <space-context>
+	// 1. Fresh session gets full <space-context> including editable LEADER.md and protocol guardrails
 	p1 := buildSpaceMemberPrompt(sp, lead, sf, bf, SpaceMemberState{}, h1, true, "", "lead", "开始规划")
 	if !strings.Contains(p1, "<space-context>") || !strings.Contains(p1, "# 群规 v1") || !strings.Contains(p1, "<dispatch>") {
 		t.Fatalf("fresh prompt missing full context:\n%s", p1)
 	}
-	if !strings.Contains(p1, "严禁替用户做决定") {
-		t.Fatalf("fresh leader prompt missing ask-don't-do rule:\n%s", p1)
+	if !strings.Contains(p1, "超管设定与调度策略 (Space LEADER.md)") || !strings.Contains(p1, "严禁替用户做决定") {
+		t.Fatalf("fresh leader prompt missing default LEADER.md content:\n%s", p1)
+	}
+
+	// Non-leader worker must NOT receive LEADER.md
+	hw := computeSpacePromptHashes(sp, sf, bf, false, false)
+	if hw.leaderHash != "" {
+		t.Fatalf("worker should not hash LEADER.md, got %q", hw.leaderHash)
+	}
+	pw := buildSpaceMemberPrompt(sp, worker, sf, bf, SpaceMemberState{}, hw, true, "", "dispatch", "实现页面")
+	if strings.Contains(pw, "Space LEADER.md") || strings.Contains(pw, "严禁替用户做决定") {
+		t.Fatalf("worker prompt should not include LEADER.md:\n%s", pw)
 	}
 
 	// 2. Resumed session with unchanged hashes gets NO context re-injection
@@ -741,6 +761,7 @@ func TestLazyHashContextSyncInSpacePrompt(t *testing.T) {
 		SoulHash:     h1.soulHash,
 		MemoryHash:   h1.memoryHash,
 		RosterHash:   h1.rosterHash,
+		LeaderHash:   h1.leaderHash,
 		BotFilesHash: h1.botFilesHash,
 		RulesHash:    h1.rulesHash,
 	}
@@ -751,6 +772,10 @@ func TestLazyHashContextSyncInSpacePrompt(t *testing.T) {
 	if !strings.Contains(p2, "<space-recent-messages>") || !strings.Contains(p2, "下一步怎么做") {
 		t.Fatalf("resumed prompt missing delta/instruction:\n%s", p2)
 	}
+	// Per-turn lead prefix should not hardcode subjective decision rules that override LEADER.md
+	if strings.Contains(p2, "严禁替用户做决定") {
+		t.Fatalf("resumed lead trigger prefix should defer to LEADER.md instead of hardcoding subjective rules:\n%s", p2)
+	}
 
 	// 3. Resumed session after ROSTER.md changed injects ONLY ROSTER.md
 	sf2 := sf
@@ -760,17 +785,95 @@ func TestLazyHashContextSyncInSpacePrompt(t *testing.T) {
 	if !strings.Contains(p3, "<space-context-update>") || !strings.Contains(p3, "新加入测试") {
 		t.Fatalf("changed roster should be lazily injected:\n%s", p3)
 	}
-	if strings.Contains(p3, "# 群规 v1") || strings.Contains(p3, "# 记忆 v1") {
-		t.Fatalf("unchanged SOUL/MEMORY should not be injected:\n%s", p3)
+	if strings.Contains(p3, "# 群规 v1") || strings.Contains(p3, "# 记忆 v1") || strings.Contains(p3, "Space LEADER.md") {
+		t.Fatalf("unchanged SOUL/MEMORY/LEADER should not be injected:\n%s", p3)
 	}
 
-	// 4. Resumed session whose stored RulesHash is stale (e.g. sessions created
-	// before the rules existed) re-receives the rules via lazy sync
+	// 4. Resumed session after LEADER.md changed injects ONLY LEADER.md
+	sf3 := sf
+	sf3.Leader = "# 全自动执行超管\n允许自主决策并直接推进。"
+	h3 := computeSpacePromptHashes(sp, sf3, bf, true, false)
+	pLeaderUpdate := buildSpaceMemberPrompt(sp, lead, sf3, bf, ms, h3, false, "", "lead", "开始重构")
+	if !strings.Contains(pLeaderUpdate, "超管设定与调度策略已更新") || !strings.Contains(pLeaderUpdate, "全自动执行超管") {
+		t.Fatalf("changed LEADER.md should be lazily injected:\n%s", pLeaderUpdate)
+	}
+	if strings.Contains(pLeaderUpdate, "# 群规 v1") || strings.Contains(pLeaderUpdate, "# 花名册 v1") {
+		t.Fatalf("unchanged SOUL/ROSTER should not be injected alongside LEADER.md update:\n%s", pLeaderUpdate)
+	}
+
+	// 5. Clearing LEADER.md on a resumed session notifies the leader instead of silently falling back
+	sfCleared := sf
+	sfCleared.Leader = ""
+	hCleared := computeSpacePromptHashes(sp, sfCleared, bf, true, false)
+	pCleared := buildSpaceMemberPrompt(sp, lead, sfCleared, bf, ms, hCleared, false, "", "lead", "继续")
+	if !strings.Contains(pCleared, "超管设定与调度策略已更新") || !strings.Contains(pCleared, "已清空") {
+		t.Fatalf("cleared LEADER.md should notify resumed leader:\n%s", pCleared)
+	}
+
+	// 6. Resumed session whose stored RulesHash is stale (e.g. sessions created
+	// before the rules existed) re-receives the protocol rules via lazy sync
 	msStale := ms
 	msStale.RulesHash = ""
 	p4 := buildSpaceMemberPrompt(sp, lead, sf, bf, msStale, h1, false, "", "lead", "安排测试")
-	if !strings.Contains(p4, "协作与记忆规则已更新") || !strings.Contains(p4, "严禁替用户做决定") {
-		t.Fatalf("stale rules hash should re-inject rules:\n%s", p4)
+	if !strings.Contains(p4, "协作与记忆规则已更新") || !strings.Contains(p4, "严禁向自己派发") {
+		t.Fatalf("stale rules hash should re-inject protocol rules:\n%s", p4)
+	}
+}
+
+func TestSpaceCreateWithCustomLeaderPrompt(t *testing.T) {
+	_, api := newTestSpaceHost(t)
+
+	custom := "# 主编超管\n严格把控文风，直接分配写作与校对。"
+	sp, err := api.CreateSpace(SpaceInput{
+		Name:          "内容创作群",
+		LeaderMode:    "agent",
+		LeaderName:    "主编",
+		LeaderAgentID: "claude-code",
+		MemberBotIDs:  []string{"bot-fe"},
+		LeaderPrompt:  &custom,
+	})
+	if err != nil {
+		t.Fatalf("CreateSpace with custom leaderPrompt: %v", err)
+	}
+	files, err := api.GetSpaceFiles(sp.ID)
+	if err != nil {
+		t.Fatalf("GetSpaceFiles: %v", err)
+	}
+	if files.Leader != custom {
+		t.Fatalf("expected custom LEADER.md %q, got %q", custom, files.Leader)
+	}
+
+	// SetSpaceCwd leaves LeaderPrompt nil, so LEADER.md must stay untouched.
+	projectDir := t.TempDir()
+	if _, err := api.SetSpaceCwd(sp.ID, projectDir); err != nil {
+		t.Fatalf("SetSpaceCwd: %v", err)
+	}
+	filesAfterCwd, err := api.GetSpaceFiles(sp.ID)
+	if err != nil {
+		t.Fatalf("GetSpaceFiles after SetSpaceCwd: %v", err)
+	}
+	if filesAfterCwd.Leader != custom {
+		t.Fatalf("SetSpaceCwd overwrote LEADER.md: got %q want %q", filesAfterCwd.Leader, custom)
+	}
+
+	// Explicit empty LeaderPrompt on CreateSpace must be respected (not reverted to default).
+	empty := ""
+	spEmpty, err := api.CreateSpace(SpaceInput{
+		Name:          "极简超管群",
+		LeaderMode:    "agent",
+		LeaderName:    "超管",
+		LeaderAgentID: "claude-code",
+		LeaderPrompt:  &empty,
+	})
+	if err != nil {
+		t.Fatalf("CreateSpace with empty leaderPrompt: %v", err)
+	}
+	emptyFiles, err := api.GetSpaceFiles(spEmpty.ID)
+	if err != nil {
+		t.Fatalf("GetSpaceFiles empty: %v", err)
+	}
+	if emptyFiles.Leader != "" {
+		t.Fatalf("expected empty LEADER.md to be preserved, got %q", emptyFiles.Leader)
 	}
 }
 
@@ -1553,7 +1656,7 @@ func TestSpaceWorkspaceDirIsolationAndBinding(t *testing.T) {
 		t.Fatalf("metadata Dir must stay unchanged: got %q want %q", bound.Dir, sp.Dir)
 	}
 	// External project directory must remain completely unpolluted by space metadata.
-	for _, metaFile := range []string{"SOUL.md", "MEMORY.md", "ROSTER.md", "sessions"} {
+	for _, metaFile := range []string{"SOUL.md", "MEMORY.md", "ROSTER.md", "LEADER.md", "sessions"} {
 		if _, err := os.Stat(filepath.Join(projectA, metaFile)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("external project dir polluted with %s", metaFile)
 		}

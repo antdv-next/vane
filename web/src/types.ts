@@ -164,6 +164,7 @@ export interface SpaceInput {
   autoAllow?: boolean | null;
   approveDispatch?: boolean;
   worktreeMode?: "" | "auto" | "isolated" | "shared";
+  leaderPrompt?: string | null;
 }
 
 export interface SpaceFiles {
@@ -172,9 +173,11 @@ export interface SpaceFiles {
   soul: string;
   memory: string;
   roster: string;
+  leader: string;
   soulPath: string;
   memoryPath: string;
   rosterPath: string;
+  leaderPath: string;
 }
 
 export interface SpaceMemberLive {

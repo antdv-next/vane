@@ -297,18 +297,21 @@ type SpaceInput struct {
 	AutoAllow             *bool                          `json:"autoAllow,omitempty"`
 	ApproveDispatch       bool                           `json:"approveDispatch,omitempty"`
 	WorktreeMode          string                         `json:"worktreeMode,omitempty"` // "" | "auto" | "isolated" | "shared"
+	LeaderPrompt          *string                        `json:"leaderPrompt,omitempty"` // optional initial/updated LEADER.md content
 }
 
-// SpaceFiles holds a space's on-disk SOUL.md, MEMORY.md and auto-generated ROSTER.md.
+// SpaceFiles holds a space's on-disk SOUL.md, MEMORY.md, LEADER.md and auto-generated ROSTER.md.
 type SpaceFiles struct {
 	SpaceID    string `json:"spaceId"`
 	Dir        string `json:"dir"`
 	Soul       string `json:"soul"`
 	Memory     string `json:"memory"`
 	Roster     string `json:"roster"`
+	Leader     string `json:"leader"`
 	SoulPath   string `json:"soulPath"`
 	MemoryPath string `json:"memoryPath"`
 	RosterPath string `json:"rosterPath"`
+	LeaderPath string `json:"leaderPath"`
 }
 
 // SpaceMemberLive reports the live session state of one bot inside a space.
@@ -587,6 +590,7 @@ type SpaceMemberState struct {
 	SoulHash            string `json:"soulHash,omitempty"`
 	MemoryHash          string `json:"memoryHash,omitempty"`
 	RosterHash          string `json:"rosterHash,omitempty"`
+	LeaderHash          string `json:"leaderHash,omitempty"`
 	BotFilesHash        string `json:"botFilesHash,omitempty"`
 	RulesHash           string `json:"rulesHash,omitempty"`
 }

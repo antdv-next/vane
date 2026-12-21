@@ -211,8 +211,10 @@ export const api = {
   archiveSpaceSession: (id: string, sessionId: string, archived: boolean) =>
     call<void>("ArchiveSpaceSession", id, sessionId, archived),
   deleteSpaceSession: (id: string, sessionId: string) => call<void>("DeleteSpaceSession", id, sessionId),
+  defaultSpaceLeaderPrompt: () => call<string>("DefaultSpaceLeaderPrompt"),
   getSpaceFiles: (id: string) => call<SpaceFiles>("GetSpaceFiles", id),
-  saveSpaceFiles: (id: string, soul: string, memory: string) => call<SpaceFiles>("SaveSpaceFiles", id, soul, memory),
+  saveSpaceFiles: (id: string, soul: string, memory: string, leader: string) =>
+    call<SpaceFiles>("SaveSpaceFiles", id, soul, memory, leader),
   pinSpace: (id: string, pinned: boolean) => call<Space>("PinSpace", id, pinned),
   archiveSpace: (id: string, archived: boolean) => call<Space>("ArchiveSpace", id, archived),
   listDir: (path: string) => call<DirListing>("ListDir", path),

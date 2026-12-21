@@ -78,6 +78,10 @@ const previewAvatarRef = ref<InstanceType<typeof BotAvatar> | null>(null);
 const files = ref<SpaceFiles | null>(null);
 const draftSoul = ref("");
 const draftMemory = ref("");
+const draftLeader = ref("");
+const defaultLeaderPrompt = ref("");
+const loadingDefaultLeader = ref(false);
+const leaderPromptTouched = ref(false);
 const loadingFiles = ref(false);
 const saving = ref(false);
 
@@ -470,6 +474,9 @@ watch(
     files.value = null;
     draftSoul.value = "";
     draftMemory.value = "";
+    draftLeader.value = "";
+    leaderPromptTouched.value = false;
+    void ensureDefaultLeaderPrompt();
     if (isEdit.value && editId.value) {
       const sp = store.spaces[editId.value];
       name.value = sp.name;
@@ -516,11 +523,36 @@ watch(
       if (leaderAgentId.value) {
         void probeModels(leaderAgentId.value, "");
       }
+      const defPrompt = await ensureDefaultLeaderPrompt();
+      if (props.open && !isEdit.value && !leaderPromptTouched.value) {
+        draftLeader.value = defPrompt;
+      }
     }
     memberDetailId.value = allBots.value.find((b) => memberBotIds.value.includes(b.id))?.id ?? "";
   },
   { immediate: true },
 );
+
+async function ensureDefaultLeaderPrompt(): Promise<string> {
+  if (defaultLeaderPrompt.value) return defaultLeaderPrompt.value;
+  loadingDefaultLeader.value = true;
+  try {
+    const text = await api.defaultSpaceLeaderPrompt();
+    defaultLeaderPrompt.value = text;
+    return text;
+  } catch {
+    return defaultLeaderPrompt.value;
+  } finally {
+    loadingDefaultLeader.value = false;
+  }
+}
+
+async function resetLeaderPromptToDefault() {
+  const text = await ensureDefaultLeaderPrompt();
+  if (!text) return;
+  draftLeader.value = text;
+  leaderPromptTouched.value = true;
+}
 
 async function reloadFiles(spaceId: string) {
   loadingFiles.value = true;
@@ -530,6 +562,7 @@ async function reloadFiles(spaceId: string) {
     files.value = f;
     draftSoul.value = f.soul;
     draftMemory.value = f.memory;
+    draftLeader.value = f.leader;
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e));
   } finally {
@@ -712,13 +745,19 @@ async function persistSpaceSave(cleanedOverrides: Record<string, SpaceMemberOver
     memberOverrides: Object.keys(cleanedOverrides).length ? cleanedOverrides : undefined,
     autoAllow: permPolicy.value === "inherit" ? null : permPolicy.value === "allow",
     approveDispatch: approveDispatch.value,
+    leaderPrompt: !isEdit.value && (leaderPromptTouched.value || Boolean(draftLeader.value)) ? draftLeader.value : undefined,
   };
   saving.value = true;
   try {
     if (isEdit.value && editId.value) {
       await updateSpace(editId.value, input);
       if (files.value) {
-        const savedFiles = await api.saveSpaceFiles(editId.value, draftSoul.value, draftMemory.value);
+        const savedFiles = await api.saveSpaceFiles(
+          editId.value,
+          draftSoul.value,
+          draftMemory.value,
+          draftLeader.value,
+        );
         files.value = savedFiles;
       }
       message.success("协作空间已更新");
@@ -927,7 +966,7 @@ function submit() {
         <header class="hidden md:flex flex-none h-[48px] px-5 border-0 border-b border-solid border-line/70 items-center justify-between gap-2">
           <span class="text-[13.5px] fw-600 text-ink truncate">{{ activePaneTitle }}</span>
           <div class="flex items-center gap-1 flex-none">
-            <template v-if="isEdit && (activeTab === 'soul' || activeTab === 'memory' || activeTab === 'roster')">
+            <template v-if="isEdit && (activeTab === 'leader' || activeTab === 'soul' || activeTab === 'memory' || activeTab === 'roster')">
               <Tooltip v-if="files?.dir && inApp" :title="`在访达中打开空间资料目录：${files.dir}`">
                 <button
                   type="button"
@@ -1349,13 +1388,47 @@ function submit() {
                   还没有协作成员，请先在「空间基础」勾选成员，或切回「空间专属超管」。
                 </div>
               </div>
+
+              <div class="h-[1px] bg-line/70 flex-none" />
+
+              <!-- Editable Super-Admin Prompt (LEADER.md) -->
+              <div class="flex flex-col gap-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <label class="text-[12px] fw-580 text-ink">
+                    超管 Prompt
+                    <span class="ml-1 text-[11px] fw-400 font-mono text-ink-3">LEADER.md</span>
+                  </label>
+                  <Tooltip title="恢复系统默认超管设定">
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 h-6 px-2 rounded-[6px] border border-solid border-line bg-transparent text-[11px] text-ink-2 cursor-pointer transition-colors hover:bg-hover hover:text-ink disabled:opacity-45 disabled:cursor-not-allowed"
+                      :disabled="loadingDefaultLeader || (Boolean(defaultLeaderPrompt) && draftLeader === defaultLeaderPrompt)"
+                      @click="resetLeaderPromptToDefault"
+                    >
+                      <ReloadOutlined class="text-[10.5px]" />
+                      <span>恢复默认</span>
+                    </button>
+                  </Tooltip>
+                </div>
+                <div class="text-[11px] text-ink-3 leading-[1.5]">
+                  自定义超管的角色风格、决策自治度与汇报方式（仅注入超管，修改后自动增量同步）；派发协议（<code class="font-mono text-[10.5px]">&lt;dispatch&gt;</code> / <code class="font-mono text-[10.5px]">space_wake</code>）与目录边界仍由系统兜底。
+                </div>
+                <Input.TextArea
+                  v-model:value="draftLeader"
+                  :rows="8"
+                  :disabled="isEdit && loadingFiles && !files"
+                  class="font-mono !text-[12px]"
+                  placeholder="# 空间超管设定（留空则仅遵循系统协作协议与空间章程）"
+                  @input="leaderPromptTouched = true"
+                />
+              </div>
             </template>
 
             <!-- TAB 3: SOUL.md Editor -->
             <template v-else-if="activeTab === 'soul'">
               <div class="flex flex-col gap-2 flex-1">
                 <div class="text-[11.5px] text-ink-3">
-                  定义空间目标、协作规范与超管 Bot 职责。成员更新不会覆盖此文件；内容变动时会自动增量同步。
+                  定义全员共享的空间目标与协作规范。成员更新不会覆盖此文件；内容变动时会自动增量同步。
                 </div>
                 <Input.TextArea
                   v-model:value="draftSoul"
