@@ -1120,14 +1120,19 @@ func (a *API) DeleteSpaceSession(id, sessionID string) error {
 	return a.h.deleteSpaceSession(id, sessionID)
 }
 
-// GetSpaceFiles returns a space's on-disk SOUL.md, MEMORY.md, and ROSTER.md.
+// DefaultSpaceLeaderPrompt returns the built-in default template for a space's LEADER.md.
+func (a *API) DefaultSpaceLeaderPrompt() string {
+	return defaultSpaceLeaderPrompt
+}
+
+// GetSpaceFiles returns a space's on-disk SOUL.md, MEMORY.md, LEADER.md, and ROSTER.md.
 func (a *API) GetSpaceFiles(id string) (SpaceFiles, error) {
 	return a.h.getSpaceFiles(id)
 }
 
-// SaveSpaceFiles saves edits to a space's SOUL.md and MEMORY.md.
-func (a *API) SaveSpaceFiles(id, soul, memory string) (SpaceFiles, error) {
-	return a.h.saveSpaceFiles(id, soul, memory)
+// SaveSpaceFiles saves edits to a space's SOUL.md, MEMORY.md, and LEADER.md.
+func (a *API) SaveSpaceFiles(id, soul, memory, leader string) (SpaceFiles, error) {
+	return a.h.saveSpaceFiles(id, soul, memory, leader)
 }
 
 // PinSpace pins or unpins a space in the sidebar.

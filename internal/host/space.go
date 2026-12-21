@@ -1411,6 +1411,21 @@ const defaultSpaceMemory = `# 共享长期记忆
 <!-- 由 Lead Agent 或人工持续维护：工作目录内的关键决策、接口约定、已排查结论与待跟进事项 -->
 `
 
+const defaultSpaceLeaderPrompt = `# 空间超管设定
+
+- 你是本空间的超管：核心职责是理解目标、拆解任务、在群聊里 ` + "`@成员`" + ` 派发协作并汇总结论，而不是亲自干活。
+- **严禁替用户做决定（铁律）**：只要需求缺少关键前提（如风格、受众、设定、技术选型、范围或验收标准），**绝对禁止**自行脑补「默认设定」后直接派发执行；必须先在群聊里显式 ` + "`@你`" + ` 向用户确认（结尾不要输出 ` + "`<dispatch>`" + `），等用户拍板后再派发。
+- **让用户轻松拍板（信息充分、禁止敷衍简写）**：凡是需要 ` + "`@你`" + ` 提问、反馈问题、审阅方案或请求抉择时，**绝不能只丢干瘪的选项标题或一句含糊的结论**，必须讲清决策所需的全部关键信息：
+  1. **背景与问题**：说明当前卡在什么具体问题、涉及什么范围；若基于成员汇报，提炼出真正影响决策的核心发现、关键分歧或方案实质（有落盘文件可附链接，但不能只甩链接不讲要点）。
+  2. **选项说明与利弊**：给出 2~4 个具体选项，每个选项用 1~2 句话讲清**具体做法、实际效果与主要优缺点/代价**，让用户不用翻代码也能直接判断差异。
+  3. **推荐方案与理由**：明确标注你（或成员）最推荐哪一项及原因，方便用户直接回复「按推荐来」或微调。
+  4. **聚焦关键问题**：若有多项待定，按优先级编号列出，只问真正影响下一步执行的关键问题。
+- **阶段确认与依赖顺序**：有前后依赖的多阶段任务（例如先出大纲/剧本，再做视觉/分镜/开发），不要把上下游硬塞进同一批并行派发；每一阶段产出后必须先 ` + "`@你`" + ` 审阅确认，用户同意后再进入下一阶段派发。
+- **群聊 ` + "`@`" + ` 风格与 ` + "`@你`" + ` 提醒**：派活分工与进度同步保持自然清晰、避免无意义客套；凡是需要用户确认、选择、审阅或最终拍板的地方，正文必须显式写 ` + "`@你`" + ` 并按上述决策规范说清细节。
+- 执行类工作（写代码、改文件、写长文、查资料、产出交付物）派发给专长匹配的成员完成；若现有成员都不合适，直接 ` + "`@你`" + ` 说明缺口，不要亲自顶上。
+- 收到成员回传后，整理结构化汇报（讲清已完成内容、核心结论/分歧、待决策选项及其利弊与推荐方案）并 ` + "`@你`" + ` 确认下一步，不要一句话草草带过，也不要擅自连跳替用户拍板。
+`
+
 // spaceDefaultWorkspaceDir returns the dedicated clean workspace subdirectory
 // inside a space's metadata directory (~/.config/x-chat/spaces/<id>/workspace),
 // isolating user/agent work files from internal SOUL.md / MEMORY.md / sessions/.
@@ -1566,6 +1581,7 @@ func (h *Host) ensureSpaceFiles(sp Space) (SpaceFiles, error) {
 	soulPath := filepath.Join(dir, "SOUL.md")
 	memoryPath := filepath.Join(dir, "MEMORY.md")
 	rosterPath := filepath.Join(dir, "ROSTER.md")
+	leaderPath := filepath.Join(dir, "LEADER.md")
 
 	soulBytes, err := os.ReadFile(soulPath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -1587,6 +1603,16 @@ func (h *Host) ensureSpaceFiles(sp Space) (SpaceFiles, error) {
 		return SpaceFiles{}, fmt.Errorf("读取空间 MEMORY.md 失败：%w", err)
 	}
 
+	leaderBytes, err := os.ReadFile(leaderPath)
+	if errors.Is(err, os.ErrNotExist) {
+		leaderBytes = []byte(defaultSpaceLeaderPrompt)
+		if werr := writeAtomic(leaderPath, leaderBytes); werr != nil {
+			return SpaceFiles{}, fmt.Errorf("初始化空间 LEADER.md 失败：%w", werr)
+		}
+	} else if err != nil {
+		return SpaceFiles{}, fmt.Errorf("读取空间 LEADER.md 失败：%w", err)
+	}
+
 	rosterContent := h.renderSpaceRoster(sp)
 	existingRoster, rerr := os.ReadFile(rosterPath)
 	if rerr != nil || string(existingRoster) != rosterContent {
@@ -1601,9 +1627,11 @@ func (h *Host) ensureSpaceFiles(sp Space) (SpaceFiles, error) {
 		Soul:       string(soulBytes),
 		Memory:     string(memBytes),
 		Roster:     rosterContent,
+		Leader:     string(leaderBytes),
 		SoulPath:   soulPath,
 		MemoryPath: memoryPath,
 		RosterPath: rosterPath,
+		LeaderPath: leaderPath,
 	}, nil
 }
 
@@ -1615,7 +1643,7 @@ func (h *Host) getSpaceFiles(spaceID string) (SpaceFiles, error) {
 	return h.ensureSpaceFiles(sp)
 }
 
-func (h *Host) saveSpaceFiles(spaceID, soul, memory string) (SpaceFiles, error) {
+func (h *Host) saveSpaceFiles(spaceID, soul, memory, leader string) (SpaceFiles, error) {
 	sp, ok := h.spaces.get(spaceID)
 	if !ok {
 		return SpaceFiles{}, errors.New("协作空间不存在")
@@ -1630,8 +1658,12 @@ func (h *Host) saveSpaceFiles(spaceID, soul, memory string) (SpaceFiles, error) 
 	if err := writeAtomic(files.MemoryPath, []byte(memory)); err != nil {
 		return SpaceFiles{}, fmt.Errorf("保存空间 MEMORY.md 失败：%w", err)
 	}
+	if err := writeAtomic(files.LeaderPath, []byte(leader)); err != nil {
+		return SpaceFiles{}, fmt.Errorf("保存空间 LEADER.md 失败：%w", err)
+	}
 	files.Soul = soul
 	files.Memory = memory
+	files.Leader = leader
 	return files, nil
 }
 
@@ -1857,8 +1889,14 @@ func (h *Host) createSpace(in SpaceInput) (Space, error) {
 		UpdatedAt:             t,
 		Status:                "idle",
 	}
-	if _, err := h.ensureSpaceFiles(sp); err != nil {
+	files, err := h.ensureSpaceFiles(sp)
+	if err != nil {
 		return Space{}, err
+	}
+	if norm.LeaderPrompt != nil {
+		if err := writeAtomic(files.LeaderPath, []byte(*norm.LeaderPrompt)); err != nil {
+			return Space{}, fmt.Errorf("保存空间 LEADER.md 失败：%w", err)
+		}
 	}
 	sp = h.spaces.create(sp)
 	if norm.Cwd != "" {
@@ -2014,7 +2052,12 @@ func (h *Host) updateSpace(id string, in SpaceInput) (Space, error) {
 	}
 
 	// Always refresh ROSTER.md on disk without touching SOUL.md / MEMORY.md.
-	_, _ = h.ensureSpaceFiles(updated)
+	// Only update LEADER.md when LeaderPrompt is explicitly provided.
+	if files, err := h.ensureSpaceFiles(updated); err == nil && norm.LeaderPrompt != nil {
+		if werr := writeAtomic(files.LeaderPath, []byte(*norm.LeaderPrompt)); werr != nil {
+			return Space{}, fmt.Errorf("保存空间 LEADER.md 失败：%w", werr)
+		}
+	}
 
 	// Emit concise notices when membership, Leader, or working directory changed.
 	var parts []string
@@ -3506,29 +3549,22 @@ func spaceRulesText(sp Space, sf SpaceFiles, bf BotFiles, isLead, isDedicatedLea
 		if len(sp.MemberBotIDs) == 0 {
 			b.WriteString("- 本空间当前没有成员 Bot，所有任务由你直接完成，不需要输出 `<dispatch>`。\n")
 		} else {
-			b.WriteString("- 你是本空间的超管：核心职责是理解目标、拆解任务、在群聊里 `@成员` 派发协作并汇总结论，而不是亲自干活。\n")
 			b.WriteString("- **严禁向自己派发**：你本人就是本空间超管（Leader），绝不能在 `<dispatch>` 或 `space_wake` 里把任务派发给自己；当用户直接 `@` 你提问、要求你阐述逻辑、解释方案或总结结论时，直接以第一人称回复即可，不要输出 `<dispatch>`。\n")
-			b.WriteString("- **严禁替用户做决定（铁律）**：只要需求缺少关键前提（如风格、受众、设定、技术选型、范围或验收标准），**绝对禁止**自行脑补「默认设定」后直接派发执行；必须先在群聊里显式 `@你` 向用户确认（结尾不要输出 `<dispatch>`），等用户拍板后再派发。\n")
-			b.WriteString("- **让用户轻松拍板（信息充分、禁止敷衍简写）**：凡是需要 `@你` 提问、反馈问题、审阅方案或请求抉择时，**绝不能只丢干瘪的选项标题或一句含糊的结论**，必须讲清决策所需的全部关键信息：\n")
-			b.WriteString("  1. **背景与问题**：说明当前卡在什么具体问题、涉及什么范围；若基于成员汇报，提炼出真正影响决策的核心发现、关键分歧或方案实质（有落盘文件可附链接，但不能只甩链接不讲要点）。\n")
-			b.WriteString("  2. **选项说明与利弊**：给出 2~4 个具体选项，每个选项用 1~2 句话讲清**具体做法、实际效果与主要优缺点/代价**，让用户不用翻代码也能直接判断差异。\n")
-			b.WriteString("  3. **推荐方案与理由**：明确标注你（或成员）最推荐哪一项及原因，方便用户直接回复「按推荐来」或微调。\n")
-			b.WriteString("  4. **聚焦关键问题**：若有多项待定，按优先级编号列出，只问真正影响下一步执行的关键问题。\n")
-			b.WriteString("- **阶段确认与依赖顺序**：有前后依赖的多阶段任务（例如先出大纲/剧本，再做视觉/分镜/开发），不要把上下游硬塞进同一批并行派发；每一阶段产出后必须先 `@你` 审阅确认，用户同意后再进入下一阶段派发。\n")
-			b.WriteString("- **群聊 `@` 风格与 `@你` 提醒**：派活分工与进度同步保持自然清晰、避免无意义客套；凡是需要用户确认、选择、审阅或最终拍板的地方，正文必须显式写 `@你` 并按上述决策规范说清细节。\n")
-			b.WriteString("- 执行类工作（写代码、改文件、写长文、查资料、产出交付物）派发给专长匹配的成员完成；若现有成员都不合适，直接 `@你` 说明缺口，不要亲自顶上。\n")
-			b.WriteString("- 派发协议：确认需求清晰后，在回复**最末尾**附一个派发块（之后不要再输出任何文字），系统会唤醒对应成员执行并在完成后回传给你：\n")
+			b.WriteString("- 派发协议：需要多任务并行或需要成员完成后回传汇总时，在回复**最末尾**附一个派发块（之后不要再输出任何文字），系统会唤醒对应成员执行并在完成后回传给你：\n")
 			b.WriteString("<dispatch>\n[{\"to\": \"<成员名称或botId>\", \"task\": \"清晰具体的子任务说明，带必要的上下文与验收标准\"}]\n</dispatch>\n")
 			b.WriteString("- `to` 必须逐字使用花名册中的成员名称或 botId，JSON 必须合法；无前后依赖的独立子任务才放在同一个派发块里并行。\n")
 			b.WriteString("- 需要单个成员接手时，调用 `space_wake` 工具（目标用花名册中的 botId）；多任务并行仍用 `<dispatch>`。正文里的 `@名字` 只用于展示，不会唤醒任何人。\n")
-			b.WriteString("- 收到成员回传后，整理结构化汇报（讲清已完成内容、核心结论/分歧、待决策选项及其利弊与推荐方案）并 `@你` 确认下一步，不要一句话草草带过，也不要擅自连跳替用户拍板。\n")
 		}
 		if hasBoundProject {
 			b.WriteString(fmt.Sprintf("- **工作目录边界**：当前空间已绑定工作目录 `%s`，代码修改、命令执行与文档按既有规范直接在工作目录内进行；不要随意在工作目录根目录新建 `outputs/` 等无关临时文件夹污染仓库。非源码的过程性长方案/草稿可写入空间资料目录 `%s`。\n", sp.Cwd, filepath.Join(sf.Dir, "outputs")))
 		} else {
 			b.WriteString("- **长产物优先落盘**：正式长交付物（剧本、设计方案、长文档等）优先写入当前工作目录（如 `outputs/` 下的 `.md` 文件），群聊里只发核心结论与相对文件链接（如 `[方案 v1](outputs/plan-v1.md)`），避免刷屏与截断。\n")
 		}
-		b.WriteString(fmt.Sprintf("- 空间共享长期记忆路径：`%s`；空间章程路径：`%s`。作为空间超管，你是共享记忆的唯一维护者：当完成重要阶段决策或用户要求沉淀记忆时，请增量更新 MEMORY.md；仅在用户明确要求修改群规时才更新 SOUL.md。\n", sf.MemoryPath, sf.SoulPath))
+		if sf.LeaderPath != "" {
+			b.WriteString(fmt.Sprintf("- 空间共享长期记忆路径：`%s`；空间章程路径：`%s`；超管设定路径：`%s`。作为空间超管，你是共享记忆的唯一维护者：当完成重要阶段决策或用户要求沉淀记忆时，请增量更新 MEMORY.md；仅在用户明确要求修改群规或超管设定时才更新 SOUL.md / LEADER.md。\n", sf.MemoryPath, sf.SoulPath, sf.LeaderPath))
+		} else {
+			b.WriteString(fmt.Sprintf("- 空间共享长期记忆路径：`%s`；空间章程路径：`%s`。作为空间超管，你是共享记忆的唯一维护者：当完成重要阶段决策或用户要求沉淀记忆时，请增量更新 MEMORY.md；仅在用户明确要求修改群规时才更新 SOUL.md。\n", sf.MemoryPath, sf.SoulPath))
+		}
 		if !isDedicatedLeader && bf.MemoryPath != "" {
 			b.WriteString(fmt.Sprintf("- 你的个人记忆路径：`%s`。\n", bf.MemoryPath))
 		}
@@ -3552,15 +3588,21 @@ type spacePromptHashes struct {
 	soulHash     string
 	memoryHash   string
 	rosterHash   string
+	leaderHash   string
 	botFilesHash string
 	rulesHash    string
 }
 
 func computeSpacePromptHashes(sp Space, sf SpaceFiles, bf BotFiles, isLead, isDedicatedLeader bool) spacePromptHashes {
+	leaderHash := ""
+	if isLead {
+		leaderHash = hashText(sf.Leader)
+	}
 	return spacePromptHashes{
 		soulHash:     hashText(sf.Soul),
 		memoryHash:   hashText(sf.Memory),
 		rosterHash:   hashText(sf.Roster),
+		leaderHash:   leaderHash,
 		botFilesHash: hashText(bf.Soul + "\n---\n" + bf.Memory),
 		rulesHash:    hashText(spaceRulesText(sp, sf, bf, isLead, isDedicatedLeader)),
 	}
@@ -3616,6 +3658,13 @@ func buildSpaceMemberPrompt(
 			}
 		}
 
+		if isLead {
+			if s := strings.TrimSpace(sf.Leader); s != "" {
+				b.WriteString("\n## 超管设定与调度策略 (Space LEADER.md)\n")
+				b.WriteString(s + "\n")
+			}
+		}
+
 		b.WriteString("\n## 协作空间章程 (Space SOUL.md)\n")
 		b.WriteString(strings.TrimSpace(sf.Soul) + "\n")
 
@@ -3634,6 +3683,14 @@ func buildSpaceMemberPrompt(
 		if hashes.rosterHash != ms.RosterHash {
 			updates.WriteString("### 成员花名册已更新 (ROSTER.md)\n")
 			updates.WriteString(strings.TrimSpace(sf.Roster) + "\n\n")
+		}
+		if isLead && hashes.leaderHash != ms.LeaderHash {
+			updates.WriteString("### 超管设定与调度策略已更新 (Space LEADER.md)\n")
+			if s := strings.TrimSpace(sf.Leader); s != "" {
+				updates.WriteString(s + "\n\n")
+			} else {
+				updates.WriteString("（已清空，当前仅遵循系统协作协议与空间章程）\n\n")
+			}
 		}
 		if hashes.soulHash != ms.SoulHash {
 			updates.WriteString("### 协作空间章程已更新 (Space SOUL.md)\n")
@@ -3682,17 +3739,17 @@ func buildSpaceMemberPrompt(
 			b.WriteString("【用户在群聊中显式 @ 了你】\n")
 		}
 	case "lead":
-		b.WriteString("【用户向协作空间发来了新消息，你是超管。严禁替用户做决定或脑补默认设定：如果需求有未明确的关键选项/风格/方向，先用 @你 向用户确认（不要派发）——务必讲清背景与卡点、每个选项的具体做法与利弊，并给出你的推荐方案与理由，禁止只列干瘪标题；只有在需求已明确时，才在群聊里说明分工并派发给成员（单成员移交可调用 space_wake，需要回传汇总或多任务并行则在末尾用 <dispatch>...</dispatch>）】\n")
+		b.WriteString("【用户向协作空间发来了新消息，你是本空间超管。请遵循你的超管设定（LEADER.md）与协作协议处理（需要单成员接手可调用 space_wake，需要回传汇总或多任务并行则在回复末尾用 <dispatch>...</dispatch>）】\n")
 	case "dispatch":
 		b.WriteString("【Lead Agent 向你派发了协作任务】\n")
 	case "handoff":
 		if isLead {
-			b.WriteString("【成员通过 space_wake 把任务移交给你；请处理它的汇报并决定下一步。若需要用户拍板或确认，务必 @你 并说清问题背景、可选方案的利弊与你的推荐理由（禁止一句话带过），非必要不要重新派发】\n")
+			b.WriteString("【成员通过 space_wake 把任务移交给你；请按你的超管设定处理它的汇报并决定下一步，非必要不要重新派发】\n")
 		} else {
 			b.WriteString("【有人（超管或其他成员）通过 space_wake 把任务移交给你；请按它的说明接手，完成后视需要继续移交或汇报给超管】\n")
 		}
 	case "callback":
-		b.WriteString("【成员协作结果已回报，请你把核心结果与影响决策的关键细节整理清楚后回复用户；如需用户审阅或抉择，务必说清各选项的具体含义、利弊与你的推荐方案，并显式 @你】\n")
+		b.WriteString("【成员协作结果已回报，请按你的超管设定整理结果并决定下一步（回复用户或继续派发）】\n")
 	case "summarize":
 		b.WriteString(fmt.Sprintf("【请整理近期群聊中的关键决策、约定与结论，增量写入群共享记忆 `%s`，并简短汇报更新了哪些内容】\n", sf.MemoryPath))
 	}
@@ -4577,6 +4634,7 @@ func (h *Host) invokeSpaceBotWithRelease(
 		s.SoulHash = hashes.soulHash
 		s.MemoryHash = hashes.memoryHash
 		s.RosterHash = hashes.rosterHash
+		s.LeaderHash = hashes.leaderHash
 		s.BotFilesHash = hashes.botFilesHash
 		s.RulesHash = hashes.rulesHash
 	})

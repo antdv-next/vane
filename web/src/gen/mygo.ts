@@ -778,16 +778,18 @@ export interface SpaceDispatchEntry {
   task: string;
 }
 
-/** SpaceFiles holds a space's on-disk SOUL.md, MEMORY.md and auto-generated ROSTER.md. */
+/** SpaceFiles holds a space's on-disk SOUL.md, MEMORY.md, LEADER.md and auto-generated ROSTER.md. */
 export interface SpaceFiles {
   spaceId: string;
   dir: string;
   soul: string;
   memory: string;
   roster: string;
+  leader: string;
   soulPath: string;
   memoryPath: string;
   rosterPath: string;
+  leaderPath: string;
 }
 
 /** SpaceIndexItem summarizes one independently displayable transcript item. */
@@ -852,6 +854,8 @@ export interface SpaceInput {
   approveDispatch?: boolean;
   /** "" | "auto" | "isolated" | "shared" */
   worktreeMode?: string;
+  /** optional initial/updated LEADER.md content */
+  leaderPrompt?: string;
 }
 
 /** SpaceMemberLive reports the live session state of one bot inside a space. */
@@ -1464,6 +1468,8 @@ export const Host = {
    * a detached HEAD worktree is created at baseBranch.
    */
   createWorktree: bind<[string, string, string, string, boolean], Meta>("Host.CreateWorktree", (agentID: string, repoDir: string, baseBranch: string, branchName: string, detach: boolean) => [agentID, repoDir, baseBranch, branchName, detach]),
+  /** DefaultSpaceLeaderPrompt returns the built-in default template for a space's LEADER.md. */
+  defaultSpaceLeaderPrompt: bind<[], string>("Host.DefaultSpaceLeaderPrompt", () => []),
   /** Delete removes a conversation and ends its session. */
   delete: bind<[string], void>("Host.Delete", (id: string) => [id]),
   /** DeleteSchedule deletes a scheduled job and its execution history. */
@@ -1519,7 +1525,7 @@ export const Host = {
   getBotFiles: bind<[string], BotFiles>("Host.GetBotFiles", (botID: string) => [botID]),
   /** GetSpaceArtifact loads one lazily stored payload from a space session. */
   getSpaceArtifact: bind<[string, string, string], SpaceArtifact>("Host.GetSpaceArtifact", (id: string, sessionID: string, artifactID: string) => [id, sessionID, artifactID]),
-  /** GetSpaceFiles returns a space's on-disk SOUL.md, MEMORY.md, and ROSTER.md. */
+  /** GetSpaceFiles returns a space's on-disk SOUL.md, MEMORY.md, LEADER.md, and ROSTER.md. */
   getSpaceFiles: bind<[string], SpaceFiles>("Host.GetSpaceFiles", (id: string) => [id]),
   getSpaceIndexPage: bind<[string, string, string], SpaceIndexPageResult>("Host.GetSpaceIndexPage", (id: string, sessionID: string, pageID: string) => [id, sessionID, pageID]),
   getSpaceIndexPageBySeq: bind<[string, string, number], SpaceIndexPageResult>("Host.GetSpaceIndexPageBySeq", (id: string, sessionID: string, beforeSeq: number) => [id, sessionID, beforeSeq]),
@@ -1696,8 +1702,8 @@ export const Host = {
   saveSchedule: bind<[ScheduledJobInput], ScheduledJob>("Host.SaveSchedule", (in_: ScheduledJobInput) => [in_]),
   /** SaveSettings stores the settings and returns them as stored. */
   saveSettings: bind<[Settings], Settings>("Host.SaveSettings", (s: Settings) => [s]),
-  /** SaveSpaceFiles saves edits to a space's SOUL.md and MEMORY.md. */
-  saveSpaceFiles: bind<[string, string, string], SpaceFiles>("Host.SaveSpaceFiles", (id: string, soul: string, memory: string) => [id, soul, memory]),
+  /** SaveSpaceFiles saves edits to a space's SOUL.md, MEMORY.md, and LEADER.md. */
+  saveSpaceFiles: bind<[string, string, string, string], SpaceFiles>("Host.SaveSpaceFiles", (id: string, soul: string, memory: string, leader: string) => [id, soul, memory, leader]),
   /**
    * SaveTransferArchive writes a finished export to the path chosen in the
    * native save dialog. It returns the selected absolute path for the result UI.
