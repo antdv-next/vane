@@ -178,7 +178,15 @@ export class RelayHub implements DurableObject {
     server.send(JSON.stringify({ type: "challenge", nonce }));
 
     const onMessage = async (ev: MessageEvent) => {
-      if (authed) return;
+      if (authed) {
+        try {
+          const msg = JSON.parse(typeof ev.data === "string" ? ev.data : "") as { type?: string };
+          if (msg.type === "ping") {
+            server.send(JSON.stringify({ type: "pong" }));
+          }
+        } catch {}
+        return;
+      }
       clearTimeout(authTimer);
       try {
         const msg = JSON.parse(typeof ev.data === "string" ? ev.data : "") as {
@@ -216,6 +224,7 @@ export class RelayHub implements DurableObject {
         const prev = this.hosts.get(deviceId);
         if (prev && prev !== server) {
           try {
+            prev.send(JSON.stringify({ type: "error", code: "replaced", message: "同一设备指纹已在其他位置连接 Relay" }));
             prev.close(1000, "replaced");
           } catch {}
         }

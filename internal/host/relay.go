@@ -169,6 +169,11 @@ func (rs *RelayServer) handleHost(ws *websocket.Conn) {
 	rs.hosts[deviceID] = hc
 	rs.mu.Unlock()
 	if old != nil && old.ws != ws {
+		_ = old.sendJSON(relayControlMsg{
+			Type:    "error",
+			Code:    "replaced",
+			Message: "同一设备指纹已在其他位置连接 Relay",
+		})
 		_ = old.ws.Close()
 	}
 	if err := hc.sendJSON(relayControlMsg{Type: "registered"}); err != nil {
@@ -186,7 +191,7 @@ func (rs *RelayServer) handleHost(ws *websocket.Conn) {
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
-		tick := time.NewTicker(25 * time.Second)
+		tick := time.NewTicker(20 * time.Second)
 		defer tick.Stop()
 		for {
 			select {
@@ -202,9 +207,16 @@ func (rs *RelayServer) handleHost(ws *websocket.Conn) {
 	}()
 
 	for {
+		_ = ws.SetReadDeadline(time.Now().Add(70 * time.Second))
 		var raw string
 		if err := websocket.Message.Receive(ws, &raw); err != nil {
 			return
+		}
+		var msg relayControlMsg
+		if json.Unmarshal([]byte(raw), &msg) == nil && msg.Type == "ping" {
+			if err := hc.sendJSON(relayControlMsg{Type: "pong"}); err != nil {
+				return
+			}
 		}
 	}
 }

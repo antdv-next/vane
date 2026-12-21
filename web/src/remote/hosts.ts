@@ -127,12 +127,12 @@ export function setLocalHostContext(opts: { hasLocalHost?: boolean; deviceName?:
 function resolveClientName(): string | undefined {
   const local = remoteState.localDeviceName.trim();
   if (isMyGo()) {
-    if (local) return `${local} (x-chat 桌面端)`;
+    if (local) return `${local} (Vane 桌面端)`;
     const ua = typeof navigator !== "undefined" ? navigator.userAgent || "" : "";
     if (/Mac/.test(ua)) return "macOS 桌面端";
     if (/Windows/.test(ua)) return "Windows 桌面端";
     if (/Linux/.test(ua)) return "Linux 桌面端";
-    return "x-chat 桌面端";
+    return "Vane 桌面端";
   }
   if (local) return `${local} (Web)`;
   return undefined;

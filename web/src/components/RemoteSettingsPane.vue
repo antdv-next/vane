@@ -541,7 +541,7 @@ function formatTime(ms?: number): string {
         class="rounded-[9px] border border-dashed border-line bg-modal px-3 py-2.5 text-[12px] text-ink-3 leading-relaxed"
       >
         暂无已配对机器。点击右上角「添加机器」粘贴目标电脑的配对链接，或在无桌面 Linux 服务器运行
-        <code class="font-mono text-ink-2">x-chat serve -pair</code>
+        <code class="font-mono text-ink-2">vane serve -pair</code>
         获取配对链接与一次性配对码。
       </div>
 
@@ -854,7 +854,7 @@ function formatTime(ms?: number): string {
             <Input
               v-model:value="remote.relayUrl"
               size="small"
-              placeholder="wss://x-chat-relay.xxx.workers.dev"
+              placeholder="wss://vane-relay.xxx.workers.dev"
             />
             <InputPassword v-model:value="remote.relayToken" size="small" placeholder="访问令牌（可选）" />
           </div>

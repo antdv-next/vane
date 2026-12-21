@@ -147,7 +147,7 @@ function close() {
             </div>
             <div>
               <span class="text-ink-2 font-medium">Linux 服务器：</span>
-              运行 <code class="font-mono text-ink-2">x-chat serve -pair</code> 复制终端输出的配对链接
+              运行 <code class="font-mono text-ink-2">vane serve -pair</code> 复制终端输出的配对链接
             </div>
           </div>
         </div>

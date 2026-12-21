@@ -507,7 +507,7 @@ func (h *Host) nodePath() (string, error) {
 	if p := lookPath(h.environ(), "node"); p != "" {
 		return p, nil
 	}
-	return "", errors.New("没有找到 Node.js（需要 22 或更高版本）。安装后重启 x-chat，或在设置里指定 node 路径")
+	return "", errors.New("没有找到 Node.js（需要 22 或更高版本）。安装后重启 Vane，或在设置里指定 node 路径")
 }
 
 func (h *Host) sidecar() (*sidecarProc, error) {
@@ -1778,7 +1778,7 @@ func (h *Host) agentEvents(id string, events []Event) {
 						if settings.NotifyNeedYou {
 							nTitle := title
 							if nTitle == "" {
-								nTitle = "x-chat"
+								nTitle = "Vane"
 							}
 							nBody := detail
 							if nBody == "" {

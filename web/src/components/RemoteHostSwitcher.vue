@@ -284,7 +284,7 @@ function removeHost(deviceId: string, name: string) {
           v-if="remoteState.hosts.length === 0"
           class="mx-0.5 rounded-[9px] border border-dashed border-line px-2.5 py-2.5 text-[11.5px] text-ink-3 leading-relaxed"
         >
-          暂无已配对机器。可添加其他电脑或 Linux 服务器（<code class="font-mono text-ink-2">x-chat serve -pair</code>）随时切换运行。
+          暂无已配对机器。可添加其他电脑或 Linux 服务器（<code class="font-mono text-ink-2">vane serve -pair</code>）随时切换运行。
         </div>
 
         <div v-else class="flex flex-col gap-0.5 max-h-[236px] overflow-y-auto">
