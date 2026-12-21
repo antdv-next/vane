@@ -17,12 +17,12 @@
   </p>
 </div>
 
-**Vane** (formerly *Antdv Next X-Chat*) is a local-first desktop and web workbench for **Claude Code**, **Codex**, **Qoder**, **Antigravity**, **OpenCode**, **Grok Build**, **Command Code**, **Pi**, **Oh My Pi**, and custom coding agents — connecting to the agents already installed on your machine via the [Agent Client Protocol (ACP)](https://agentclientprotocol.com).
+**Vane** (formerly *Antdv Next X-Chat*) is a local-first desktop and web workbench for **Claude Code**, **Codex**, **Qoder**, **Antigravity**, **OpenCode**, **Grok Build**, **Command Code**, **Pi**, **Oh My Pi**, **CodeBuddy**, and custom coding agents — connecting to the agents already installed on your machine via the [Agent Client Protocol (ACP)](https://agentclientprotocol.com).
 
 <p align="center">
-  <img src="docs/screenshots/hero-dark.png" alt="Vane — local-first multi-agent desktop workbench" width="96%" />
-  <br />
-  <sub><em>Real captures of Vane with demo data (the app UI is currently in Chinese).</em></sub>
+  <a href="https://vane.antdv-next.com">
+    <img src="docs/hero-en.png" alt="Vane — Every coding agent. Shipping in plain sight." width="96%" />
+  </a>
 </p>
 
 ## ✨ Features
@@ -61,6 +61,8 @@
 </table>
 
 ## 📸 Showcase
+
+<sub><em>Real captures of Vane with demo data (the app UI is currently in Chinese).</em></sub>
 
 <table>
   <tr>

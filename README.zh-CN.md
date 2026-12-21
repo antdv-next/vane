@@ -17,10 +17,12 @@
   </p>
 </div>
 
-**Vane**（原 *Antdv Next X-Chat*）是一个本地优先的桌面与 Web 编程工作台，通过 [Agent Client Protocol（ACP）](https://agentclientprotocol.com) 连接本机已安装的 **Claude Code**、**Codex**、**Qoder**、**Antigravity**、**OpenCode**、**Grok Build**、**Command Code**、**Pi**、**Oh My Pi** 以及自定义编程 Agent。
+**Vane**（原 *Antdv Next X-Chat*）是一个本地优先的桌面与 Web 编程工作台，通过 [Agent Client Protocol（ACP）](https://agentclientprotocol.com) 连接本机已安装的 **Claude Code**、**Codex**、**Qoder**、**Antigravity**、**OpenCode**、**Grok Build**、**Command Code**、**Pi**、**Oh My Pi**、**CodeBuddy** 以及自定义编程 Agent。
 
 <p align="center">
-  <img src="docs/screenshots/hero-dark.png" alt="Vane 本地多 Agent 桌面工作台" width="96%" />
+  <a href="https://vane.antdv-next.com">
+    <img src="docs/hero-zh.png" alt="Vane — 让所有编程 Agent，在透明中交付。" width="96%" />
+  </a>
 </p>
 
 ## ✨ 功能特性
