@@ -539,8 +539,8 @@
     } catch {}
     try {
       const [repo, rel] = await Promise.all([
-        fetch('https://api.github.com/repos/antdv-next/x-chat').then((r) => (r.ok ? r.json() : null)),
-        fetch('https://api.github.com/repos/antdv-next/x-chat/releases/latest').then((r) => (r.ok ? r.json() : null)),
+        fetch('https://api.github.com/repos/antdv-next/vane').then((r) => (r.ok ? r.json() : null)),
+        fetch('https://api.github.com/repos/antdv-next/vane/releases/latest').then((r) => (r.ok ? r.json() : null)),
       ]);
       const data = { stars: repo?.stargazers_count, tag: rel?.tag_name, at: Date.now() };
       paintGitHub(data);
