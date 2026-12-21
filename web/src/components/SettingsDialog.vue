@@ -1909,9 +1909,9 @@ const activeNav = computed(() => {
                 <span>请改用 Vane 启动</span>
               </div>
               <div class="mt-1.5">
-                检测到你仍通过 <code class="font-mono">x-chat.exe</code> 启动本应用。自品牌升级后，新版本已改用
-                <code class="font-mono">Vane.exe</code> 启动；后续大版本可能移除对 <code class="font-mono">x-chat.exe</code>
-                启动方式的支持。建议下载并安装最新版安装器，切换到 Vane 启动，以确保后续能持续、无感地更新。
+                检测到你仍通过旧启动器 <code class="font-mono">x-chat.exe</code> 运行本应用。自 0.1.0 起已停止对
+                <code class="font-mono">x-chat.exe</code> 的应用内自动更新兼容，请下载并安装最新版 Vane 安装器，改用
+                <code class="font-mono">Vane.exe</code> 启动（本地配置与历史记录会自动保留）。
               </div>
               <Button class="mt-2" size="small" @click="openExternalUrl(DOWNLOAD_URL)">下载安装器</Button>
             </div>

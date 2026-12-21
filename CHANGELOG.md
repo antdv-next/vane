@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.0
+
+### English
+
+- **Editable Space Super-Admin Prompt (`LEADER.md`)**: collaboration spaces now expose a per-space `LEADER.md` prompt editor with reset-to-default right inside Space Settings › Space Super-Admin (supporting both dedicated super-admin and member-leader modes, with lazy hash sync into live sessions), while keeping core dispatch protocol guardrails (`<dispatch>`, `space_wake`, self-dispatch protection, and working directory boundaries) protected by the host.
+- **Windows `npx` ACP bridge stability & diagnostics**: `npx`-based ACP bridges (`claude-code`, `codex`, `pi`) are now installed into version-isolated Vane cache directories (`XCHAT_ACP_CACHE_DIR`) with per-package concurrency locking and launched directly via `node`, eliminating Windows `EPERM` cache corruption when an older `claude.exe` is still running, adding native binary health checks and `CLAUDE_CODE_EXECUTABLE` PATH fallback, cleaning up full sidecar process trees on forced exit, and preserving JSON-RPC `error.data.details` through `withStderrContext`.
+- **Dropped legacy `x-chat.exe` Windows launcher compatibility**: removed the temporary `dualexe` post-processing step from the Windows release pipeline so `vane-*-windows-amd64.tar.gz` ships only `Vane.exe` and restores native Windows delta updates with smaller downloads. Users still launching the legacy `x-chat.exe` should switch once via `vane-setup-*.exe` or the latest `install.ps1` (all local settings, bots, spaces, and conversations under `~/.config/x-chat` are preserved).
+- **Dependencies, site & branding polish**: refreshed in-range npm dependencies, updated remaining site/package/PR template links to `antdv-next/vane`, and updated Settings › About's legacy launcher banner to reflect the end of `x-chat.exe` self-update support.
+
+### 简体中文
+
+- **协作空间支持编辑超管 Prompt（`LEADER.md`）**：在「空间设置 › 空间超管」中开放独立可编辑的超管设定与调度策略（含恢复默认），支持新建/编辑与增量懒同步，同时兼容「空间专属超管」与「指定已有成员」模式；底层派发协议护栏（`<dispatch>`、`space_wake`、禁止自派发及目录边界）仍由宿主兜底，且精简了每轮唤醒前缀以避免覆盖自定义设定。
+- **修复 Windows 下 `npx` 缓存撞锁损坏、进程树残留与错误详情丢失**：将 `claude-code` / `codex` / `pi` 等 `npx` ACP 桥接包改为安装到 Vane 托管的版本隔离目录（`XCHAT_ACP_CACHE_DIR`）并直接由 `node` 启动，避免多会话并发或后台更新撞锁 `claude.exe` 导致 `EPERM` 写坏全局 `_npx` 缓存；补齐平台原生二进制健康检查、`CLAUDE_CODE_EXECUTABLE` 自动回退、sidecar 整棵进程树清理，并修复 `withStderrContext` 吞掉 JSON-RPC `error.data.details` 导致界面只显示 `Internal error` 的问题。
+- **移除旧版 `x-chat.exe` Windows 启动器兼容**：清理发布流水线中的临时 `dualexe` 双可执行文件后处理，Windows 更新包不再携带冗余的 `x-chat.exe`，重新启用 Windows 增量更新（delta）并大幅减小下载体积。仍在通过旧 `x-chat.exe` 启动的 Windows 用户，请一次性通过最新版 `vane-setup-*.exe` 或 `install.ps1` 切换到 `Vane.exe`（`~/.config/x-chat` 下的配置、Bot、协作空间与历史对话全部保留）。
+- **依赖与站点收尾**：刷新范围内的 npm 依赖，将站点、包元数据与 PR 模板中残留的 `antdv-next/x-chat` 链接统一更新为 `antdv-next/vane`，并更新「设置 › 关于」中的旧启动器迁移提示文案。
+
 ## 0.0.24
 
 ### English

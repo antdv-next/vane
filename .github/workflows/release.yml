@@ -123,7 +123,7 @@ jobs:
             found && $0 ~ "^## " { exit }
             found { print }
           ' CHANGELOG.md > "$notes"
-          [ -s "$notes" ] || printf 'x-chat %s\n' "$TAG" > "$notes"
+          [ -s "$notes" ] || printf 'Vane %s\n' "$TAG" > "$notes"
           # GitHub's API answers 5xx often enough that a single attempt makes
           # the whole release fail. Retry with backoff; the view check above
           # makes a rerun after a half-created release safe.
@@ -231,61 +231,18 @@ jobs:
         shell: bash
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
-          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           sign=()
           if [ -n "${MACOS_SIGNING_IDENTITY:-}" ]; then
             sign=(-sign "$MACOS_SIGNING_IDENTITY")
           fi
-          if [ "${{ runner.os }}" != "Windows" ]; then
-            pnpm exec mygo build -platform "${{ matrix.platform }}" "${sign[@]}" -upload
-            exit 0
-          fi
-
-          # Windows gets the normal signed build first, so the installer,
-          # install.ps1 and the checksums are published exactly as mygo makes
-          # them. We then patch the update archive to carry both executable
-          # names (Vane.exe and the legacy x-chat.exe) and replace just the
-          # archive and its manifest here. SHA256SUMS is refreshed sequentially
-          # in the publish job (needs: build) to avoid racing with macOS/Linux.
           pnpm exec mygo build -platform "${{ matrix.platform }}" "${sign[@]}" -upload
-
-          go run ./tools/dualexe -dir build/windows-amd64
-
-          gh release upload "$TAG" --repo "$GH_REPO" --clobber \
-            build/windows-amd64/*.tar.gz \
-            build/windows-amd64/update-windows-amd64.json
 
   publish:
     name: Publish Release
     needs: build
     runs-on: ubuntu-latest
     steps:
-      # Refresh the Windows archive line in SHA256SUMS after all parallel build
-      # jobs have finished so no platform's checksum upload can be clobbered.
-      - name: Refresh Windows archive checksum in SHA256SUMS
-        env:
-          TAG: ${{ inputs.tag || github.ref_name }}
-        run: |
-          set -euo pipefail
-          workdir="$(mktemp -d)"
-          trap 'rm -rf "$workdir"' EXIT
-          gh release download "$TAG" --repo "$GH_REPO" \
-            --pattern 'SHA256SUMS' \
-            --pattern 'update-windows-amd64.json' \
-            --dir "$workdir"
-          archive="$(basename "$(jq -r .url "$workdir/update-windows-amd64.json")")"
-          gh release download "$TAG" --repo "$GH_REPO" \
-            --pattern "$archive" \
-            --dir "$workdir"
-          sum="$(sha256sum "$workdir/$archive" | awk '{print $1}')"
-          awk -v name="$archive" -v sum="$sum" '
-            $2 == name { print sum "  " name; found = 1; next }
-            NF > 0 { print }
-            END { if (!found) print sum "  " name }
-          ' "$workdir/SHA256SUMS" > "$workdir/SHA256SUMS.new"
-          mv "$workdir/SHA256SUMS.new" "$workdir/SHA256SUMS"
-          gh release upload "$TAG" --repo "$GH_REPO" --clobber "$workdir/SHA256SUMS"
       # Publishing makes the release the latest, which is where installed
       # apps read their update manifests from.
       - name: Publish the release
