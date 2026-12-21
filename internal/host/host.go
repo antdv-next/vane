@@ -532,7 +532,11 @@ func (h *Host) sidecar() (*sidecarProc, error) {
 		h.nodeErr = err.Error()
 		return nil, err
 	}
-	sc, err := startSidecar(node, script, h.environ(), h.onNotify, h.onSidecarCall)
+	sidecarEnv := append([]string(nil), h.environ()...)
+	if h.opts.CacheDir != "" {
+		sidecarEnv = append(sidecarEnv, "XCHAT_ACP_CACHE_DIR="+filepath.Join(h.opts.CacheDir, "acp-bridges"))
+	}
+	sc, err := startSidecar(node, script, sidecarEnv, h.onNotify, h.onSidecarCall)
 	if err != nil {
 		h.nodeErr = err.Error()
 		return nil, err

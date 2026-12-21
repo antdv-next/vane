@@ -14,11 +14,26 @@
  *
  * stdout carries protocol frames only — logs go to stderr.
  */
-import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
-import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import pkg from "../../package.json" with { type: "json" };
 const { version } = pkg;
@@ -698,20 +713,612 @@ function resolveLaunch(agent: AgentLaunch, env: Record<string, string>): { comma
   return { command: "pnpm", args: ["dlx", ...args.filter((a) => a !== "-y" && a !== "--yes")] };
 }
 
-async function withStderrContext(error: unknown, stderrTail: string[]): Promise<never> {
+export async function withStderrContext(error: unknown, stderrTail: string[]): Promise<never> {
   if (stderrTail.length === 0) {
     // Give child stderr a brief tick to flush after stdout closes.
     await new Promise((r) => setTimeout(r, 80));
   }
+  // Always extract error.data.details before wrapping in AdapterError — ACP
+  // servers report thrown handler errors as JSON-RPC -32603 "Internal error"
+  // with the real diagnostic inside data.details.
+  const base = errorMessageWithDetails(error);
+  const code = error instanceof AdapterError ? error.code : errorCode(error);
   if (stderrTail.length > 0) {
-    const base = error instanceof Error ? error.message : String(error);
     const tail = stderrTail.slice(-2).join(" | ");
-    throw new AdapterError(
-      error instanceof AdapterError ? error.code : "initialize_failed",
-      `${base}（${tail}）`,
-    );
+    const combined = `${base}（${tail}）`;
+    const bounded = combined.length > MAX_ERROR_TEXT ? `${combined.slice(0, MAX_ERROR_TEXT)}…` : combined;
+    throw new AdapterError(code === "unknown" ? "initialize_failed" : code, bounded);
   }
-  throw error;
+  if (error instanceof AdapterError) throw error;
+  throw new AdapterError(code, base);
+}
+
+// ------------------------------------------------ managed npx ACP bridge cache
+
+export interface ParsedNpxLaunch {
+  pkgSpec: string;
+  pkgName: string;
+  /** True when the spec pins a concrete version (e.g. `foo@1.2.3`) rather than floating (`foo` / `foo@latest`). */
+  pinned: boolean;
+  extraArgs: string[];
+  slug: string;
+}
+
+const NPX_PASSTHROUGH_FLAGS = new Set(["-y", "--yes", "--prefer-offline", "-q", "--quiet"]);
+const SAFE_NPM_SPEC_RE = /^[a-zA-Z0-9@._/+:-]+$/;
+
+/**
+ * Parses a standard `npx [-y] <pkgSpec> [...extraArgs]` launch spec into its
+ * package identity and trailing arguments. Returns null for non-npx commands or
+ * complex npx flags (such as `-p`/`--package`/`-c`/`--call`) so those fall back
+ * to the raw `npx` runner untouched.
+ */
+export function parseNpxPackageLaunch(agent: AgentLaunch): ParsedNpxLaunch | null {
+  const runner = basename(agent.command).toLowerCase().replace(/\.(cmd|exe|bat|ps1)$/, "");
+  if (runner !== "npx") return null;
+  const args = agent.args ?? [];
+  let idx = 0;
+  while (idx < args.length && args[idx].startsWith("-")) {
+    if (!NPX_PASSTHROUGH_FLAGS.has(args[idx])) return null;
+    idx += 1;
+  }
+  if (idx >= args.length) return null;
+  const pkgSpec = args[idx].trim();
+  if (!pkgSpec || pkgSpec.startsWith(".") || pkgSpec.startsWith("/") || pkgSpec.startsWith("\\") || !SAFE_NPM_SPEC_RE.test(pkgSpec)) {
+    return null;
+  }
+  let pkgName = pkgSpec;
+  let versionPart = "";
+  if (pkgSpec.startsWith("@")) {
+    const slash = pkgSpec.indexOf("/");
+    if (slash <= 1 || slash === pkgSpec.length - 1) return null;
+    const at = pkgSpec.indexOf("@", slash + 1);
+    if (at > 0) {
+      pkgName = pkgSpec.slice(0, at);
+      versionPart = pkgSpec.slice(at + 1);
+    }
+  } else {
+    const at = pkgSpec.indexOf("@");
+    if (at > 0) {
+      pkgName = pkgSpec.slice(0, at);
+      versionPart = pkgSpec.slice(at + 1);
+    }
+  }
+  if (!pkgName) return null;
+  const pinned = Boolean(versionPart) && versionPart !== "latest" && versionPart !== "next";
+  const hash = createHash("sha256").update(pkgSpec).digest("hex").slice(0, 12);
+  const label = pkgName.replace(/^@/, "").replace(/[^a-zA-Z0-9._-]+/g, "-");
+  return {
+    pkgSpec,
+    pkgName,
+    pinned,
+    extraArgs: args.slice(idx + 1),
+    slug: `${label}-${hash}`,
+  };
+}
+
+interface ManagedBridgePointer {
+  pkgSpec: string;
+  pkgName: string;
+  version: string;
+  dir: string;
+  bin: string;
+  installedAt: number;
+  checkedAt: number;
+}
+
+const MANAGED_BRIDGE_UPDATE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const managedBridgeLocks = new Map<string, Promise<void>>();
+const managedBridgeBgChecks = new Set<string>();
+
+function withManagedBridgeLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = (managedBridgeLocks.get(key) ?? Promise.resolve()).then(() => {}, () => {});
+  let release!: () => void;
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  managedBridgeLocks.set(key, prev.then(() => gate));
+  return prev.then(async () => {
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  });
+}
+
+function managedBridgeRoot(): string {
+  const fromEnv = process.env.XCHAT_ACP_CACHE_DIR?.trim();
+  if (fromEnv) return fromEnv;
+  return join(homedir(), ".config", "x-chat", "acp-bridges");
+}
+
+function resolveNpmRunner(
+  env: Record<string, string>,
+  opts: { platform?: NodeJS.Platform; execPath?: string; pathDelimiter?: string } = {},
+): { command: string; prefixArgs: string[]; shell: boolean } | null {
+  const platform = opts.platform ?? process.platform;
+  const execPath = opts.execPath ?? process.execPath;
+  const sep = opts.pathDelimiter ?? delimiter;
+  const npmName = platform === "win32" ? "npm.cmd" : "npm";
+  const nodeBinDir = dirname(execPath);
+  const pathKey = Object.keys(env).find((k) => k.toLowerCase() === "path") ??
+    Object.keys(process.env).find((k) => k.toLowerCase() === "path") ?? "PATH";
+  const rawPath = env[pathKey] ?? process.env[pathKey] ?? "";
+  const cleanPathDirs = rawPath.split(sep).filter(Boolean).filter((d) => !isPnpmShimDir(d));
+  const candidateDirs = [nodeBinDir, ...cleanPathDirs];
+
+  for (const dir of candidateDirs) {
+    if (isPnpmShimDir(dir)) continue;
+    const candidate = join(dir, npmName);
+    if (!existsSync(candidate)) continue;
+    env[pathKey] = [dir, ...cleanPathDirs.filter((d) => d !== dir)].join(sep);
+    // On Windows, running npm-cli.js directly via node avoids cmd.exe wrapping
+    // and handles spaces in install paths cleanly.
+    if (platform === "win32") {
+      const npmCliJs = join(dir, "node_modules", "npm", "bin", "npm-cli.js");
+      if (existsSync(npmCliJs)) {
+        return { command: execPath, prefixArgs: [npmCliJs], shell: false };
+      }
+      return { command: candidate, prefixArgs: [], shell: true };
+    }
+    return { command: candidate, prefixArgs: [], shell: false };
+  }
+  return null;
+}
+
+function runSubprocess(
+  command: string,
+  args: string[],
+  opts: { cwd?: string; env: Record<string, string>; shell?: boolean; timeoutMs: number },
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(command, args, {
+      cwd: opts.cwd,
+      env: { ...process.env, ...opts.env },
+      shell: opts.shell ?? false,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    child.stdout?.on("data", (chunk) => {
+      if (stdout.length < 32_768) stdout += chunk.toString();
+    });
+    child.stderr?.on("data", (chunk) => {
+      if (stderr.length < 32_768) stderr += chunk.toString();
+    });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        /* ignore */
+      }
+    }, opts.timeoutMs);
+    timer.unref?.();
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      rejectPromise(err);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (timedOut) {
+        rejectPromise(new Error(`command timed out after ${opts.timeoutMs}ms: ${command} ${args.join(" ")}`));
+        return;
+      }
+      resolvePromise({ code: code ?? -1, stdout, stderr });
+    });
+  });
+}
+
+function writeJsonAtomic(filePath: string, data: unknown): void {
+  const tmp = `${filePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  writeFileSync(tmp, JSON.stringify(data, null, 2), "utf8");
+  renameSync(tmp, filePath);
+}
+
+function resolvePackageBinRelPath(installDir: string, pkgName: string): { version: string; binRel: string } | null {
+  const pkgJsonPath = join(installDir, "node_modules", ...pkgName.split("/"), "package.json");
+  if (!existsSync(pkgJsonPath)) return null;
+  let pkg: { version?: unknown; bin?: unknown };
+  try {
+    pkg = JSON.parse(readFileSync(pkgJsonPath, "utf8"));
+  } catch {
+    return null;
+  }
+  const version = typeof pkg.version === "string" ? pkg.version : "";
+  const shortName = pkgName.split("/").pop() ?? pkgName;
+  let binEntry = "";
+  if (typeof pkg.bin === "string") {
+    binEntry = pkg.bin;
+  } else if (pkg.bin && typeof pkg.bin === "object") {
+    const map = pkg.bin as Record<string, unknown>;
+    if (typeof map[shortName] === "string") {
+      binEntry = map[shortName];
+    } else {
+      for (const v of Object.values(map)) {
+        if (typeof v === "string" && v.trim()) {
+          binEntry = v;
+          break;
+        }
+      }
+    }
+  }
+  if (!binEntry) return null;
+  const pkgDir = dirname(pkgJsonPath);
+  const absBin = resolve(pkgDir, binEntry);
+  if (!existsSync(absBin)) return null;
+  // Store relative path from installDir so pointer remains portable.
+  const rel = relative(installDir, absBin);
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return null;
+  return { version, binRel: rel };
+}
+
+/**
+ * Checks whether `@anthropic-ai/claude-agent-sdk` inside an installed bridge
+ * has its platform native binary (e.g. `claude-agent-sdk-win32-x64/claude.exe`)
+ * when that SDK version declares a platform optional dependency.
+ */
+export function checkClaudeSdkNativeBinary(
+  installDir: string,
+  opts: { platform?: NodeJS.Platform; arch?: string } = {},
+): { ok: boolean; reason?: string } {
+  const platform = opts.platform ?? process.platform;
+  const arch = opts.arch ?? process.arch;
+  const sdkPkgPath = join(installDir, "node_modules", "@anthropic-ai", "claude-agent-sdk", "package.json");
+  if (!existsSync(sdkPkgPath)) return { ok: true };
+  let sdkPkg: { optionalDependencies?: Record<string, string> };
+  try {
+    sdkPkg = JSON.parse(readFileSync(sdkPkgPath, "utf8"));
+  } catch {
+    return { ok: false, reason: "invalid @anthropic-ai/claude-agent-sdk/package.json" };
+  }
+  const optDeps = sdkPkg.optionalDependencies;
+  if (!optDeps || typeof optDeps !== "object") return { ok: true };
+  const targetPkg = `@anthropic-ai/claude-agent-sdk-${platform}-${arch}`;
+  if (!(targetPkg in optDeps)) return { ok: true };
+  const binName = platform === "win32" ? "claude.exe" : "claude";
+  const hoisted = join(installDir, "node_modules", "@anthropic-ai", `claude-agent-sdk-${platform}-${arch}`, binName);
+  if (existsSync(hoisted)) return { ok: true };
+  const nested = join(
+    installDir,
+    "node_modules",
+    "@anthropic-ai",
+    "claude-agent-sdk",
+    "node_modules",
+    "@anthropic-ai",
+    `claude-agent-sdk-${platform}-${arch}`,
+    binName,
+  );
+  if (existsSync(nested)) return { ok: true };
+  return { ok: false, reason: `missing native binary ${targetPkg}/${binName}` };
+}
+
+/**
+ * Verifies a managed bridge installation still has its entry bin and any
+ * platform-specific optional native binary packages (such as Claude Agent SDK
+ * or Codex ACP native binaries) intact.
+ */
+export function checkManagedBridgeHealth(
+  installDir: string,
+  pkgName: string,
+  binRel: string,
+  opts: { platform?: NodeJS.Platform; arch?: string } = {},
+): { ok: boolean; reason?: string } {
+  const platform = opts.platform ?? process.platform;
+  const arch = opts.arch ?? process.arch;
+  const binPath = join(installDir, binRel);
+  if (!existsSync(binPath)) return { ok: false, reason: `missing bin ${binRel}` };
+
+  // Check top-level package optionalDependencies for platform-specific binaries
+  // (e.g. `@agentclientprotocol/codex-acp-win32-x64`).
+  const pkgJsonPath = join(installDir, "node_modules", ...pkgName.split("/"), "package.json");
+  if (existsSync(pkgJsonPath)) {
+    try {
+      const pkg = JSON.parse(readFileSync(pkgJsonPath, "utf8")) as { optionalDependencies?: Record<string, string> };
+      const optDeps = pkg.optionalDependencies;
+      if (optDeps && typeof optDeps === "object") {
+        const suffix = `-${platform}-${arch}`;
+        const matching = Object.keys(optDeps).filter(
+          (name) => name.endsWith(suffix) || name.includes(`${suffix}-`),
+        );
+        if (matching.length > 0) {
+          const pkgNodeModules = join(dirname(pkgJsonPath), "node_modules");
+          const hasAny = matching.some(
+            (dep) =>
+              existsSync(join(installDir, "node_modules", ...dep.split("/"))) ||
+              existsSync(join(pkgNodeModules, ...dep.split("/"))),
+          );
+          if (!hasAny) {
+            return { ok: false, reason: `missing optional platform package (${matching.join(" | ")})` };
+          }
+        }
+      }
+    } catch {
+      return { ok: false, reason: `invalid ${pkgName}/package.json` };
+    }
+  }
+
+  // Claude ACP delegates native binary loading to `@anthropic-ai/claude-agent-sdk`.
+  if (pkgName.includes("claude-") && pkgName.endsWith("-acp")) {
+    return checkClaudeSdkNativeBinary(installDir, opts);
+  }
+  return { ok: true };
+}
+
+function launchCommandForBin(binPath: string, extraArgs: string[]): { command: string; args: string[] } {
+  const lower = binPath.toLowerCase();
+  if (lower.endsWith(".js") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) {
+    return { command: process.execPath, args: [binPath, ...extraArgs] };
+  }
+  try {
+    const fd = openSync(binPath, "r");
+    try {
+      const buf = Buffer.alloc(128);
+      const n = readSync(fd, buf, 0, buf.length, 0);
+      const firstLine = buf.subarray(0, n).toString("utf8").split(/\r?\n/, 1)[0] ?? "";
+      if (firstLine.startsWith("#!") && /\bnode\b/.test(firstLine)) {
+        return { command: process.execPath, args: [binPath, ...extraArgs] };
+      }
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    /* ignore and execute directly */
+  }
+  return { command: binPath, args: [...extraArgs] };
+}
+
+function pruneOldBridgeDirs(pkgRoot: string, keepDir: string): void {
+  try {
+    for (const ent of readdirSync(pkgRoot, { withFileTypes: true })) {
+      if (!ent.isDirectory() || ent.name === keepDir || !ent.name.startsWith("v-")) continue;
+      try {
+        rmSync(join(pkgRoot, ent.name), { recursive: true, force: true });
+      } catch {
+        // On Windows, an older session may still hold a lock on its claude.exe /
+        // codex.exe; leave it untouched and retry on the next install.
+      }
+    }
+  } catch {
+    /* best effort */
+  }
+}
+
+async function installManagedBridgeVersion(
+  pkgRoot: string,
+  parsed: ParsedNpxLaunch,
+  env: Record<string, string>,
+): Promise<ManagedBridgePointer | null> {
+  const npm = resolveNpmRunner(env);
+  if (!npm) return null;
+  mkdirSync(pkgRoot, { recursive: true });
+  const dirName = `v-${Date.now()}-${randomBytes(4).toString("hex")}`;
+  const installDir = join(pkgRoot, dirName);
+  mkdirSync(installDir, { recursive: true });
+  try {
+    // Minimal package.json prevents npm from walking up into an ancestor project.
+    writeFileSync(join(installDir, "package.json"), '{"private":true}\n', "utf8");
+    const installArgs = [
+      ...npm.prefixArgs,
+      "install",
+      "--prefix",
+      ".",
+      "--no-audit",
+      "--no-fund",
+      "--no-save",
+      "--omit=dev",
+      "--include=optional",
+      parsed.pkgSpec,
+    ];
+    const cmd = npm.shell && npm.command.includes(" ") ? `"${npm.command}"` : npm.command;
+    const res = await runSubprocess(cmd, installArgs, {
+      cwd: installDir,
+      env,
+      shell: npm.shell,
+      timeoutMs: 120_000,
+    });
+    if (res.code !== 0) {
+      log("warn", `managed-bridge: npm install ${parsed.pkgSpec} exited ${res.code}: ${res.stderr.trim().slice(-400)}`);
+      try {
+        rmSync(installDir, { recursive: true, force: true });
+      } catch {
+        /* ignore */
+      }
+      return null;
+    }
+    const resolvedBin = resolvePackageBinRelPath(installDir, parsed.pkgName);
+    if (!resolvedBin) {
+      log("warn", `managed-bridge: could not resolve bin entry for ${parsed.pkgSpec}`);
+      try {
+        rmSync(installDir, { recursive: true, force: true });
+      } catch {
+        /* ignore */
+      }
+      return null;
+    }
+    const nowMs = Date.now();
+    const pointer: ManagedBridgePointer = {
+      pkgSpec: parsed.pkgSpec,
+      pkgName: parsed.pkgName,
+      version: resolvedBin.version,
+      dir: dirName,
+      bin: resolvedBin.binRel,
+      installedAt: nowMs,
+      checkedAt: nowMs,
+    };
+    writeJsonAtomic(join(pkgRoot, "current.json"), pointer);
+    pruneOldBridgeDirs(pkgRoot, dirName);
+    return pointer;
+  } catch (err) {
+    log("warn", `managed-bridge: install ${parsed.pkgSpec} failed: ${err instanceof Error ? err.message : String(err)}`);
+    try {
+      rmSync(installDir, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
+    return null;
+  }
+}
+
+function readManagedBridgePointer(pkgRoot: string): ManagedBridgePointer | null {
+  const pointerPath = join(pkgRoot, "current.json");
+  if (!existsSync(pointerPath)) return null;
+  try {
+    const raw = JSON.parse(readFileSync(pointerPath, "utf8")) as Partial<ManagedBridgePointer>;
+    if (!raw || typeof raw.dir !== "string" || typeof raw.bin !== "string" || !raw.dir || !raw.bin) return null;
+    return {
+      pkgSpec: typeof raw.pkgSpec === "string" ? raw.pkgSpec : "",
+      pkgName: typeof raw.pkgName === "string" ? raw.pkgName : "",
+      version: typeof raw.version === "string" ? raw.version : "",
+      dir: raw.dir,
+      bin: raw.bin,
+      installedAt: typeof raw.installedAt === "number" ? raw.installedAt : 0,
+      checkedAt: typeof raw.checkedAt === "number" ? raw.checkedAt : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function scheduleManagedBridgeUpdate(pkgRoot: string, parsed: ParsedNpxLaunch, current: ManagedBridgePointer, env: Record<string, string>): void {
+  if (parsed.pinned || managedBridgeBgChecks.has(parsed.slug)) return;
+  managedBridgeBgChecks.add(parsed.slug);
+  const envCopy = { ...env };
+  void withManagedBridgeLock(parsed.slug, async () => {
+    const latestPointer = readManagedBridgePointer(pkgRoot);
+    if (!latestPointer) return;
+    const npm = resolveNpmRunner(envCopy);
+    if (!npm) return;
+    const updatedCheck: ManagedBridgePointer = { ...latestPointer, checkedAt: Date.now() };
+    try {
+      writeJsonAtomic(join(pkgRoot, "current.json"), updatedCheck);
+    } catch {
+      /* ignore */
+    }
+    const viewRes = await runSubprocess(npm.command, [...npm.prefixArgs, "view", parsed.pkgSpec, "version"], {
+      env: envCopy,
+      shell: npm.shell,
+      timeoutMs: 15_000,
+    }).catch(() => null);
+    if (!viewRes || viewRes.code !== 0) return;
+    const remoteVersion = viewRes.stdout.trim().split(/\r?\n/).pop()?.trim() ?? "";
+    if (!remoteVersion || remoteVersion === latestPointer.version) return;
+    log("info", `managed-bridge: updating ${parsed.pkgSpec} ${latestPointer.version || "?"} -> ${remoteVersion} in fresh directory`);
+    // Installs into a brand-new v-* directory and atomically flips current.json,
+    // so currently running sessions keep their own binaries untouched on Windows.
+    await installManagedBridgeVersion(pkgRoot, parsed, envCopy);
+  }).finally(() => {
+    managedBridgeBgChecks.delete(parsed.slug);
+  });
+}
+
+/**
+ * Resolves an `npx -y <pkg>` ACP bridge through x-chat's version-isolated cache
+ * instead of global `_npx`. Existing healthy installs launch directly via `node`
+ * without spawning `npx.cmd` or mutating live binaries in place (preventing the
+ * Windows EPERM cache corruption when an older `claude.exe` is still running).
+ */
+export async function resolveManagedBridgeLaunch(
+  agent: AgentLaunch,
+  env: Record<string, string>,
+  opts: { forceUpdateCheck?: boolean; rootDir?: string } = {},
+): Promise<{ command: string; args: string[]; installDir?: string; healthy?: boolean } | null> {
+  const parsed = parseNpxPackageLaunch(agent);
+  if (!parsed) return null;
+  const rootDir = opts.rootDir ?? managedBridgeRoot();
+  const pkgRoot = join(rootDir, parsed.slug);
+
+  const tryReadHealthy = (): { pointer: ManagedBridgePointer; installDir: string; health: { ok: boolean; reason?: string } } | null => {
+    const pointer = readManagedBridgePointer(pkgRoot);
+    if (!pointer) return null;
+    const installDir = join(pkgRoot, pointer.dir);
+    const health = checkManagedBridgeHealth(installDir, parsed.pkgName, pointer.bin);
+    return { pointer, installDir, health };
+  };
+
+  // Fast path: healthy cached version already exists -> launch immediately with
+  // zero lock wait and zero network calls.
+  const existing = tryReadHealthy();
+  if (existing && existing.health.ok) {
+    const stale = Date.now() - (existing.pointer.checkedAt || existing.pointer.installedAt) >= MANAGED_BRIDGE_UPDATE_INTERVAL_MS;
+    if (opts.forceUpdateCheck || stale) {
+      scheduleManagedBridgeUpdate(pkgRoot, parsed, existing.pointer, env);
+    }
+    const launch = launchCommandForBin(join(existing.installDir, existing.pointer.bin), parsed.extraArgs);
+    return { ...launch, installDir: existing.installDir, healthy: true };
+  }
+
+  // Slow path: serialize concurrent installs for the same package (e.g. a Space
+  // dispatching multiple Claude workers simultaneously on a cold cache).
+  return await withManagedBridgeLock(parsed.slug, async () => {
+    const recheck = tryReadHealthy();
+    if (recheck && recheck.health.ok) {
+      const launch = launchCommandForBin(join(recheck.installDir, recheck.pointer.bin), parsed.extraArgs);
+      return { ...launch, installDir: recheck.installDir, healthy: true };
+    }
+    if (recheck && !recheck.health.ok) {
+      log("warn", `managed-bridge: cached ${parsed.pkgSpec} unhealthy (${recheck.health.reason}); reinstalling into fresh directory`);
+    }
+    const installed = await installManagedBridgeVersion(pkgRoot, parsed, env);
+    if (!installed) return null;
+    const installDir = join(pkgRoot, installed.dir);
+    const health = checkManagedBridgeHealth(installDir, parsed.pkgName, installed.bin);
+    if (!health.ok) {
+      log("warn", `managed-bridge: installed ${parsed.pkgSpec} still missing native binary (${health.reason})`);
+    }
+    const launch = launchCommandForBin(join(installDir, installed.bin), parsed.extraArgs);
+    return { ...launch, installDir, healthy: health.ok };
+  });
+}
+
+/** True for launch specs that run Claude Code through claude-agent-acp / claude-code-acp. */
+export function isClaudeBridgeLaunch(agent: AgentLaunch): boolean {
+  const runner = basename(agent.command).toLowerCase().replace(/\.(cmd|exe|bat|ps1)$/, "");
+  if (runner !== "npx") return false;
+  return /(^|[\s/\\])(@agentclientprotocol\/|@zed-industries\/)?claude-(agent|code)-acp(@[^\s]+)?(\s|$)/.test(
+    (agent.args ?? []).join(" "),
+  );
+}
+
+/**
+ * Fallback for Claude ACP when the bundled `@anthropic-ai/claude-agent-sdk`
+ * native binary is unavailable (e.g. global `.npmrc` has `omit=optional` or
+ * npx fallback was used): point `CLAUDE_CODE_EXECUTABLE` at a `claude` binary
+ * already installed on PATH so the session can still start.
+ */
+export function fixClaudeAcpExecutable(
+  agent: AgentLaunch,
+  env: Record<string, string>,
+  opts: { platform?: NodeJS.Platform; pathDelimiter?: string } = {},
+): void {
+  if (env.CLAUDE_CODE_EXECUTABLE || process.env.CLAUDE_CODE_EXECUTABLE) return;
+  if (!isClaudeBridgeLaunch(agent)) return;
+  const platform = opts.platform ?? process.platform;
+  const pathKey = Object.keys(env).find((k) => k.toLowerCase() === "path") ??
+    Object.keys(process.env).find((k) => k.toLowerCase() === "path") ?? "PATH";
+  const sep = opts.pathDelimiter ?? delimiter;
+  const dirs = (env[pathKey] ?? process.env[pathKey] ?? "")
+    .split(sep)
+    .map((dir) => dir.trim().replace(/^"(.*)"$/, "$1"))
+    .filter(Boolean);
+  const candidates = platform === "win32" ? ["claude.exe", "claude.cmd", "claude.bat"] : ["claude"];
+  for (const dir of dirs) {
+    if (!isAbsolute(dir) && !/^[a-zA-Z]:[\\/]/.test(dir) && !dir.startsWith("\\\\")) continue;
+    for (const name of candidates) {
+      const candidate = join(dir, name);
+      try {
+        if (!statSync(candidate).isFile()) continue;
+      } catch {
+        continue;
+      }
+      env.CLAUDE_CODE_EXECUTABLE = candidate;
+      log("info", `claude-code: falling back to CLAUDE_CODE_EXECUTABLE=${candidate}`);
+      return;
+    }
+  }
 }
 
 function isPackageRunner(command: string): boolean {
@@ -788,7 +1395,7 @@ export function fixPiAcpCommand(
 }
 
 async function adapterFor(
-  agent: AgentLaunch, cwd: string, scope = "", checkCurrent = () => {},
+  agent: AgentLaunch, cwd: string, scope = "", checkCurrent = () => {}, opts: { forceUpdateCheck?: boolean } = {},
 ): Promise<AdapterEntry> {
   const baseKey = launchBase(agent, cwd);
   // `scope` isolates one agent process per session. Some CLI agents (CodeBuddy
@@ -817,7 +1424,12 @@ async function adapterFor(
   fixPiAcpCommand(agent, cleanEnv);
   // Avoid nested Claude Code rejection when x-chat is launched from inside Claude Code.
   if ("CLAUDECODE" in process.env) delete process.env.CLAUDECODE;
-  const resolved = resolveLaunch(agent, cleanEnv);
+  const managed = await resolveManagedBridgeLaunch(agent, cleanEnv, { forceUpdateCheck: opts.forceUpdateCheck });
+  checkCurrent();
+  const resolved = managed ?? resolveLaunch(agent, cleanEnv);
+  if (!managed || !managed.healthy) {
+    fixClaudeAcpExecutable(agent, cleanEnv);
+  }
   // Native CLI agents (CodeBuddy, Qoder, Oh My Pi, DSH, custom binaries) bind
   // process.cwd() / $PWD at startup for project config, watchers, and default
   // tool paths. Package runners (npx/pnpm/npm/yarn/bunx) must stay out of the
@@ -1436,7 +2048,7 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
     const refresh = params?.refresh === true;
     if (!agent?.command) throw new AdapterError("unknown", "probe 需要 agent");
     if (refresh) bumpGeneration(agent, cwd);
-    const entry = await adapterFor(agent, cwd);
+    const entry = await adapterFor(agent, cwd, "", () => {}, { forceUpdateCheck: refresh });
     const { key: agentKey, adapter, caps, stderrTail } = entry;
     let session: AcpSession | null = null;
     try {
@@ -1925,21 +2537,41 @@ export function errorCode(error: unknown): string {
   return "unknown";
 }
 
-export function errorFrame(id: number, error: unknown) {
-  if (error instanceof AdapterError) return { id, error: { message: error.message, code: error.code } };
-  const message = error instanceof Error ? error.message : String(error);
+export function errorMessageWithDetails(error: unknown): string {
+  let message = "";
+  if (error instanceof Error) {
+    message = error.message;
+  } else if (
+    error &&
+    typeof error === "object" &&
+    "message" in error &&
+    typeof (error as { message?: unknown }).message === "string"
+  ) {
+    message = (error as { message: string }).message;
+  } else {
+    message = String(error);
+  }
   // ACP agents answer thrown handlers with a generic JSON-RPC "Internal error";
   // the useful text is in error.data.details. Surface it instead of losing it.
   let detail = "";
   if (error && typeof error === "object" && "data" in error) {
-    const data = error.data;
-    if (data && typeof data === "object" && "details" in data && typeof data.details === "string") {
-      detail = data.details.trim();
+    const data = (error as { data?: unknown }).data;
+    if (data && typeof data === "object" && "details" in data && typeof (data as { details?: unknown }).details === "string") {
+      detail = (data as { details: string }).details.trim();
+    } else if (typeof data === "string" && data.trim()) {
+      detail = data.trim();
     }
   }
   const text = detail && detail !== message ? `${message}: ${detail}` : message;
-  const bounded = text.length > MAX_ERROR_TEXT ? `${text.slice(0, MAX_ERROR_TEXT)}…` : text;
-  return { id, error: { message: bounded, code: errorCode(error) } };
+  return text.length > MAX_ERROR_TEXT ? `${text.slice(0, MAX_ERROR_TEXT)}…` : text;
+}
+
+export function errorFrame(id: number, error: unknown) {
+  if (error instanceof AdapterError) {
+    const bounded = error.message.length > MAX_ERROR_TEXT ? `${error.message.slice(0, MAX_ERROR_TEXT)}…` : error.message;
+    return { id, error: { message: bounded, code: error.code } };
+  }
+  return { id, error: { message: errorMessageWithDetails(error), code: errorCode(error) } };
 }
 
 const spaceWakeToolDef = {
