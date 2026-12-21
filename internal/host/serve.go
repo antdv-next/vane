@@ -284,10 +284,10 @@ func Handler(api *API, hub *Hub, frontend fs.FS, token string) http.Handler {
 	}))
 }
 
-const unauthorizedPage = `<!doctype html><meta charset="utf-8"><title>x-chat</title>
+const unauthorizedPage = `<!doctype html><meta charset="utf-8"><title>Vane</title>
 <style>body{font:15px/1.6 system-ui,sans-serif;display:grid;place-items:center;height:100vh;margin:0;color:#444;background:#fafaf9}
 code{background:#eee;padding:2px 6px;border-radius:4px}</style>
-<div><h2>需要访问令牌</h2><p>用 <code>x-chat serve</code> 启动时打印的链接打开（带 <code>?token=</code>）。</p></div>`
+<div><h2>需要访问令牌</h2><p>用 <code>vane serve</code> 启动时打印的链接打开（带 <code>?token=</code>）。</p></div>`
 
 func httpError(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json")

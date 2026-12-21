@@ -809,7 +809,7 @@ func (a *API) PickTransferFile(ctx context.Context) (TransferInspection, error) 
 	if h.opts.PickFile == nil {
 		return TransferInspection{}, errors.New("当前环境不支持系统文件对话框，请使用页面上的上传按钮")
 	}
-	path, err := h.opts.PickFile(ctx, "选择 x-chat 会话迁移文件", []string{".xchat"})
+	path, err := h.opts.PickFile(ctx, "选择 Vane 会话迁移文件", []string{".xchat"})
 	if err != nil {
 		return TransferInspection{}, err
 	}
@@ -1428,7 +1428,7 @@ func readTransferManifest(zr *zip.ReadCloser) (transferManifest, error) {
 	var zero transferManifest
 	f, err := transferZipFile(zr, "manifest.json")
 	if err != nil {
-		return zero, errors.New("迁移文件缺少 manifest.json，可能不是 x-chat 导出的会话包")
+		return zero, errors.New("迁移文件缺少 manifest.json，可能不是 Vane 导出的会话包")
 	}
 	data, err := readTransferFileLimited(f, transferManifestLimit+1)
 	if err != nil {
@@ -1442,10 +1442,10 @@ func readTransferManifest(zr *zip.ReadCloser) (transferManifest, error) {
 		return zero, fmt.Errorf("迁移包清单无法解析：%w", err)
 	}
 	if manifest.Format != transferFormat {
-		return zero, errors.New("这不是 x-chat 的会话迁移包")
+		return zero, errors.New("这不是 Vane 的会话迁移包")
 	}
 	if manifest.Version != transferFormatVersion {
-		return zero, fmt.Errorf("迁移包版本不受支持（需要版本 %d，实际为 %d）。请升级 x-chat 或重新导出", transferFormatVersion, manifest.Version)
+		return zero, fmt.Errorf("迁移包版本不受支持（需要版本 %d，实际为 %d）。请升级 Vane 或重新导出", transferFormatVersion, manifest.Version)
 	}
 	if len(manifest.Conversations) == 0 {
 		return zero, errors.New("迁移包里没有对话")

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.1
+
+### English
+
+- **Completed desktop Vane branding**: updated remaining user-visible `x-chat` labels to **Vane**, including the Windows/Linux system tray tooltip & quit menu, main and floating code editor window titles, macOS application menu, OS notification fallback title, remote webhook notifications, and file/serve UI copy (local storage paths and `.xchat` migration compatibility remain unchanged).
+- **Improved self-hosted Relay connection stability**: added host-initiated 20s bidirectional keepalive pings (with server `pong` replies in both `vane relay` and Cloudflare Relay) and TCP KeepAlive to prevent reverse-proxy/NAT idle disconnects, generation-guarded `relayLoop` lifecycle with cancellable dials to stop stale reconnect races, explicit `replaced` notices with backoff when duplicate device identities collide, and surfaced disconnect diagnostics in Settings › Remote Control.
+- **Fixed Settings modal width jump on Import & Export**: kept the Settings dialog dimensions uniform across all tabs and refined the Import & Export split rail widths so switching tabs no longer resizes the modal.
+
+### 简体中文
+
+- **补全桌面端 Vane 品牌文案**：修复 Windows 系统托盘悬停提示（ToolTip）与右键菜单仍显示 `x-chat` 的问题，并同步将主窗口标题、浮动代码编辑器标题、macOS 应用菜单、系统通知兜底标题、远程 Webhook 通知及 `serve`/配对/迁移对话框中的残留 `x-chat` 文案统一为 **Vane**（本地数据目录与 `.xchat` 迁移包兼容保持不变）。
+- **提升自建 Relay 远程连接稳定性**：为桌面端新增 20 秒主动双向心跳（`vane relay` 与 Cloudflare Relay 同步响应 `pong`）及 TCP KeepAlive，避免经 Nginx / SLB / NAT 反代时因空闲超时反复断联；为 `relayLoop` 增加代次保护与可取消拨号消除旧协程互踢竞态，在重复设备指纹替换时明确下发 `replaced` 提示并退避，同时在「设置 › 远程控制」透出具体断联原因。
+- **修复「导入与导出」导致设置弹窗尺寸跳变**：统一设置弹窗各标签页宽高并微调导入导出左侧栏与搜索框宽度，切换标签不再抖动变宽。
+
 ## 0.1.0
 
 ### English

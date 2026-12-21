@@ -927,7 +927,7 @@ const activeNav = computed(() => {
 <template>
   <Modal
     :open="props.open"
-    :width="tab === 'transfer' ? 1040 : 780"
+    :width="780"
     :footer="null"
     :closable="false"
     wrap-class-name="xc-settings-modal"
@@ -935,12 +935,7 @@ const activeNav = computed(() => {
     @cancel="emit('update:open', false)"
   >
     <div
-      class="flex flex-col md:flex-row min-h-0 w-full overflow-hidden"
-      :class="
-        tab === 'transfer'
-          ? 'h-[min(92dvh,760px)] md:h-[min(86dvh,720px)] md:min-h-[560px]'
-          : 'h-[min(88dvh,640px)] md:h-[min(74dvh,580px)] md:min-h-[460px]'
-      "
+      class="flex flex-col md:flex-row min-h-0 w-full overflow-hidden h-[min(88dvh,640px)] md:h-[min(74dvh,580px)] md:min-h-[460px]"
     >
       <!-- Left Navigation Sidebar (horizontal pill bar on mobile) -->
       <aside class="w-full md:w-[180px] flex-none bg-hover border-0 border-b md:border-b-0 md:border-r border-solid border-line flex flex-col p-2.5 md:p-3 select-none">

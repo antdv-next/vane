@@ -196,7 +196,7 @@ func desktop() {
 				return
 			}
 			opts := mygo.WindowOptions{
-				Title:             "代码编辑器 · x-chat",
+				Title:             "代码编辑器 · Vane",
 				URL:               "/?window=editor",
 				Width:             920,
 				Height:            680,
@@ -248,7 +248,7 @@ func desktop() {
 				return
 			}
 			opts := mygo.WindowOptions{
-				Title:         "x-chat",
+				Title:         "Vane",
 				URL:           "/",
 				Width:         1200,
 				Height:        800,
@@ -331,7 +331,7 @@ func desktop() {
 			paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 				Parent:  mygo.CallerWindow(ctx),
 				Title:   title,
-				Filters: []mygo.FileFilter{{Name: "x-chat 会话迁移包", Extensions: extensions}},
+				Filters: []mygo.FileFilter{{Name: "Vane 会话迁移包", Extensions: extensions}},
 			})
 			if err != nil || len(paths) == 0 {
 				return "", err
@@ -343,7 +343,7 @@ func desktop() {
 				Parent:      mygo.CallerWindow(ctx),
 				Title:       title,
 				DefaultPath: suggestedName,
-				Filters:     []mygo.FileFilter{{Name: "x-chat 会话迁移包", Extensions: extensions}},
+				Filters:     []mygo.FileFilter{{Name: "Vane 会话迁移包", Extensions: extensions}},
 			})
 		},
 		CheckUpdates: func() { updater.CheckForUpdates() },
@@ -400,16 +400,16 @@ func desktop() {
 	mygo.App.WhenReady(func() {
 		_ = focusMainWindow()
 		if t, err := mygo.NewTray(mygo.TrayOptions{
-			ID:      "x-chat",
+			ID:      "vane",
 			Icon:    resizeTrayIconPNG(trayIconPNG, 32),
-			ToolTip: "x-chat",
+			ToolTip: "Vane",
 			Menu: mygo.NewMenu([]*mygo.MenuItem{
 				{Label: "显示主窗口", Click: func(*mygo.MenuItem, *mygo.Window) { _ = focusMainWindow() }},
 				mygo.Separator(),
-				{Label: "退出 x-chat", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
+				{Label: "退出 Vane", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 			}),
 		}); err != nil {
-			log.Printf("x-chat: 创建系统托盘失败: %v", err)
+			log.Printf("vane: 创建系统托盘失败: %v", err)
 		} else {
 			if runtime.GOOS == "windows" {
 				t.OnClick(func() { _ = focusMainWindow() })
@@ -436,7 +436,7 @@ func desktop() {
 
 func appMenu() *mygo.Menu {
 	return mygo.NewMenu([]*mygo.MenuItem{
-		{Label: "x-chat", Submenu: []*mygo.MenuItem{
+		{Label: "Vane", Submenu: []*mygo.MenuItem{
 			{Role: mygo.RoleAbout},
 			updater.MenuItem(),
 			mygo.Separator(),
@@ -479,7 +479,7 @@ func serve(args []string) {
 		log.Fatalf("数据目录不可用：%v", err)
 	}
 	if !ok {
-		fmt.Printf("x-chat 已经在运行（pid %d），窗口在那边。\n", host.Holder(data))
+		fmt.Printf("Vane 已经在运行（pid %d），窗口在那边。\n", host.Holder(data))
 		return
 	}
 	defer release()
@@ -680,7 +680,7 @@ func printPairSession(st host.RemoteStatus, sess host.ActivePairSession) {
 	if sess.ShareURL != "" {
 		fmt.Printf("  │ 配对链接:     %s\n", sess.ShareURL)
 	}
-	fmt.Println("  │ 在任意 x-chat 桌面端或 Web 端点击「切换设备 → 添加远程机器」，粘贴上方链接即可连接。")
+	fmt.Println("  │ 在任意 Vane 桌面端或 Web 端点击「切换设备 → 添加远程机器」，粘贴上方链接即可连接。")
 	fmt.Println("  └──────────────────────────────────────────────────────────")
 	fmt.Println()
 }
@@ -839,7 +839,7 @@ func printServeBanner(version, listenAddr, token, dataDir string) {
 		return fmt.Sprintf("http://%s/%s", h, query)
 	}
 
-	badge := boldGreen("X-CHAT") + " " + green("v"+version)
+	badge := boldGreen("VANE") + " " + green("v"+version)
 	status := dim("ready")
 	if token == "" {
 		status += " " + yellow("(no-auth)")
@@ -885,7 +885,7 @@ func relay(args []string) {
 	}
 	rs := host.NewRelayServer(*token)
 	srv := &http.Server{Handler: rs.Handler()}
-	fmt.Printf("x-chat %s blind relay listening on ws://%s\n", appVersion(), ln.Addr().String())
+	fmt.Printf("Vane %s blind relay listening on ws://%s\n", appVersion(), ln.Addr().String())
 	if *token != "" {
 		fmt.Println("  auth: token required")
 	} else {

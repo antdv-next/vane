@@ -431,7 +431,7 @@ const glyphClock = "\uF017";
         }"
       >
         <div>
-          <span class="text-mention">~/x-chat</span>
+          <span class="text-mention">~/vane</span>
           <span class="text-warn"> {{ glyphBranch }} main</span>
           <span class="text-ink-3"> {{ glyphArrow }} {{ glyphClock }} 17:18</span>
           <span class="text-ink-2"> $ pnpm test</span>
@@ -445,7 +445,7 @@ const glyphClock = "\uF017";
           <span class="text-ok">✓</span> ligatures: =&gt; != &gt;= &lt;= === -&gt;
         </div>
         <div class="flex items-center">
-          <span class="text-mention">~/x-chat</span>
+          <span class="text-mention">~/vane</span>
           <span class="text-warn"> {{ glyphBranch }} main</span>
           <span class="text-ink-2"> $ </span>
           <span

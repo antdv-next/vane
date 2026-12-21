@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/ed25519"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/websocket"
@@ -505,10 +507,17 @@ type relayControlMsg struct {
 	Message    string `json:"message,omitempty"`
 }
 
+// Overridable in tests.
+var (
+	relayControlPingInterval = 20 * time.Second
+	relayControlReadTimeout  = 70 * time.Second
+)
+
 func (rm *RemoteManager) startRelay(relayURL, relayToken string) {
 	base := normalizeRelayBaseWSURL(relayURL)
 	if base == "" {
 		rm.mu.Lock()
+		rm.relayGen++
 		rm.relayStatus = "error"
 		rm.relayErr = "无效的 Relay 地址"
 		rm.relayConfig = relayURL + "\x00" + relayToken
@@ -517,17 +526,20 @@ func (rm *RemoteManager) startRelay(relayURL, relayToken string) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	rm.mu.Lock()
+	rm.relayGen++
+	gen := rm.relayGen
 	rm.relayCancel = cancel
 	rm.relayConfig = relayURL + "\x00" + relayToken
 	rm.relayStatus = "connecting"
 	rm.relayErr = ""
 	rm.mu.Unlock()
 
-	go rm.relayLoop(ctx, base, strings.TrimSpace(relayToken))
+	go rm.relayLoop(ctx, gen, base, strings.TrimSpace(relayToken))
 }
 
 func (rm *RemoteManager) stopRelay() {
 	rm.mu.Lock()
+	rm.relayGen++
 	cancel := rm.relayCancel
 	rm.relayCancel = nil
 	rm.relayConfig = ""
@@ -539,7 +551,24 @@ func (rm *RemoteManager) stopRelay() {
 	}
 }
 
+func (rm *RemoteManager) setRelayStatus(gen uint64, status, errMsg string) bool {
+	rm.mu.Lock()
+	if rm.relayGen != gen {
+		rm.mu.Unlock()
+		return false
+	}
+	rm.relayStatus = status
+	rm.relayErr = errMsg
+	rm.mu.Unlock()
+	rm.broadcastStatus()
+	return true
+}
+
 func dialWSWithToken(wsURL, token string) (*websocket.Conn, error) {
+	return dialWSWithTokenCtx(context.Background(), wsURL, token)
+}
+
+func dialWSWithTokenCtx(ctx context.Context, wsURL, token string) (*websocket.Conn, error) {
 	u, err := url.Parse(wsURL)
 	if err != nil {
 		return nil, err
@@ -558,32 +587,60 @@ func dialWSWithToken(wsURL, token string) (*websocket.Conn, error) {
 	if token != "" {
 		cfg.Header.Set("Authorization", "Bearer "+token)
 	}
-	cfg.Dialer = &net.Dialer{Timeout: 10 * time.Second}
-	return websocket.DialConfig(cfg)
+	port := u.Port()
+	if port == "" {
+		if u.Scheme == "wss" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	d := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 20 * time.Second}
+	var rawConn net.Conn
+	if u.Scheme == "wss" {
+		tlsDialer := &tls.Dialer{NetDialer: d, Config: cfg.TlsConfig}
+		rawConn, err = tlsDialer.DialContext(dialCtx, "tcp", net.JoinHostPort(u.Hostname(), port))
+	} else {
+		rawConn, err = d.DialContext(dialCtx, "tcp", net.JoinHostPort(u.Hostname(), port))
+	}
+	if err != nil {
+		return nil, err
+	}
+	if dl, ok := dialCtx.Deadline(); ok {
+		_ = rawConn.SetDeadline(dl)
+	}
+	ws, err := websocket.NewClient(cfg, rawConn)
+	if err != nil {
+		_ = rawConn.Close()
+		return nil, err
+	}
+	_ = rawConn.SetDeadline(time.Time{})
+	return ws, nil
 }
 
-func (rm *RemoteManager) relayLoop(ctx context.Context, base, token string) {
+func (rm *RemoteManager) relayLoop(ctx context.Context, gen uint64, base, token string) {
 	backoff := time.Second
+	lastDisconnectErr := ""
 	for {
 		if ctx.Err() != nil {
 			return
 		}
-		rm.mu.Lock()
-		rm.relayStatus = "connecting"
-		rm.mu.Unlock()
-		rm.broadcastStatus()
+		if !rm.setRelayStatus(gen, "connecting", lastDisconnectErr) {
+			return
+		}
 
 		hostURL := base + "/relay/host?deviceId=" + url.QueryEscape(rm.deviceID)
 		if token != "" {
 			hostURL += "&token=" + url.QueryEscape(token)
 		}
-		ws, err := dialWSWithToken(hostURL, token)
+		ws, err := dialWSWithTokenCtx(ctx, hostURL, token)
 		if err != nil {
-			rm.mu.Lock()
-			rm.relayStatus = "error"
-			rm.relayErr = err.Error()
-			rm.mu.Unlock()
-			rm.broadcastStatus()
+			if ctx.Err() != nil {
+				return
+			}
+			rm.setRelayStatus(gen, "error", err.Error())
 			select {
 			case <-ctx.Done():
 				return
@@ -593,16 +650,19 @@ func (rm *RemoteManager) relayLoop(ctx context.Context, base, token string) {
 				backoff *= 2
 			}
 			continue
+		}
+		if ctx.Err() != nil {
+			_ = ws.Close()
+			return
 		}
 
 		// Authenticate host identity with relay challenge-response (TOFU).
 		if err := rm.authenticateRelayHost(ws); err != nil {
 			_ = ws.Close()
-			rm.mu.Lock()
-			rm.relayStatus = "error"
-			rm.relayErr = err.Error()
-			rm.mu.Unlock()
-			rm.broadcastStatus()
+			if ctx.Err() != nil {
+				return
+			}
+			rm.setRelayStatus(gen, "error", err.Error())
 			select {
 			case <-ctx.Done():
 				return
@@ -613,27 +673,64 @@ func (rm *RemoteManager) relayLoop(ctx context.Context, base, token string) {
 			}
 			continue
 		}
+		if ctx.Err() != nil {
+			_ = ws.Close()
+			return
+		}
 
-		backoff = time.Second
-		rm.mu.Lock()
-		rm.relayStatus = "connected"
-		rm.relayErr = ""
-		rm.mu.Unlock()
-		rm.broadcastStatus()
+		connectedAt := time.Now()
+		lastDisconnectErr = ""
+		if !rm.setRelayStatus(gen, "connected", "") {
+			_ = ws.Close()
+			return
+		}
 
-		// Stop control WS when context cancels.
+		var writeMu sync.Mutex
+		sendCtrl := func(msg relayControlMsg) error {
+			writeMu.Lock()
+			defer writeMu.Unlock()
+			return sendWSJSON(ws, msg)
+		}
+
+		// Stop control WS when context cancels, and send bidirectional keepalive
+		// pings so reverse proxies / NATs / Cloudflare Workers never drop idle
+		// control sockets on short proxy_read_timeout windows.
 		done := make(chan struct{})
 		go func() {
-			select {
-			case <-ctx.Done():
-				_ = ws.Close()
-			case <-done:
+			var pingC <-chan time.Time
+			if interval := relayControlPingInterval; interval > 0 {
+				t := time.NewTicker(interval)
+				defer t.Stop()
+				pingC = t.C
+			}
+			for {
+				select {
+				case <-ctx.Done():
+					_ = ws.Close()
+					return
+				case <-done:
+					return
+				case <-pingC:
+					if err := sendCtrl(relayControlMsg{Type: "ping"}); err != nil {
+						_ = ws.Close()
+						return
+					}
+				}
 			}
 		}()
 
+		replaced := false
+		serverSupportsKeepalive := false
+		var recvErr error
 		for {
+			if serverSupportsKeepalive {
+				if timeout := relayControlReadTimeout; timeout > 0 {
+					_ = ws.SetReadDeadline(time.Now().Add(timeout))
+				}
+			}
 			var raw string
 			if err := websocket.Message.Receive(ws, &raw); err != nil {
+				recvErr = err
 				break
 			}
 			var msg relayControlMsg
@@ -642,7 +739,19 @@ func (rm *RemoteManager) relayLoop(ctx context.Context, base, token string) {
 			}
 			switch msg.Type {
 			case "ping":
-				_ = sendWSJSON(ws, relayControlMsg{Type: "pong"})
+				serverSupportsKeepalive = true
+				_ = sendCtrl(relayControlMsg{Type: "pong"})
+			case "pong":
+				serverSupportsKeepalive = true
+			case "error":
+				if msg.Code == "replaced" {
+					replaced = true
+					if strings.TrimSpace(msg.Message) != "" {
+						lastDisconnectErr = strings.TrimSpace(msg.Message)
+					} else {
+						lastDisconnectErr = "同一设备指纹已在其他位置连接 Relay"
+					}
+				}
 			case "accept":
 				if msg.SessionID != "" {
 					go rm.acceptRelaySession(ctx, base, token, msg.SessionID)
@@ -651,6 +760,44 @@ func (rm *RemoteManager) relayLoop(ctx context.Context, base, token string) {
 		}
 		close(done)
 		_ = ws.Close()
+		if ctx.Err() != nil {
+			return
+		}
+
+		uptime := time.Since(connectedAt)
+		if !replaced && recvErr != nil {
+			lastDisconnectErr = fmt.Sprintf("Relay 连接断开（%v），正在重连…", recvErr)
+		}
+		logf("remote relay disconnected after %s (replaced=%v): %v", uptime.Round(time.Millisecond), replaced, recvErr)
+
+		// Apply backoff before reconnecting so a proxy timeout or duplicate-host
+		// replacement never turns into a 0ms connect/disconnect storm.
+		wait := time.Second
+		if replaced {
+			if backoff < 10*time.Second {
+				backoff = 10 * time.Second
+			}
+			wait = backoff
+			if backoff < 30*time.Second {
+				backoff *= 2
+			}
+		} else if uptime < 15*time.Second {
+			wait = backoff
+			if backoff < 15*time.Second {
+				backoff *= 2
+			}
+		} else {
+			backoff = time.Second
+			wait = time.Second
+		}
+		if !rm.setRelayStatus(gen, "connecting", lastDisconnectErr) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
 	}
 }
 
@@ -702,7 +849,7 @@ func (rm *RemoteManager) acceptRelaySession(ctx context.Context, base, token, se
 	if token != "" {
 		acceptURL += "?token=" + url.QueryEscape(token)
 	}
-	ws, err := dialWSWithToken(acceptURL, token)
+	ws, err := dialWSWithTokenCtx(ctx, acceptURL, token)
 	if err != nil {
 		return
 	}

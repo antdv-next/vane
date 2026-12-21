@@ -152,6 +152,7 @@ type RemoteManager struct {
 	relayErr       string
 	relayCancel    context.CancelFunc
 	relayConfig    string
+	relayGen       uint64
 	closed         bool
 }
 

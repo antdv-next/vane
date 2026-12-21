@@ -938,6 +938,89 @@ func TestRemoteRelayDeviceIDBindingAntiHijack(t *testing.T) {
 	clientWS.Close()
 }
 
+func TestRemoteRelayBidirectionalKeepaliveAndReplacedNotice(t *testing.T) {
+	prevPing := relayControlPingInterval
+	prevRead := relayControlReadTimeout
+	relayControlPingInterval = 40 * time.Millisecond
+	relayControlReadTimeout = 500 * time.Millisecond
+	defer func() {
+		relayControlPingInterval = prevPing
+		relayControlReadTimeout = prevRead
+	}()
+
+	relay := NewRelayServer("tok")
+	relaySrv := httptest.NewServer(relay.Handler())
+	defer relaySrv.Close()
+	relayWSBase := "ws" + strings.TrimPrefix(relaySrv.URL, "http")
+
+	h, api, _ := newTestHostWithRemote(t)
+	s := h.getSettings()
+	s.Remote.Enabled = true
+	s.Remote.RelayURL = relayWSBase
+	s.Remote.RelayToken = "tok"
+	if _, err := api.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+
+	// Wait for host to register and survive several bidirectional ping/pong cycles.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if api.RemoteStatus().RelayStatus == "connected" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	st := api.RemoteStatus()
+	if st.RelayStatus != "connected" {
+		t.Fatalf("expected connected relay status, got %+v", st)
+	}
+	// Sleep > 3x ping interval and ensure connection stays connected without flapping.
+	time.Sleep(160 * time.Millisecond)
+	if cur := api.RemoteStatus(); cur.RelayStatus != "connected" || cur.RelayError != "" {
+		t.Fatalf("relay should stay stably connected across keepalive pings, got %+v", cur)
+	}
+
+	// Simulate a second instance with the SAME host identity connecting to the relay:
+	// RelayServer must notify the existing host with code="replaced", causing the
+	// displaced host to surface the reason and back off instead of immediately kicking back.
+	dupWS, err := dialWSWithToken(relayWSBase+"/relay/host?deviceId="+st.DeviceID+"&token=tok", "tok")
+	if err != nil {
+		t.Fatalf("dial duplicate host: %v", err)
+	}
+	defer dupWS.Close()
+	if err := h.remote.authenticateRelayHost(dupWS); err != nil {
+		t.Fatalf("authenticate duplicate host: %v", err)
+	}
+
+	// Also verify host-initiated ping gets pong back on the duplicate control WS.
+	if err := sendWSJSON(dupWS, relayControlMsg{Type: "ping"}); err != nil {
+		t.Fatalf("send ping: %v", err)
+	}
+	_ = dupWS.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var pongRaw string
+	if err := websocket.Message.Receive(dupWS, &pongRaw); err != nil {
+		t.Fatalf("receive pong: %v", err)
+	}
+	var pongMsg relayControlMsg
+	if err := json.Unmarshal([]byte(pongRaw), &pongMsg); err != nil || pongMsg.Type != "pong" {
+		t.Fatalf("expected pong reply, got %q", pongRaw)
+	}
+
+	// Displaced host should enter connecting with a clear replaced error message (and back off).
+	deadline = time.Now().Add(2 * time.Second)
+	var displaced RemoteStatus
+	for time.Now().Before(deadline) {
+		displaced = api.RemoteStatus()
+		if displaced.RelayStatus == "connecting" && strings.Contains(displaced.RelayError, "其他位置") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if displaced.RelayStatus != "connecting" || !strings.Contains(displaced.RelayError, "其他位置") {
+		t.Fatalf("expected displaced host to report replaced error and back off, got %+v", displaced)
+	}
+}
+
 func TestRemoteSelectEndpointsForMode(t *testing.T) {
 	all := []RemoteEndpoint{
 		{Kind: "lan", URL: "ws://192.168.31.195:4319/api/remote/ws", Label: "LAN 1", Priority: 10},

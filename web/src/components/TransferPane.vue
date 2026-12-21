@@ -1091,7 +1091,7 @@ onBeforeUnmount(() => {
     <!-- Master-Detail Split Body: Left Agent/Source/Target Rail + Right Records Pane -->
     <div class="flex-1 min-h-0 flex">
       <!-- Left Sidebar -->
-      <aside class="w-[208px] flex-none border-0 border-r border-solid border-line bg-hover/40 flex flex-col min-h-0 overflow-y-auto xc-transfer-scrollbar p-2.5 gap-3.5">
+      <aside class="w-[172px] flex-none border-0 border-r border-solid border-line bg-hover/40 flex flex-col min-h-0 overflow-y-auto xc-transfer-scrollbar p-2 gap-3">
         <!-- Import sidebar -->
         <template v-if="direction === 'import'">
           <div class="flex flex-col gap-1">
@@ -1727,7 +1727,7 @@ onBeforeUnmount(() => {
               size="small"
               allow-clear
               placeholder="搜索标题、内容、目录…"
-              class="w-[210px]"
+              class="w-[168px] sm:w-[190px]"
             >
               <template #prefix><SearchOutlined class="text-ink-3" /></template>
             </Input>

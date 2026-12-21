@@ -45,7 +45,7 @@ func (rm *RemoteManager) notifyRemoteWebhooks(eventKind, conversationID, convTit
 
 func buildWebhookCopy(eventKind, deviceName, convTitle, detail string, includeDetails bool) (string, string) {
 	if eventKind == "need_you" {
-		title := fmt.Sprintf("x-chat · %s 需要确认", deviceName)
+		title := fmt.Sprintf("Vane · %s 需要确认", deviceName)
 		if !includeDetails {
 			return title, "有待审批的 Agent 权限请求，请前往确认。"
 		}
@@ -61,7 +61,7 @@ func buildWebhookCopy(eventKind, deviceName, convTitle, detail string, includeDe
 		}
 		return title, strings.Join(parts, " · ")
 	}
-	title := fmt.Sprintf("x-chat · %s 任务已完成", deviceName)
+	title := fmt.Sprintf("Vane · %s 任务已完成", deviceName)
 	if !includeDetails {
 		return title, "对话轮次已结束，可查看结果。"
 	}
@@ -79,7 +79,7 @@ func (rm *RemoteManager) TestWebhook(ctx context.Context, wh RemoteWebhook) erro
 	if strings.TrimSpace(wh.URL) == "" {
 		return errors.New("请填写 Webhook 地址")
 	}
-	title := fmt.Sprintf("x-chat · %s 通知测试", rm.deviceName())
+	title := fmt.Sprintf("Vane · %s 通知测试", rm.deviceName())
 	body := "如果你看到这条消息，说明远程审批通知已配置成功。"
 	return sendRemoteWebhook(ctx, wh, title, body, rm.webhookDeepLink(""))
 }
@@ -114,7 +114,7 @@ func sendRemoteWebhook(ctx context.Context, wh RemoteWebhook, title, body, deepL
 		payload := map[string]any{
 			"title": title,
 			"body":  body,
-			"group": "x-chat",
+			"group": "Vane",
 		}
 		if deepLink != "" {
 			payload["url"] = deepLink
