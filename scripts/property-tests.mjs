@@ -686,4 +686,168 @@ await property("Invariant I1 (Space): Live-vs-Reload parity on tool_call_update 
   );
 });
 
+// ---------------------------------------------------------------------------
+// 7. Windows npx ACP bridge isolation, native binary health, & error details
+// ---------------------------------------------------------------------------
+await property("Sidecar preserves JSON-RPC error.data.details through withStderrContext", async () => {
+  // Plain JSON-RPC error object (as thrown by ACP SDK on -32603)
+  const rpcErr = {
+    code: -32603,
+    message: "Internal error",
+    data: { details: "Error: Claude native binary not found for win32-x64." },
+  };
+  await assert.rejects(
+    () => sidecar.withStderrContext(rpcErr, ["[npx stderr] npm warn deprecated"]),
+    (err) => {
+      assert.equal(err.code, "internal_error");
+      assert.ok(err.message.includes("Claude native binary not found for win32-x64"), err.message);
+      assert.ok(err.message.includes("npm warn deprecated"), err.message);
+      return true;
+    },
+  );
+  // Error instance without stderr still preserves details and stays bounded
+  const errObj = Object.assign(new Error("Internal error"), {
+    code: -32603,
+    data: { details: "D".repeat(2000) },
+  });
+  await assert.rejects(
+    () => sidecar.withStderrContext(errObj, []),
+    (err) => {
+      assert.equal(err.code, "internal_error");
+      assert.ok(err.message.includes("DDDD"), err.message);
+      assert.ok(err.message.length <= sidecar.MAX_ERROR_TEXT + 1, `length=${err.message.length}`);
+      return true;
+    },
+  );
+});
+
+await property("Managed npx ACP bridge parsing, native binary health, direct launch & Claude fallback", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+
+  // 1. parseNpxPackageLaunch
+  const claude = sidecar.parseNpxPackageLaunch({
+    id: "claude-code",
+    command: "npx",
+    args: ["-y", "@agentclientprotocol/claude-agent-acp"],
+  });
+  assert.ok(claude);
+  assert.equal(claude.pkgSpec, "@agentclientprotocol/claude-agent-acp");
+  assert.equal(claude.pkgName, "@agentclientprotocol/claude-agent-acp");
+  assert.equal(claude.pinned, false);
+  assert.deepEqual(claude.extraArgs, []);
+
+  const pinned = sidecar.parseNpxPackageLaunch({
+    id: "pi",
+    command: "npx.cmd",
+    args: ["-y", "pi-acp@0.0.5", "--debug"],
+  });
+  assert.ok(pinned);
+  assert.equal(pinned.pkgName, "pi-acp");
+  assert.equal(pinned.pinned, true);
+  assert.deepEqual(pinned.extraArgs, ["--debug"]);
+
+  // Complex npx flags fall back to raw npx (return null).
+  assert.equal(
+    sidecar.parseNpxPackageLaunch({ id: "x", command: "npx", args: ["-p", "foo", "bar"] }),
+    null,
+  );
+  assert.equal(
+    sidecar.parseNpxPackageLaunch({ id: "x", command: "claude", args: ["acp"] }),
+    null,
+  );
+
+  // 2. Native binary health detection & direct node launch from managed cache
+  const root = mkdtempSync(join(tmpdir(), "xchat-managed-bridge-"));
+  try {
+    const pkgRoot = join(root, claude.slug);
+    const verDir = join(pkgRoot, "v-1000-test");
+    const binRel = join("node_modules", "@agentclientprotocol", "claude-agent-acp", "dist", "index.js");
+    mkdirSync(join(verDir, "node_modules", "@agentclientprotocol", "claude-agent-acp", "dist"), { recursive: true });
+    writeFileSync(join(verDir, binRel), "#!/usr/bin/env node\nconsole.log('ok');\n");
+    mkdirSync(join(verDir, "node_modules", "@anthropic-ai", "claude-agent-sdk"), { recursive: true });
+    writeFileSync(
+      join(verDir, "node_modules", "@anthropic-ai", "claude-agent-sdk", "package.json"),
+      JSON.stringify({
+        name: "@anthropic-ai/claude-agent-sdk",
+        version: "0.3.353",
+        optionalDependencies: {
+          "@anthropic-ai/claude-agent-sdk-win32-x64": "0.3.353",
+          "@anthropic-ai/claude-agent-sdk-darwin-arm64": "0.3.353",
+        },
+      }),
+    );
+
+    // Missing win32-x64 native binary must be detected as unhealthy!
+    const brokenWin = sidecar.checkManagedBridgeHealth(verDir, claude.pkgName, binRel, {
+      platform: "win32",
+      arch: "x64",
+    });
+    assert.equal(brokenWin.ok, false);
+    assert.ok(brokenWin.reason?.includes("claude.exe"), brokenWin.reason);
+
+    // Restoring claude.exe makes it healthy.
+    mkdirSync(join(verDir, "node_modules", "@anthropic-ai", "claude-agent-sdk-win32-x64"), { recursive: true });
+    writeFileSync(join(verDir, "node_modules", "@anthropic-ai", "claude-agent-sdk-win32-x64", "claude.exe"), "MZ");
+    const okWin = sidecar.checkManagedBridgeHealth(verDir, claude.pkgName, binRel, {
+      platform: "win32",
+      arch: "x64",
+    });
+    assert.equal(okWin.ok, true);
+
+    // On the current host platform, seed the host binary if declared and verify direct node launch!
+    const hostDep = `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}`;
+    const hostBinName = process.platform === "win32" ? "claude.exe" : "claude";
+    mkdirSync(join(verDir, "node_modules", ...hostDep.split("/")), { recursive: true });
+    writeFileSync(join(verDir, "node_modules", ...hostDep.split("/"), hostBinName), "bin");
+    writeFileSync(
+      join(pkgRoot, "current.json"),
+      JSON.stringify({
+        pkgSpec: claude.pkgSpec,
+        pkgName: claude.pkgName,
+        version: "0.119.0",
+        dir: "v-1000-test",
+        bin: binRel,
+        installedAt: Date.now(),
+        checkedAt: Date.now(),
+      }),
+    );
+
+    const launched = await sidecar.resolveManagedBridgeLaunch(
+      { id: "claude-code", command: "npx", args: ["-y", "@agentclientprotocol/claude-agent-acp", "--flag"] },
+      {},
+      { rootDir: root },
+    );
+    assert.ok(launched, "expected cached managed bridge to resolve directly");
+    assert.equal(launched.command, process.execPath, "JS bin must launch directly via node, not npx.cmd");
+    assert.deepEqual(launched.args, [join(verDir, binRel), "--flag"]);
+    assert.equal(launched.healthy, true);
+
+    // 3. fixClaudeAcpExecutable fallback on Windows PATH
+    const fakeBinDir = join(root, "bin");
+    mkdirSync(fakeBinDir, { recursive: true });
+    const fakeClaudeExe = join(fakeBinDir, "claude.exe");
+    writeFileSync(fakeClaudeExe, "MZ");
+    const env = { PATH: fakeBinDir };
+    sidecar.fixClaudeAcpExecutable(
+      { id: "claude-code", command: "npx", args: ["-y", "@agentclientprotocol/claude-agent-acp"] },
+      env,
+      { platform: "win32", pathDelimiter: ";" },
+    );
+    assert.equal(env.CLAUDE_CODE_EXECUTABLE, fakeClaudeExe);
+
+    // Respects explicit user CLAUDE_CODE_EXECUTABLE
+    const envPinned = { PATH: fakeBinDir, CLAUDE_CODE_EXECUTABLE: "C:\\custom\\claude.exe" };
+    sidecar.fixClaudeAcpExecutable(
+      { id: "claude-code", command: "npx", args: ["-y", "@agentclientprotocol/claude-agent-acp"] },
+      envPinned,
+      { platform: "win32", pathDelimiter: ";" },
+    );
+    assert.equal(envPinned.CLAUDE_CODE_EXECUTABLE, "C:\\custom\\claude.exe");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 console.log(`\nALL ${passedProperties} PROPERTY SUITES PASSED!`);

@@ -130,7 +130,7 @@ func startSidecar(node, script string, env []string, onNotify func(method string
 	cmd := execCmd(node, script)
 	cmd.Env = env
 	cmd.Stderr = os.Stderr
-	hideWindow(cmd)
+	prepareSidecarProc(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -185,9 +185,7 @@ func startSidecar(node, script string, env []string, onNotify func(method string
 		scanErr := sc.Err()
 		if scanErr != nil {
 			log.Printf("sidecar: stdout scanner error: %v", scanErr)
-			if cmd.Process != nil {
-				_ = cmd.Process.Kill()
-			}
+			_ = killCmdTree(cmd)
 		}
 		err := cmd.Wait()
 		p.mu.Lock()
@@ -210,7 +208,7 @@ func startSidecar(node, script string, env []string, onNotify func(method string
 	case <-p.dead:
 		return nil, fmt.Errorf("sidecar 启动即退出：%v", p.err)
 	case <-time.After(15 * time.Second):
-		_ = cmd.Process.Kill()
+		_ = killCmdTree(cmd)
 		return nil, errors.New("sidecar 启动超时")
 	}
 }
@@ -277,6 +275,6 @@ func (p *sidecarProc) stop() {
 	select {
 	case <-p.dead:
 	case <-time.After(4 * time.Second):
-		_ = p.cmd.Process.Kill()
+		_ = killCmdTree(p.cmd)
 	}
 }
