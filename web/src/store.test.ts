@@ -111,11 +111,18 @@ beforeEach(async () => {
   mocks.api.saveSettings.mockImplementation(async (s: Settings) => JSON.parse(JSON.stringify(s)));
   mocks.api.probeModels.mockResolvedValue([option()]);
   mocks.api.refreshModels.mockResolvedValue([option()]);
-  await mod.switchToRemoteHost(null);
   mod.store.cachedModels = {};
   mod.store.cachedThoughts = {};
   mod.store.probeErrors = {};
+  mod.store.probingModels = {};
+  await mod.switchToRemoteHost(null);
+  await Promise.resolve();
+  mod.store.cachedModels = {};
+  mod.store.cachedThoughts = {};
+  mod.store.probeErrors = {};
+  mod.store.probingModels = {};
   mod.store.metas.chat = meta();
+  mocks.api.probeModels.mockClear();
 });
 afterEach(() => {
   for (const unmount of unmounts.splice(0)) unmount();
@@ -564,6 +571,35 @@ describe("new Chat model defaults", () => {
     expect(mod.store.probeErrors.agent).toContain("未返回");
   });
 
+  it("prewarms the default agent on boot only when its models are not cached", async () => {
+    mod.store.cachedModels = {};
+    mocks.api.probeModels.mockClear();
+    await mod.switchToRemoteHost(null);
+    expect(mocks.api.probeModels).toHaveBeenCalledWith("agent", expect.any(String));
+    await Promise.resolve();
+    expect(mod.store.cachedModels.agent).toBeDefined();
+
+    mod.store.cachedModels.agent = option();
+    mocks.api.probeModels.mockClear();
+    await mod.switchToRemoteHost(null);
+    expect(mocks.api.probeModels).not.toHaveBeenCalled();
+  });
+
+  it("prefetches other provider models with bounded background work after opening the picker", async () => {
+    const other: AgentInfo = { ...agent, id: "other", name: "Other", command: "other", probe: "other" };
+    mod.store.agents = [agent, other];
+    mod.store.cachedModels = {};
+    const { default: ProviderPicker } = await import("./components/ProviderPicker.vue");
+    const vm = mountSetup<{ onOpenChange: (open: boolean) => void }>(ProviderPicker, {
+      modelValue: "agent",
+      modelOption: option(),
+    });
+    vm.onOpenChange(true);
+    expect(mocks.api.probeModels).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(160);
+    expect(mocks.api.probeModels).toHaveBeenCalledWith("other", "");
+  });
+
   it("keeps locked picker probing opt-in and reports unavailable selected models and refresh failures", async () => {
     const { default: ProviderPicker } = await import("./components/ProviderPicker.vue");
     const vm = mountSetup<{ currentModelLabel: string; emptyText: string; onOpenChange: (open: boolean) => void; refreshCurrent: () => Promise<void> }>(ProviderPicker, {
@@ -635,6 +671,7 @@ describe("new Chat model defaults", () => {
     mocks.api.probeModels.mockReturnValueOnce(old.promise);
     const first = mod.probeModels("agent");
     await mod.switchToRemoteHost(null);
+    mod.store.cachedModels = {};
     const fresh = deferred<ConfigOption[]>();
     mocks.api.probeModels.mockReturnValueOnce(fresh.promise);
     const second = mod.probeModels("agent");

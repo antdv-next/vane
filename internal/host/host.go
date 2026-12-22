@@ -73,6 +73,13 @@ type Host struct {
 	nodeVersion string
 	nodeErr     string
 
+	// Successful model probes are shared briefly across clients, and concurrent
+	// probes for the same agent/cwd collapse into one sidecar call.
+	probeMu      sync.Mutex
+	probeCache   map[probeCacheKey]probeCacheEntry
+	probeFlights map[probeCacheKey]*probeFlight
+	probeEpoch   map[probeCacheKey]uint64
+
 	liveMu  sync.Mutex
 	lives   map[string]*live
 	sending map[string]bool
@@ -1288,19 +1295,66 @@ func (h *Host) shouldEmitResetNotice(id, text string) bool {
 	return hasActivity
 }
 
-func (h *Host) probeAgent(ctx context.Context, agentID, cwd string, refresh bool) ([]any, error) {
-	a, ok := h.agent(agentID)
-	if !ok {
-		return nil, fmt.Errorf("agent %s 不存在或已被移除", agentID)
+const probeCacheTTL = 10 * time.Minute
+
+type probeCacheKey struct {
+	agentID string
+	cwd     string
+}
+
+type probeCacheEntry struct {
+	options []any
+	at      time.Time
+}
+
+type probeFlight struct {
+	done    chan struct{}
+	options []any
+	err     error
+}
+
+func (h *Host) ensureProbeMapsLocked() {
+	if h.probeCache == nil {
+		h.probeCache = map[probeCacheKey]probeCacheEntry{}
 	}
-	if !a.Available {
-		return nil, fmt.Errorf("没有找到 %s 的命令行（%s）", a.Name, a.Probe)
+	if h.probeFlights == nil {
+		h.probeFlights = map[probeCacheKey]*probeFlight{}
 	}
-	if fixed, err := canonicalDir(cwd); err == nil && fixed != "" && isDir(fixed) {
-		cwd = fixed
-	} else {
-		cwd = h.scratchDir()
+	if h.probeEpoch == nil {
+		h.probeEpoch = map[probeCacheKey]uint64{}
 	}
+}
+
+// invalidateAgentProbes drops cached model lists for one agent and makes
+// in-flight probe results from before the change skip the cache write.
+func (h *Host) invalidateAgentProbes(agentID string) {
+	h.probeMu.Lock()
+	defer h.probeMu.Unlock()
+	h.ensureProbeMapsLocked()
+	keys := map[probeCacheKey]bool{}
+	for key := range h.probeCache {
+		if key.agentID == agentID {
+			keys[key] = true
+			delete(h.probeCache, key)
+		}
+	}
+	for key := range h.probeFlights {
+		if key.agentID == agentID {
+			keys[key] = true
+			delete(h.probeFlights, key)
+		}
+	}
+	for key := range keys {
+		h.probeEpoch[key]++
+	}
+	for key := range h.probeEpoch {
+		if key.agentID == agentID && !keys[key] {
+			delete(h.probeEpoch, key)
+		}
+	}
+}
+
+func (h *Host) runProbe(ctx context.Context, a AgentInfo, cwd string, refresh bool) ([]any, error) {
 	sc, err := h.sidecar()
 	if err != nil {
 		return nil, err
@@ -1324,6 +1378,65 @@ func (h *Host) probeAgent(ctx context.Context, agentID, cwd string, refresh bool
 		res.ConfigOptions = []any{}
 	}
 	return res.ConfigOptions, nil
+}
+
+func (h *Host) probeAgent(ctx context.Context, agentID, cwd string, refresh bool) ([]any, error) {
+	a, ok := h.agent(agentID)
+	if !ok {
+		return nil, fmt.Errorf("agent %s 不存在或已被移除", agentID)
+	}
+	if !a.Available {
+		return nil, fmt.Errorf("没有找到 %s 的命令行（%s）", a.Name, a.Probe)
+	}
+	if fixed, err := canonicalDir(cwd); err == nil && fixed != "" && isDir(fixed) {
+		cwd = fixed
+	} else {
+		cwd = h.scratchDir()
+	}
+	key := probeCacheKey{agentID: a.ID, cwd: cwd}
+
+	h.probeMu.Lock()
+	h.ensureProbeMapsLocked()
+	if refresh {
+		h.probeEpoch[key]++
+		delete(h.probeCache, key)
+	} else if entry, ok := h.probeCache[key]; ok {
+		if time.Since(entry.at) < probeCacheTTL {
+			opts := entry.options
+			h.probeMu.Unlock()
+			return opts, nil
+		}
+		delete(h.probeCache, key)
+	}
+	if !refresh {
+		if flight, ok := h.probeFlights[key]; ok {
+			h.probeMu.Unlock()
+			select {
+			case <-flight.done:
+				return flight.options, flight.err
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+	}
+	epoch := h.probeEpoch[key]
+	flight := &probeFlight{done: make(chan struct{})}
+	h.probeFlights[key] = flight
+	h.probeMu.Unlock()
+
+	opts, err := h.runProbe(ctx, a, cwd, refresh)
+
+	h.probeMu.Lock()
+	if h.probeFlights[key] == flight {
+		delete(h.probeFlights, key)
+	}
+	if err == nil && h.probeEpoch[key] == epoch {
+		h.probeCache[key] = probeCacheEntry{options: opts, at: time.Now()}
+	}
+	flight.options, flight.err = opts, err
+	close(flight.done)
+	h.probeMu.Unlock()
+	return opts, err
 }
 
 var authErrorPattern = regexp.MustCompile(`(?i)\b(?:o?auth(?:entication|enticated|enticate|orization|orized)?|unauthenticated|login|log[ -]?in|unauthorized)\b`)

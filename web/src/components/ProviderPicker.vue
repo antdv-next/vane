@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Popover, message } from "antdv-next";
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref } from "vue";
 import { probeModels, refreshModels, store } from "../store";
 import { creditOf, flattenModels, isFreeCredit } from "../modelOptions";
 import type { AgentInfo, ConfigOption } from "../types";
@@ -191,10 +191,46 @@ function isRowActive(r: ModelRow) {
 
 function ensureModelsFor(agentId: string) {
   if (props.locked || !agentId || agentId === "all" || agentId === "fav") return;
+  if (props.switchDisabled && agentId !== props.modelValue) return;
+  const agent = agents.value.find((a) => a.id === agentId);
+  if (!agent?.available) return;
   if (!optionForAgent(agentId)) {
     void probeModels(agentId, props.cwd ?? "");
   }
 }
+
+let prefetchSeq = 0;
+let prefetchTimer: ReturnType<typeof setTimeout> | undefined;
+
+function cancelPrefetch() {
+  prefetchSeq++;
+  if (prefetchTimer) {
+    clearTimeout(prefetchTimer);
+    prefetchTimer = undefined;
+  }
+}
+
+async function prefetchOtherModels(token: number) {
+  const queue = agents.value.filter(
+    (a) =>
+      a.id !== activeRail.value &&
+      a.available &&
+      !optionForAgent(a.id) &&
+      !store.probingModels[a.id] &&
+      !store.probeErrors[a.id],
+  );
+  const worker = async () => {
+    while (open.value && token === prefetchSeq) {
+      const next = queue.shift();
+      if (!next) return;
+      if (store.cachedModels[next.id]?.options?.length || store.probingModels[next.id] || store.probeErrors[next.id]) continue;
+      await probeModels(next.id, props.cwd ?? "");
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(2, queue.length) }, () => worker()));
+}
+
+onBeforeUnmount(cancelPrefetch);
 
 function onOpenChange(v: boolean) {
   if (props.disabled) {
@@ -203,10 +239,18 @@ function onOpenChange(v: boolean) {
   }
   open.value = v;
   emit("open-change", v);
+  cancelPrefetch();
   if (v) {
     query.value = "";
     activeRail.value = props.locked ? props.modelValue : currentAgent.value?.id ?? "all";
     ensureModelsFor(activeRail.value);
+    if (!props.locked && !props.switchDisabled) {
+      const token = prefetchSeq;
+      prefetchTimer = setTimeout(() => {
+        prefetchTimer = undefined;
+        if (open.value && token === prefetchSeq) void prefetchOtherModels(token);
+      }, 150);
+    }
     void nextTick(() => searchEl.value?.focus());
   }
 }
@@ -330,6 +374,7 @@ async function refreshCurrent() {
                       ? a.name
                       : `${a.name}（未安装）`
               "
+              @pointerenter="ensureModelsFor(a.id)"
               @click="selectRailAgent(a)"
             >
               <ProviderIcon :id="a.id" :name="a.name" :size="17" />

@@ -8,6 +8,7 @@ import {
   hasTrafficLights,
   isMac,
   listWorktrees,
+  prewarmModels,
   refreshAgents,
   removeWorktreeByPath,
   setChatPreferredModel,
@@ -74,6 +75,10 @@ function onPickModel(cid: string, val: string) {
 function onPickThought(cid: string, val: string) {
   chosenThought.value = { configId: cid, value: val };
 }
+
+watch([selected, cwd], ([agentId, dir]) => {
+  if (agentId) prewarmModels(agentId, dir);
+});
 
 watch(cwd, (p) => {
   if (p !== store.currentCwd) store.currentCwd = p;

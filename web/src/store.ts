@@ -1416,6 +1416,7 @@ async function bootCurrentTransport(targetConvId = "") {
   (globalThis as Record<PropertyKey, unknown>)[PUSH_UNSUB_KEY] = unsub;
   await reload();
   if (!current()) return;
+  prewarmDefaultModels();
   await migrateLegacyArchives();
   if (!current()) return;
   if (targetConvId && store.metas[targetConvId]) {
@@ -1551,6 +1552,22 @@ export async function refreshAgents() {
   const generation = hostGeneration;
   const agents = await api.agents();
   if (generation === hostGeneration) store.agents = agents;
+}
+
+/** Start a background model probe only when no cache, probe or known error exists. */
+export function prewarmModels(agentId: string, cwd = "") {
+  if (!agentId || store.cachedModels[agentId]?.options?.length || store.probingModels[agentId] || store.probeErrors[agentId]) return;
+  void probeModels(agentId, cwd);
+}
+
+/** Warm the default New Chat agent while booting so its first picker open is instant. */
+function prewarmDefaultModels() {
+  const preferred = store.preferredAgentId || store.settings?.defaultAgent || "";
+  const available = store.agents.filter((a) => a.available && !a.disabled);
+  const agentId = available.find((a) => a.id === preferred)?.id ?? available[0]?.id ?? store.agents[0]?.id ?? "";
+  if (!agentId) return;
+  const cwd = store.cwdInitialized ? store.currentCwd : store.currentCwd || store.settings?.recentDirs?.[0] || "";
+  prewarmModels(agentId, cwd);
 }
 
 export async function probeModels(agentId: string, cwd = "", force = false) {
