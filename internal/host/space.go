@@ -428,6 +428,25 @@ func (s *spaceStore) dropSpaceLocked(id string) []*spaceSessionRepository {
 	return repos
 }
 
+func (s *spaceStore) dropSessionLocked(spaceID, sessionID string) *spaceSessionRepository {
+	runKey := spaceRunKey(spaceID, sessionID)
+	delete(s.events, runKey)
+	s.dropEventOrderLocked(runKey)
+	delete(s.streams, runKey)
+	delete(s.seqs, runKey)
+	delete(s.states, runKey)
+	delete(s.migrating, runKey)
+	delete(s.migrationRetry, runKey)
+	delete(s.dirty, "ev:"+runKey)
+	delete(s.dirty, "st:"+runKey)
+	repo := s.repos[runKey]
+	if repo != nil {
+		delete(s.repos, runKey)
+		s.dropRepoOrderLocked(runKey)
+	}
+	return repo
+}
+
 func (s *spaceStore) remove(id string) {
 	s.flushMu.Lock()
 	defer s.flushMu.Unlock()
@@ -444,9 +463,42 @@ func (s *spaceStore) remove(id string) {
 }
 
 type spaceReloadResult struct {
-	added   []string
-	updated []string
-	removed []string
+	added           []string
+	updated         []string
+	removed         []string
+	removedSessions []spaceSessionRef
+}
+
+type spaceSessionRef struct {
+	spaceID   string
+	sessionID string
+}
+
+func normalizeActiveSessionID(current string, sessions []*SpaceSession) string {
+	if current == "" {
+		if len(sessions) > 0 {
+			return sessions[0].ID
+		}
+		return ""
+	}
+	for _, sess := range sessions {
+		if sess != nil && sess.ID == current {
+			return current
+		}
+	}
+	var next *SpaceSession
+	for _, sess := range sessions {
+		if sess == nil || sess.Archived {
+			continue
+		}
+		if next == nil || sess.UpdatedAt > next.UpdatedAt {
+			next = sess
+		}
+	}
+	if next != nil {
+		return next.ID
+	}
+	return ""
 }
 
 func persistedSpaceSnapshot(sp Space) Space {
@@ -508,16 +560,14 @@ func (s *spaceStore) reloadFromDisk() (spaceReloadResult, error) {
 			if jerr := json.Unmarshal(sb, &parsed); jerr != nil {
 				return res, fmt.Errorf("解析协作空间会话失败：%w", jerr)
 			}
-			kept := parsed[:0]
+			kept := make([]*SpaceSession, 0, len(parsed))
 			for _, x := range parsed {
 				if x != nil && x.ID != "" {
 					kept = append(kept, x)
 				}
 			}
-			if len(kept) > 0 {
-				sessions = kept
-				hasSessions = true
-			}
+			sessions = kept
+			hasSessions = true
 		} else if !errors.Is(serr, os.ErrNotExist) {
 			return res, serr
 		}
@@ -531,23 +581,43 @@ func (s *spaceStore) reloadFromDisk() (spaceReloadResult, error) {
 		sp := ds.sp
 		seen[sp.ID] = true
 		prev, exists := s.spaces[sp.ID]
+		sessionsChanged := false
+		metaChanged := false
+		if ds.hasSessions {
+			newSessionIDs := make(map[string]bool, len(ds.sessions))
+			for _, sess := range ds.sessions {
+				newSessionIDs[sess.ID] = true
+			}
+			if exists {
+				for _, old := range s.sessions[sp.ID] {
+					if old == nil || newSessionIDs[old.ID] {
+						continue
+					}
+					if repo := s.dropSessionLocked(sp.ID, old.ID); repo != nil {
+						removedRepos = append(removedRepos, repo)
+					}
+					res.removedSessions = append(res.removedSessions, spaceSessionRef{spaceID: sp.ID, sessionID: old.ID})
+				}
+			}
+			sessionsChanged = !reflect.DeepEqual(s.sessions[sp.ID], ds.sessions)
+			s.sessions[sp.ID] = ds.sessions
+			if nextActive := normalizeActiveSessionID(sp.ActiveSessionID, ds.sessions); nextActive != sp.ActiveSessionID {
+				sp.ActiveSessionID = nextActive
+				metaChanged = true
+			}
+			if metaChanged {
+				s.markDirtyLocked("\x00index")
+				s.schedule()
+			}
+		}
 		if exists {
-			sessionsChanged := ds.hasSessions && !reflect.DeepEqual(s.sessions[sp.ID], ds.sessions)
-			if sessionsChanged || !reflect.DeepEqual(persistedSpaceSnapshot(*prev), persistedSpaceSnapshot(*sp)) {
+			if sessionsChanged || metaChanged || !reflect.DeepEqual(persistedSpaceSnapshot(*prev), persistedSpaceSnapshot(*sp)) {
 				res.updated = append(res.updated, sp.ID)
 			}
 		} else {
 			res.added = append(res.added, sp.ID)
 		}
 		s.spaces[sp.ID] = sp
-		if ds.hasSessions {
-			s.sessions[sp.ID] = ds.sessions
-			if sp.ActiveSessionID == "" && len(ds.sessions) > 0 {
-				sp.ActiveSessionID = ds.sessions[0].ID
-				s.markDirtyLocked("\x00index")
-				s.schedule()
-			}
-		}
 	}
 	for id := range s.spaces {
 		if seen[id] {
@@ -2284,7 +2354,10 @@ func (h *Host) reloadSpacesFromDisk() error {
 		h.closeSpaceRuntimeAll(id)
 		h.opts.Push(Push{Kind: "space_removed", SpaceID: id})
 	}
-	if len(res.added) == 0 && len(res.updated) == 0 {
+	for _, ref := range res.removedSessions {
+		h.closeSpaceSessionRuntime(ref.spaceID, ref.sessionID)
+	}
+	if len(res.added) == 0 && len(res.updated) == 0 && len(res.removedSessions) == 0 {
 		return nil
 	}
 	h.syncAllSpaceRosters()
@@ -2293,7 +2366,59 @@ func (h *Host) reloadSpacesFromDisk() error {
 			h.pushSpaceMeta(sp)
 		}
 	}
+	for _, ref := range res.removedSessions {
+		h.opts.Push(Push{Kind: "space_session_removed", SpaceID: ref.spaceID, SessionID: ref.sessionID})
+	}
 	return nil
+}
+
+func (h *Host) closeSpaceSessionRuntime(spaceID, sessionID string) {
+	runKey := spaceRunKey(spaceID, sessionID)
+	h.spaceMu.Lock()
+	rt := h.spaceRuntimes[runKey]
+	if rt == nil {
+		h.spaceMu.Unlock()
+		return
+	}
+	rt.closing = true
+	rt.cancelGen++
+	rt.batches = map[string]*spaceDispatchBatch{}
+	rt.pendingDispatches = map[string]*spacePendingDispatch{}
+	var bots []string
+	var cancels []context.CancelFunc
+	for botID, sess := range rt.sessions {
+		bots = append(bots, botID)
+		if sess == nil {
+			continue
+		}
+		sess.queue = nil
+		if sess.connectCancel != nil {
+			cancels = append(cancels, sess.connectCancel)
+		}
+	}
+	h.spaceMu.Unlock()
+
+	if rt.cancelCalls != nil {
+		rt.cancelCalls()
+	}
+	for _, cancel := range cancels {
+		cancel()
+	}
+	rt.calls.Wait()
+	if len(bots) > 0 {
+		if sc, err := h.sidecar(); err == nil {
+			for _, botID := range bots {
+				ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+				_ = sc.call(ctx, "close", map[string]any{"key": spaceSessionKey(spaceID, sessionID, botID)}, nil)
+				cancel()
+			}
+		}
+	}
+	h.spaceMu.Lock()
+	if h.spaceRuntimes[runKey] == rt {
+		delete(h.spaceRuntimes, runKey)
+	}
+	h.spaceMu.Unlock()
 }
 
 // closeSpaceRuntimeAll closes every member session of every session in a space

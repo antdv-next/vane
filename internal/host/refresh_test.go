@@ -237,3 +237,163 @@ func TestRefreshRemovesDeletedExternalSpace(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRefreshClearsAllSessionsFromEmptySessionsFile(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	sp, err := api.CreateSpace(SpaceInput{
+		Name:         "空会话空间",
+		LeaderMode:   "bot",
+		LeadBotID:    "bot-lead",
+		MemberBotIDs: []string{"bot-lead"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.spaces.flush()
+	sessionsPath := filepath.Join(h.opts.DataDir, "spaces", sp.ID, "sessions.json")
+	if err := os.WriteFile(sessionsPath, []byte("[]"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	boot, err := api.Refresh()
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	var got *Space
+	for i := range boot.Spaces {
+		if boot.Spaces[i].ID == sp.ID {
+			got = &boot.Spaces[i]
+			break
+		}
+	}
+	if got == nil {
+		t.Fatalf("space missing after refresh: %+v", boot.Spaces)
+	}
+	if len(got.Sessions) != 0 || got.ActiveSessionID != "" {
+		t.Fatalf("empty sessions.json was not applied: %+v", *got)
+	}
+	if sessions := h.spaces.sessionsOf(sp.ID); len(sessions) != 0 {
+		t.Fatalf("in-memory sessions = %+v, want none", sessions)
+	}
+
+	h.spaces.flush()
+	raw, err := os.ReadFile(sessionsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var onDisk []*SpaceSession
+	if err := json.Unmarshal(raw, &onDisk); err != nil {
+		t.Fatal(err)
+	}
+	if len(onDisk) != 0 {
+		t.Fatalf("stale sessions flushed back to disk: %+v", onDisk)
+	}
+}
+
+func TestRefreshDropsRemovedSessionRuntimeState(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	sp, err := api.CreateSpace(SpaceInput{
+		Name:         "清理会话空间",
+		LeaderMode:   "bot",
+		LeadBotID:    "bot-lead",
+		MemberBotIDs: []string{"bot-lead"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := h.spaces.sessionsOf(sp.ID)
+	if len(initial) != 1 {
+		t.Fatalf("initial sessions = %+v, want one", initial)
+	}
+	second, err := h.spaces.createSession(sp.ID, "将被外部删除")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.spaces.flush()
+
+	runKey := spaceRunKey(sp.ID, second.ID)
+	h.spaces.mu.Lock()
+	h.spaces.events[runKey] = []Event{{"type": "user_message"}}
+	h.spaces.seqs[runKey] = 1
+	h.spaces.states[runKey] = map[string]SpaceMemberState{}
+	h.spaces.mu.Unlock()
+	h.spaceMu.Lock()
+	h.spaceRuntimeLocked(runKey)
+	h.spaceMu.Unlock()
+
+	sessionsPath := filepath.Join(h.opts.DataDir, "spaces", sp.ID, "sessions.json")
+	raw, err := os.ReadFile(sessionsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sessions []*SpaceSession
+	if err := json.Unmarshal(raw, &sessions); err != nil {
+		t.Fatal(err)
+	}
+	kept := sessions[:0]
+	for _, sess := range sessions {
+		if sess.ID != second.ID {
+			kept = append(kept, sess)
+		}
+	}
+	raw, err = json.Marshal(kept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sessionsPath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var sawMeta, sawRemoved bool
+	h.opts.Push = func(p Push) {
+		if p.SpaceID != sp.ID {
+			return
+		}
+		if p.Kind == "space_meta" {
+			sawMeta = true
+		}
+		if p.Kind == "space_session_removed" && p.SessionID == second.ID {
+			sawRemoved = true
+		}
+	}
+	if _, err := api.Refresh(); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	remaining := h.spaces.sessionsOf(sp.ID)
+	if len(remaining) != 1 || remaining[0].ID != initial[0].ID {
+		t.Fatalf("sessions after refresh = %+v, want only %s", remaining, initial[0].ID)
+	}
+	updated, ok := h.spaces.get(sp.ID)
+	if !ok || updated.ActiveSessionID != initial[0].ID {
+		t.Fatalf("active session = %q, want %s", updated.ActiveSessionID, initial[0].ID)
+	}
+	h.spaces.mu.Lock()
+	_, hasEvents := h.spaces.events[runKey]
+	_, hasSeq := h.spaces.seqs[runKey]
+	_, hasState := h.spaces.states[runKey]
+	h.spaces.mu.Unlock()
+	if hasEvents || hasSeq || hasState {
+		t.Fatalf("removed session state lingered: events=%v seq=%v state=%v", hasEvents, hasSeq, hasState)
+	}
+	h.spaceMu.Lock()
+	_, hasRuntime := h.spaceRuntimes[runKey]
+	h.spaceMu.Unlock()
+	if hasRuntime {
+		t.Fatal("removed session runtime was not closed")
+	}
+	if !sawMeta || !sawRemoved {
+		t.Fatalf("pushes = meta:%v removed:%v, want both", sawMeta, sawRemoved)
+	}
+
+	h.spaces.flush()
+	raw, err = os.ReadFile(sessionsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &sessions); err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions) != 1 || sessions[0].ID != initial[0].ID {
+		t.Fatalf("sessions on disk = %+v, want only %s", sessions, initial[0].ID)
+	}
+}
