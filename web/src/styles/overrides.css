@@ -2807,7 +2807,6 @@ button.xc-trace-line:not([data-status="error"]):hover .xc-trace-chev {
   max-height: min(52dvh, 440px);
   overflow-x: hidden;
   overflow-y: auto;
-  overscroll-behavior: contain;
 }
 .xc-trace-panel {
   display: flex;
