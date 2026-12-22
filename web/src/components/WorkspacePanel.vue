@@ -78,6 +78,8 @@ interface TreeNodeItem {
   key: string;
   title: VNodeChild;
   isLeaf: boolean;
+  selectable?: boolean;
+  disabled?: boolean;
   icon: (props: { expanded?: boolean }) => VNodeChild;
   children?: TreeNodeItem[];
 }
@@ -523,6 +525,7 @@ function nodeIsDir(n: WorkspaceNode): boolean {
 function filterNodes(nodes: WorkspaceNode[], q: string): WorkspaceNode[] {
   const out: WorkspaceNode[] = [];
   for (const n of nodes) {
+    if (n.notice) continue;
     const matchSelf = n.title.toLowerCase().includes(q);
     if (nodeIsDir(n)) {
       const sub = n.children ? (matchSelf ? n.children : filterNodes(n.children, q)) : [];
@@ -538,6 +541,7 @@ function filterNodes(nodes: WorkspaceNode[], q: string): WorkspaceNode[] {
 
 function collectDirKeys(nodes: WorkspaceNode[], parentPath = "", out: string[] = []): string[] {
   for (const n of nodes) {
+    if (n.notice) continue;
     const relPath = parentPath ? `${parentPath}/${n.path}` : n.path;
     if (nodeIsDir(n)) {
       out.push(relPath);
@@ -549,6 +553,16 @@ function collectDirKeys(nodes: WorkspaceNode[], parentPath = "", out: string[] =
 
 function decorateTreeNodes(nodes: WorkspaceNode[], parentPath = ""): TreeNodeItem[] {
   return nodes.map((n) => {
+    if (n.notice) {
+      return {
+        key: `${parentPath}\0notice`,
+        title: h("span", { class: "text-[11px] text-ink-3 italic select-none" }, n.title),
+        isLeaf: true,
+        selectable: false,
+        disabled: true,
+        icon: () => null,
+      };
+    }
     const isDir = nodeIsDir(n);
     const relPath = parentPath ? `${parentPath}/${n.path}` : n.path;
     const status = n.gitStatus;
@@ -637,16 +651,16 @@ function onTreeExpand(keys: (string | number)[]) {
   void loadExpandedTruncatedDirs();
 }
 
-function onTreeNodeClick(_e: MouseEvent, node: { key?: string | number; isLeaf?: boolean }) {
+function onTreeNodeClick(_e: MouseEvent, node: { key?: string | number; isLeaf?: boolean; disabled?: boolean }) {
   const relPath = String(node.key ?? "");
-  if (!relPath || !node.isLeaf || !filesCwd.value) return;
+  if (!relPath || !node.isLeaf || node.disabled || !filesCwd.value) return;
   selectedKeys.value = [relPath];
   openEditorFile(filesCwd.value, relPath, { pin: false });
 }
 
-function onTreeNodeDblClick(_e: MouseEvent, node: { key?: string | number; isLeaf?: boolean }) {
+function onTreeNodeDblClick(_e: MouseEvent, node: { key?: string | number; isLeaf?: boolean; disabled?: boolean }) {
   const relPath = String(node.key ?? "");
-  if (!relPath || !node.isLeaf || !filesCwd.value) return;
+  if (!relPath || !node.isLeaf || node.disabled || !filesCwd.value) return;
   selectedKeys.value = [relPath];
   openEditorFile(filesCwd.value, relPath, { pin: true });
 }

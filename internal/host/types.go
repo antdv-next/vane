@@ -875,6 +875,7 @@ type WorkspaceNode struct {
 	Path      string          `json:"path"`
 	IsDir     bool            `json:"isDir,omitempty"`
 	Truncated bool            `json:"truncated,omitempty"` // directory children were not scanned; load on expand
+	Notice    bool            `json:"notice,omitempty"`    // non-interactive hint row (e.g. omitted entries)
 	GitStatus string          `json:"gitStatus,omitempty"` // M | A | R | U
 	Children  []WorkspaceNode `json:"children,omitempty"`
 }

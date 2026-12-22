@@ -1315,6 +1315,8 @@ export interface WorkspaceNode {
   isDir?: boolean;
   /** directory children were not scanned; load on expand */
   truncated?: boolean;
+  /** non-interactive hint row (e.g. omitted entries) */
+  notice?: boolean;
   /** M | A | R | U */
   gitStatus?: string;
   children?: WorkspaceNode[];

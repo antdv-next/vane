@@ -24,9 +24,11 @@ import (
 )
 
 const (
-	workspaceMaxDepth   = 6
-	workspaceMaxEntries = 2500
-	workspaceMaxBytes   = 512 * 1024
+	workspaceMaxDepth       = 6
+	workspaceMaxEntries     = 2500
+	workspaceMaxDirEntries  = 500
+	workspaceMaxSkippedDirs = 32
+	workspaceMaxBytes       = 512 * 1024
 )
 
 var workspaceSkipDirs = map[string]bool{
@@ -156,6 +158,7 @@ func scanWorkspaceBFS(rootDir string) []WorkspaceNode {
 		remaining = 0
 	}
 
+	skipped := 0
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
@@ -164,9 +167,14 @@ func scanWorkspaceBFS(rootDir string) []WorkspaceNode {
 		}
 		items := readSortedDirItems(cur.dir)
 		// Do not emit a partial child list: leave the directory whole so the
-		// frontend fetches its exact contents on demand.
+		// frontend fetches its exact contents on demand, and continue scanning
+		// sibling directories up to a bounded skip count.
 		if len(items) > remaining {
-			break
+			skipped++
+			if skipped >= workspaceMaxSkippedDirs {
+				break
+			}
+			continue
 		}
 		remaining -= len(items)
 		cur.node.childrenLoaded = true
@@ -224,13 +232,25 @@ func listWorkspaceDir(root, relPath string) ([]WorkspaceNode, error) {
 			return err
 		}
 		items := sortedWorkspaceItems(entries)
-		nodes = make([]WorkspaceNode, 0, len(items))
+		omitted := 0
+		if len(items) > workspaceMaxDirEntries {
+			omitted = len(items) - workspaceMaxDirEntries
+			items = items[:workspaceMaxDirEntries]
+		}
+		nodes = make([]WorkspaceNode, 0, len(items)+1)
 		for _, it := range items {
 			nodes = append(nodes, WorkspaceNode{
 				Title:     it.name,
 				Path:      it.name,
 				IsDir:     it.isDir,
 				Truncated: it.isDir,
+			})
+		}
+		if omitted > 0 {
+			nodes = append(nodes, WorkspaceNode{
+				Title:  fmt.Sprintf("还有 %d 项未显示", omitted),
+				Path:   "__truncated__",
+				Notice: true,
 			})
 		}
 		base := expandHome(strings.TrimSpace(root))
@@ -308,7 +328,7 @@ func workspaceGitStatuses(dir string) map[string]string {
 		repoRoot = evalRoot
 	}
 
-	stCmd := exec.CommandContext(ctx, "git", "-C", dir, "status", "--porcelain=v1", "-z", "-uall")
+	stCmd := exec.CommandContext(ctx, "git", "-C", dir, "status", "--porcelain=v1", "-z", "-uall", "--", ".")
 	hideWindow(stCmd)
 	out, err := stCmd.Output()
 	if err != nil || len(out) == 0 {
@@ -346,6 +366,9 @@ func workspaceGitStatuses(dir string) map[string]string {
 func applyGitStatuses(nodes []WorkspaceNode, prefix string, statuses map[string]string) string {
 	best := ""
 	for i := range nodes {
+		if nodes[i].Notice {
+			continue
+		}
 		rel := nodes[i].Path
 		if prefix != "" {
 			rel = prefix + "/" + nodes[i].Path

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -419,18 +420,25 @@ func TestWorkspaceTreeBudgetMarksDirsTruncated(t *testing.T) {
 	if len(nodes) != 2 {
 		t.Fatalf("expected full root listing, got %d nodes", len(nodes))
 	}
-	for _, name := range []string{"a", "b"} {
-		node := findWorkspaceNodeByPath(nodes, name)
-		if node == nil || !node.IsDir || !node.Truncated || node.Children != nil {
-			t.Fatalf("expected %s to stay an unloaded directory, got %+v", name, node)
-		}
+	nodeA := findWorkspaceNodeByPath(nodes, "a")
+	if nodeA == nil || !nodeA.IsDir || !nodeA.Truncated || nodeA.Children != nil {
+		t.Fatalf("expected a to stay an unloaded directory, got %+v", nodeA)
+	}
+	nodeB := findWorkspaceNodeByPath(nodes, "b")
+	if nodeB == nil || !nodeB.IsDir || nodeB.Truncated || len(nodeB.Children) != 1 || nodeB.Children[0].Path != "child.ts" {
+		t.Fatalf("expected sibling directory b to still be scanned, got %+v", nodeB)
 	}
 	children, err := listWorkspaceDir(root, "a")
 	if err != nil {
 		t.Fatalf("listWorkspaceDir: %v", err)
 	}
-	if len(children) != workspaceMaxEntries {
-		t.Fatalf("expected full lazy directory listing of %d files, got %d", workspaceMaxEntries, len(children))
+	if len(children) != workspaceMaxDirEntries+1 {
+		t.Fatalf("expected capped lazy directory listing of %d entries + notice, got %d", workspaceMaxDirEntries, len(children))
+	}
+	notice := children[len(children)-1]
+	wantNotice := fmt.Sprintf("还有 %d 项未显示", workspaceMaxEntries-workspaceMaxDirEntries)
+	if !notice.Notice || notice.Title != wantNotice {
+		t.Fatalf("expected trailing notice %q, got %+v", wantNotice, notice)
 	}
 }
 
@@ -454,5 +462,52 @@ func TestWorkspaceListDirRejectsUnsafePaths(t *testing.T) {
 		if _, err := listWorkspaceDir(root, rel); err == nil {
 			t.Fatalf("expected listWorkspaceDir(%q) to fail", rel)
 		}
+	}
+}
+
+func TestWorkspaceListDirGitStatusScopedToSubdir(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	root := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-b", "main")
+	run("config", "user.name", "Test")
+	run("config", "user.email", "test@example.com")
+	if err := os.MkdirAll(filepath.Join(root, "dirA"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "dirB"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "dirA", "a.txt"), []byte("v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "dirB", "b.txt"), []byte("v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", ".")
+	run("commit", "-m", "init")
+
+	if err := os.WriteFile(filepath.Join(root, "dirA", "a.txt"), []byte("v2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "dirB", "b.txt"), []byte("v2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	children, err := listWorkspaceDir(root, "dirA")
+	if err != nil {
+		t.Fatalf("listWorkspaceDir: %v", err)
+	}
+	a := findWorkspaceNodeByPath(children, "a.txt")
+	if a == nil || a.GitStatus != "M" {
+		t.Fatalf("expected dirA/a.txt to have gitStatus M, got %+v", a)
 	}
 }

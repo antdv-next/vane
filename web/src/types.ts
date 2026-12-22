@@ -888,6 +888,8 @@ export interface WorkspaceNode {
   isDir?: boolean;
   /** Directory children were not scanned; fetch them on expand. */
   truncated?: boolean;
+  /** Non-interactive hint row (e.g. omitted entries in a very large directory). */
+  notice?: boolean;
   gitStatus?: "M" | "A" | "R" | "U";
   children?: WorkspaceNode[];
 }
