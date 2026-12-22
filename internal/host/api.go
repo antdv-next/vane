@@ -1027,14 +1027,25 @@ func (a *API) GetSpaceArtifact(id, sessionID, artifactID string) (SpaceArtifact,
 // explicitly @-mentioned bots or the Lead Agent. When idempotencyKey is
 // non-empty, duplicate/retried calls with the same key are deduplicated.
 func (a *API) SendSpace(ctx context.Context, id, sessionID string, blocks []Block, idempotencyKey string) error {
-	return a.h.sendSpaceMessageWithModeKey(context.WithoutCancel(ctx), id, sessionID, blocks, false, idempotencyKey)
+	return a.h.sendSpaceMessageWithOptions(context.WithoutCancel(ctx), id, sessionID, blocks, SpaceSendOptions{IdempotencyKey: idempotencyKey})
 }
 
-// InterruptSpace aborts the current orchestration, running bots, pending
-// dispatches and queued tasks in one space session, then immediately sends the
-// user's steering message as a high-priority override.
+// SendSpaceWithOptions sends a user message with an explicit strategy: "queue"
+// (default) runs it after the target's current work, "interrupt" cancels only
+// the target's current turn and runs it next. The target is every @-mentioned
+// member, or the Leader when nobody is mentioned.
+func (a *API) SendSpaceWithOptions(ctx context.Context, id, sessionID string, blocks []Block, opts SpaceSendOptions) error {
+	return a.h.sendSpaceMessageWithOptions(context.WithoutCancel(ctx), id, sessionID, blocks, opts)
+}
+
+// InterruptSpace is SendSpaceWithOptions with the "interrupt" strategy. Other
+// members, existing queues and pending dispatches are left untouched; use
+// CancelSpaceSession to stop everything.
 func (a *API) InterruptSpace(ctx context.Context, id, sessionID string, blocks []Block, idempotencyKey string) error {
-	return a.h.sendSpaceMessageWithModeKey(context.WithoutCancel(ctx), id, sessionID, blocks, true, idempotencyKey)
+	return a.h.sendSpaceMessageWithOptions(context.WithoutCancel(ctx), id, sessionID, blocks, SpaceSendOptions{
+		Strategy:       spaceStrategyInterrupt,
+		IdempotencyKey: idempotencyKey,
+	})
 }
 
 // ApproveSpaceDispatch approves a pending Leader dispatch proposal (all entries
@@ -1118,9 +1129,16 @@ func (a *API) CancelSpaceSession(ctx context.Context, id, sessionID string) erro
 	return a.h.cancelSpaceSession(context.WithoutCancel(ctx), id, sessionID)
 }
 
-// CancelSpaceBot stops a single running bot inside one space session.
+// CancelSpaceBot stops a single running bot inside one space session and drops
+// its queued tasks.
 func (a *API) CancelSpaceBot(ctx context.Context, id, sessionID, botID string) error {
 	return a.h.cancelSpaceBot(context.WithoutCancel(ctx), id, sessionID, botID)
+}
+
+// CancelSpaceWorker stops only the current turn of one member and keeps its
+// queue, unlike CancelSpaceBot which also drops the queued tasks.
+func (a *API) CancelSpaceWorker(ctx context.Context, id, sessionID, workerID string) error {
+	return a.h.cancelSpaceWorker(context.WithoutCancel(ctx), id, sessionID, workerID)
 }
 
 // RespondSpace answers a permission request raised by a specific bot inside one

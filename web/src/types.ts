@@ -257,6 +257,9 @@ export interface SpaceDispatchEntry {
   task: string;
 }
 
+/** How a space message treats a target that is already working. */
+export type SpaceSendStrategy = "queue" | "interrupt";
+
 export type SpaceEvent = {
   t?: number;
   seq?: number;
@@ -266,7 +269,7 @@ export type SpaceEvent = {
   botId?: string;
   botName?: string;
 } & (
-  | { type: "user_message"; id: string; blocks: Block[]; mentions?: SpaceMention[] }
+  | { type: "user_message"; id: string; blocks: Block[]; mentions?: SpaceMention[]; strategy?: SpaceSendStrategy }
   | {
       type: "bot_run_start";
       runId: string;
