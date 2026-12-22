@@ -19,7 +19,7 @@ export interface TraceStep {
 
 <script setup lang="ts">
 import { Icon, addCollection, type IconifyJSON } from "@iconify/vue";
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import rawLucide from "virtual:iconify-lucide";
 
 addCollection(rawLucide as unknown as IconifyJSON);
@@ -52,6 +52,22 @@ defineSlots<{
 
 const summaryOverride = ref<boolean>();
 const summaryOpen = computed(() => summaryOverride.value ?? false);
+const traceBodyRef = ref<HTMLElement | null>(null);
+
+watch(
+  () => props.steps.length,
+  (nextLen, prevLen) => {
+    if (!summaryOpen.value || nextLen <= prevLen) return;
+    const el = traceBodyRef.value;
+    if (!el) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 24;
+    if (!atBottom) return;
+    void nextTick(() => {
+      const body = traceBodyRef.value;
+      if (body) body.scrollTop = body.scrollHeight;
+    });
+  },
+);
 
 const openSteps = ref<Set<string>>(new Set());
 const mountedSteps = ref<Set<string>>(new Set());
@@ -156,7 +172,7 @@ function onSummaryClick() {
       :class="{ 'collapse-grid-open': summaryOpen }"
     >
       <div class="overflow-hidden min-h-0">
-        <div class="xc-trace-body">
+        <div ref="traceBodyRef" class="xc-trace-body">
           <slot />
           <div v-for="step in props.steps" :key="step.id">
             <button
