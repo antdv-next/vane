@@ -830,7 +830,7 @@ function withManagedBridgeLock<T>(key: string, fn: () => Promise<T>): Promise<T>
 function managedBridgeRoot(): string {
   const fromEnv = process.env.XCHAT_ACP_CACHE_DIR?.trim();
   if (fromEnv) return fromEnv;
-  return join(homedir(), ".config", "vane", "acp-bridges");
+  return join(homedir(), ".config", "Vane", "acp-bridges");
 }
 
 function resolveNpmRunner(

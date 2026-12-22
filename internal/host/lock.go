@@ -14,7 +14,16 @@ func Lock(dir string) (release func(), ok bool, err error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, false, err
 	}
-	path := filepath.Join(dir, "vane.lock")
+	return lockFile(filepath.Join(dir, "vane.lock"))
+}
+
+// LockLegacy takes the lock an older x-chat build holds in its pre-rename
+// data directory, so migration cannot move data while that build is running.
+func LockLegacy(dir string) (release func(), ok bool, err error) {
+	return lockFile(filepath.Join(dir, "x-chat.lock"))
+}
+
+func lockFile(path string) (release func(), ok bool, err error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
 		return nil, false, err
@@ -25,9 +34,6 @@ func Lock(dir string) (release func(), ok bool, err error) {
 		return nil, false, err
 	}
 	if !locked {
-		// Report who holds it, when it's still running.
-		b, _ := os.ReadFile(path)
-		_ = b
 		f.Close()
 		return nil, false, nil
 	}

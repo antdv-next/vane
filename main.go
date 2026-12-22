@@ -125,55 +125,238 @@ func dataDirs() (data, cache string) {
 	if err != nil {
 		c = os.TempDir()
 	}
-	data = filepath.Join(cfg, "Vane")
-	cache = filepath.Join(c, "Vane")
-	migrateLegacyDir(filepath.Join(cfg, "x-chat"), data, "settings.json", "index.json", "conversations")
-	migrateLegacyDir(filepath.Join(c, "x-chat"), cache, "sidecar", "acp-bridges")
-	return data, cache
+	return filepath.Join(cfg, "Vane"), filepath.Join(c, "Vane")
+}
+
+// legacyDirs returns the pre-rename x-chat data and cache directories. Custom
+// data directories (X_CHAT_DATA) never use the legacy locations.
+func legacyDirs() (data, cache string, ok bool) {
+	if os.Getenv("X_CHAT_DATA") != "" {
+		return "", "", false
+	}
+	cfg, err := os.UserConfigDir()
+	if err != nil {
+		cfg = os.TempDir()
+	}
+	c, err := os.UserCacheDir()
+	if err != nil {
+		c = os.TempDir()
+	}
+	return filepath.Join(cfg, "x-chat"), filepath.Join(c, "x-chat"), true
+}
+
+const (
+	migrationDoneMarker       = ".x-chat-migration-done"
+	migrationInProgressMarker = ".x-chat-migration-in-progress"
+)
+
+// migrateLegacyData moves pre-rename x-chat data and cache into Vane's
+// directories before the host opens them. It skips `mygo generate`, which only
+// runs the app to write bindings and must not touch the user's data.
+func migrateLegacyData(data, cache string) error {
+	if os.Getenv("MYGO_GENERATE") != "" {
+		return nil
+	}
+	legacyData, legacyCache, ok := legacyDirs()
+	if !ok {
+		return nil
+	}
+	return migrateLegacyPair(legacyData, data, legacyCache, cache)
+}
+
+func migrateLegacyPair(legacyData, data, legacyCache, cache string) error {
+	dataPending := dirExists(legacyData) && !markerExists(data, migrationDoneMarker)
+	cachePending := dirExists(legacyCache) && !markerExists(cache, migrationDoneMarker)
+	if !dataPending && !cachePending {
+		return nil
+	}
+	// An older x-chat still holds <legacy>/x-chat.lock while it runs. Take that
+	// lock for the whole migration so its data cannot be moved underneath it.
+	var release func()
+	if dirExists(legacyData) {
+		rel, locked, err := host.LockLegacy(legacyData)
+		if err != nil {
+			return fmt.Errorf("锁定旧数据目录 %s 失败：%w", legacyData, err)
+		}
+		if !locked {
+			return fmt.Errorf("旧版本 x-chat 仍在运行（%s 被占用），请先退出后再启动 Vane", filepath.Join(legacyData, "x-chat.lock"))
+		}
+		release = rel
+	}
+	released := false
+	releaseLock := func() {
+		if release != nil && !released {
+			released = true
+			release()
+		}
+	}
+	defer releaseLock()
+
+	if dataPending {
+		if err := migrateLegacyDir(legacyData, data, []string{"settings.json", "index.json", "conversations"}, "worktrees"); err != nil {
+			return fmt.Errorf("迁移旧数据目录失败：%w", err)
+		}
+	}
+	if cachePending {
+		if err := migrateLegacyDir(legacyCache, cache, []string{"sidecar", "acp-bridges"}); err != nil {
+			return fmt.Errorf("迁移旧缓存目录失败：%w", err)
+		}
+	}
+	releaseLock()
+	// The migration completed; drop the old lock file and any now-empty legacy
+	// directory. A whole-directory rename may have moved x-chat.lock into the
+	// new directory, so clean that copy too.
+	_ = os.Remove(filepath.Join(legacyData, "x-chat.lock"))
+	_ = os.Remove(legacyData)
+	_ = os.Remove(filepath.Join(legacyCache, "x-chat.lock"))
+	_ = os.Remove(legacyCache)
+	_ = os.Remove(filepath.Join(data, "x-chat.lock"))
+	_ = os.Remove(filepath.Join(cache, "x-chat.lock"))
+	return nil
 }
 
 // migrateLegacyDir moves entries left in the pre-rename x-chat directory into
-// Vane's directory. It is a no-op once the destination already holds any of
-// markers, so a stale source directory can never be merged twice.
-func migrateLegacyDir(legacy, current string, markers ...string) {
-	if legacy == "" || legacy == current {
-		return
+// Vane's directory. A completion marker is written only once every movable
+// entry has been handled; an interrupted migration resumes on the next start
+// (tracked by an in-progress marker) instead of treating partial data in the
+// destination as already migrated. Entries named in keep stay in the legacy
+// directory: git worktrees cannot be moved because their gitdir links and the
+// absolute paths saved in sessions would break.
+func migrateLegacyDir(legacy, current string, markers []string, keep ...string) error {
+	if legacy == "" || current == "" || samePath(legacy, current) {
+		return nil
+	}
+	if markerExists(current, migrationDoneMarker) {
+		return nil
 	}
 	entries, err := os.ReadDir(legacy)
-	if err != nil || len(entries) == 0 {
-		return
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
 	}
-	for _, marker := range markers {
-		if _, err := os.Stat(filepath.Join(current, marker)); err == nil {
-			return
+	keepSet := make(map[string]bool, len(keep))
+	for _, name := range keep {
+		keepSet[name] = true
+	}
+	var movable []string
+	keepPresent := false
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == "x-chat.lock" || name == "vane.lock" ||
+			name == migrationDoneMarker || name == migrationInProgressMarker {
+			continue
+		}
+		if keepSet[name] {
+			keepPresent = true
+			continue
+		}
+		movable = append(movable, name)
+	}
+	inProgress := markerExists(current, migrationInProgressMarker)
+	if len(movable) == 0 {
+		if inProgress {
+			return finishMigration(current)
+		}
+		if keepPresent {
+			if err := os.MkdirAll(current, 0o755); err != nil {
+				return err
+			}
+			return writeMigrationMarker(current, migrationDoneMarker)
+		}
+		return nil
+	}
+	if !inProgress && hasAnyMarker(current, markers) {
+		// Vane's directory already holds live data (not a partial migration of
+		// ours): leave the stale legacy directory alone and record completion
+		// so later starts do not retry it.
+		return writeMigrationMarker(current, migrationDoneMarker)
+	}
+	// Fast path: with nothing to keep behind, move the whole directory in one
+	// atomic step.
+	if !inProgress && !keepPresent && !dirExists(current) {
+		if err := os.MkdirAll(filepath.Dir(current), 0o755); err == nil {
+			if err := renamePath(legacy, current); err == nil {
+				return writeMigrationMarker(current, migrationDoneMarker)
+			}
 		}
 	}
 	if err := os.MkdirAll(current, 0o755); err != nil {
-		return
+		return err
 	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if name == "x-chat.lock" || name == "vane.lock" {
-			continue
+	if !inProgress {
+		if err := writeMigrationMarker(current, migrationInProgressMarker); err != nil {
+			return err
 		}
+	}
+	for _, name := range movable {
+		src := filepath.Join(legacy, name)
 		dst := filepath.Join(current, name)
 		if _, err := os.Lstat(dst); err == nil {
 			continue
 		}
-		if err := os.Rename(filepath.Join(legacy, name), dst); err != nil {
-			log.Printf("Vane: 迁移旧数据 %s 失败: %v", name, err)
+		if err := renamePath(src, dst); err != nil {
+			return fmt.Errorf("移动 %s 失败：%w", name, err)
 		}
 	}
-	// Drop the old lock file so an emptied x-chat directory disappears.
-	if rest, err := os.ReadDir(legacy); err == nil {
-		for _, entry := range rest {
-			if entry.Name() == "x-chat.lock" || entry.Name() == "vane.lock" {
-				_ = os.Remove(filepath.Join(legacy, entry.Name()))
-			}
-		}
-	}
-	_ = os.Remove(legacy)
+	return finishMigration(current)
 }
+
+func finishMigration(current string) error {
+	if err := writeMigrationMarker(current, migrationDoneMarker); err != nil {
+		return err
+	}
+	_ = os.Remove(filepath.Join(current, migrationInProgressMarker))
+	return nil
+}
+
+func writeMigrationMarker(dir, name string) error {
+	path := filepath.Join(dir, name)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte("1\n"), 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func hasAnyMarker(dir string, markers []string) bool {
+	for _, marker := range markers {
+		if markerExists(dir, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func markerExists(dir, name string) bool {
+	_, err := os.Stat(filepath.Join(dir, name))
+	return err == nil
+}
+
+func dirExists(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.IsDir()
+}
+
+func samePath(a, b string) bool {
+	aa, err := filepath.Abs(a)
+	if err != nil {
+		return a == b
+	}
+	bb, err := filepath.Abs(b)
+	if err != nil {
+		return a == b
+	}
+	return aa == bb
+}
+
+// renamePath is a variable so tests can inject a mid-migration failure.
+var renamePath = os.Rename
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "relay" {
@@ -214,6 +397,9 @@ func desktop() {
 	// installed cannot update themselves; the window says why.
 	mygo.Use(updater.Plugin)
 	data, cache := dataDirs()
+	if err := migrateLegacyData(data, cache); err != nil {
+		log.Fatalf("Vane: %v", err)
+	}
 	// All desktop window/tray references are read and mutated strictly on the
 	// UI main thread (via mygo.RunOnMain and mygo lifecycle callbacks), which
 	// avoids AB-BA deadlocks between RPC goroutines and OnClosed callbacks.
@@ -521,6 +707,9 @@ func serve(args []string) {
 	_ = fl.Parse(args)
 
 	data, cache := dataDirs()
+	if err := migrateLegacyData(data, cache); err != nil {
+		log.Fatalf("Vane: %v", err)
+	}
 	release, ok, err := host.Lock(data)
 	if err != nil {
 		log.Fatalf("数据目录不可用：%v", err)
