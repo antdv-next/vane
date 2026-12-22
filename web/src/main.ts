@@ -1,6 +1,7 @@
 import { message } from "antdv-next";
 import { createApp, watch } from "vue";
 import App from "./App.vue";
+import { LOGO_COLOR_STORAGE_KEY, normalizeLogoColor } from "./logoColor";
 import { store } from "./store";
 import "./codeHighlighter";
 import "@antdv-next/x-markdown/themes/index.css";
@@ -17,6 +18,15 @@ message.config({ stack: { threshold: 2 } });
 watch(
   () => store.settings?.theme,
   (t) => t && localStorage.setItem("x-chat.theme", JSON.stringify(t)),
+);
+
+watch(
+  () => store.settings?.logoColor,
+  (c) => {
+    if (store.settings) {
+      localStorage.setItem(LOGO_COLOR_STORAGE_KEY, JSON.stringify(normalizeLogoColor(c)));
+    }
+  },
 );
 
 createApp(App).mount("#app");

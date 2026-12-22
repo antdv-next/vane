@@ -31,6 +31,13 @@ import {
   flattenThoughtOptions,
   mergeCachedConfigOption,
 } from "./modelOptions";
+import {
+  ALLOWED_LOGO_COLORS,
+  LOGO_COLOR_STORAGE_KEY,
+  applyLogoColorToDocument,
+  normalizeLogoColor,
+  type LogoColorValue,
+} from "./logoColor";
 import { SpaceTranscriptSession } from "./spaceTranscript";
 import { resolveTerminalConfig } from "./terminalConfig";
 import {
@@ -206,6 +213,7 @@ export const store = reactive({
   themePreview: null as {
     theme?: Settings["theme"];
     themeBackground?: "acrylic" | "solid";
+    logoColor?: LogoColorValue;
     width?: number;
   } | null,
   /** Live preview override while editing terminal settings before saving. */
@@ -632,6 +640,12 @@ export const CHAT_WIDTH_DEFAULT = 840;
 export const CHAT_WIDTH_MIN = 560;
 export const CHAT_WIDTH_MAX = 1400;
 
+export const logoColor = computed<LogoColorValue>(() => {
+  if (store.themePreview?.logoColor !== undefined) return normalizeLogoColor(store.themePreview.logoColor);
+  if (store.settings) return normalizeLogoColor(store.settings.logoColor);
+  return cached(LOGO_COLOR_STORAGE_KEY, ALLOWED_LOGO_COLORS) ?? "";
+});
+
 export const chatWidth = computed(() => {
   const raw = store.themePreview?.width ?? store.settings?.chatWidth ?? 0;
   return raw > 0 ? Math.min(CHAT_WIDTH_MAX, Math.max(CHAT_WIDTH_MIN, raw)) : CHAT_WIDTH_DEFAULT;
@@ -662,6 +676,14 @@ watch(
   themeBackground,
   (bg) => {
     document.documentElement.dataset.bg = bg;
+  },
+  { immediate: true },
+);
+
+watch(
+  logoColor,
+  (color) => {
+    applyLogoColorToDocument(color);
   },
   { immediate: true },
 );

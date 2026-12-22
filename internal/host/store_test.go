@@ -283,3 +283,35 @@ func TestStoreKeepsStreamingTranscriptResident(t *testing.T) {
 		t.Fatal("still-streaming transcript was evicted")
 	}
 }
+
+func TestNormalizeLogoColorAndPersistence(t *testing.T) {
+	cases := map[string]string{
+		"":         "",
+		"#ffffff":  "",
+		"#FFFFFF":  "",
+		" #60A5FA": "#60a5fa",
+		"#34d399":  "#34d399",
+		"#fb7185":  "#fb7185",
+		"#123456":  "",
+		"invalid":  "",
+	}
+	for in, want := range cases {
+		if got := normalizeLogoColor(in); got != want {
+			t.Fatalf("normalizeLogoColor(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	dir := t.TempDir()
+	s := loadSettings(dir)
+	if s.LogoColor != "" {
+		t.Fatalf("expected empty default LogoColor, got %q", s.LogoColor)
+	}
+	s.LogoColor = "#34D399"
+	if err := saveSettings(dir, s); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := loadSettings(dir)
+	if reloaded.LogoColor != "#34d399" {
+		t.Fatalf("expected normalized #34d399 after reload, got %q", reloaded.LogoColor)
+	}
+}

@@ -18,6 +18,7 @@ import {
 import { Button, Dropdown, Input, Modal, Select, Skeleton, Slider, Switch, Tag, Tooltip, message } from "antdv-next";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { api, inApp } from "../api";
+import { LOGO_COLOR_PRESETS, logoColorPresetOf, normalizeLogoColor, type LogoColorValue } from "../logoColor";
 import { creditOf, flattenModels, isFreeCredit, resolveModelLabel } from "../modelOptions";
 import { sendTestNotification } from "../notify";
 import { SEND_KEY_MODES, normalizeSendKey, sendKeyOptionLabel } from "../sendKey";
@@ -38,6 +39,7 @@ import ProviderIcon from "./ProviderIcon.vue";
 import RemoteSettingsPane from "./RemoteSettingsPane.vue";
 import TerminalSettingsPane from "./TerminalSettingsPane.vue";
 import TransferPane from "./TransferPane.vue";
+import VaneLogo from "./VaneLogo.vue";
 
 const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ "update:open": [boolean] }>();
@@ -75,6 +77,7 @@ watch(
       local.value.customAgents = local.value.customAgents ?? [];
       local.value.recentDirs = local.value.recentDirs ?? [];
       local.value.themeBackground = local.value.themeBackground === "solid" ? "solid" : "acrylic";
+      local.value.logoColor = normalizeLogoColor(local.value.logoColor);
       local.value.fileViewerMode = local.value.fileViewerMode === "floating" ? "floating" : "docked";
       local.value.sendKey = normalizeSendKey(local.value.sendKey);
       local.value.chatWidth = local.value.chatWidth ?? 0;
@@ -109,6 +112,16 @@ function pickThemeBackground(bg: "acrylic" | "solid") {
   if (!local.value) return;
   local.value.themeBackground = bg;
   store.themePreview = { ...(store.themePreview ?? {}), themeBackground: bg };
+}
+
+const currentLogoColor = computed<LogoColorValue>(() => normalizeLogoColor(local.value?.logoColor));
+const currentLogoPreset = computed(() => logoColorPresetOf(currentLogoColor.value));
+
+function pickLogoColor(color: LogoColorValue) {
+  if (!local.value) return;
+  const next = normalizeLogoColor(color);
+  local.value.logoColor = next;
+  store.themePreview = { ...(store.themePreview ?? {}), logoColor: next };
 }
 
 const CHAT_WIDTH_PRESETS = [
@@ -155,7 +168,6 @@ const MANAGED_AGENT_SPECS = [
 ];
 
 const agents = computed(() => store.agents);
-const appLogo = `${import.meta.env.BASE_URL}favicon.svg`;
 const REPO_URL = "https://github.com/antdv-next/vane";
 const ISSUES_URL = `${REPO_URL}/issues`;
 const DOWNLOAD_URL = "https://github.com/antdv-next/vane/releases/latest";
@@ -906,7 +918,7 @@ const navGroups = [
     items: [
       { key: "general", label: "通用", desc: "文件预览、发送快捷键与运行环境", icon: SettingOutlined },
       { key: "transfer", label: "导入与导出", desc: "按 Agent 勾选迁移聊天会话，保留完整记录", icon: SwapOutlined },
-      { key: "appearance", label: "外观", desc: "浅色深色、背景质感与会话宽度", icon: BgColorsOutlined },
+      { key: "appearance", label: "外观", desc: "浅色深色、背景质感、Logo 配色与会话宽度", icon: BgColorsOutlined },
       { key: "terminal", label: "终端", desc: "终端字体、字号、行高、光标样式与默认 Shell", icon: CodeOutlined },
       { key: "notify", label: "通知", desc: "站内汇总、待确认提醒、会话完成通知与提示音", icon: BellOutlined },
       { key: "remote", label: "远程控制", desc: "零服务器端到端加密远程访问、扫码配对与手机审批通知", icon: CloudServerOutlined },
@@ -997,7 +1009,8 @@ const activeNav = computed(() => {
           </div>
         </nav>
 
-        <div class="hidden md:flex pt-2.5 mt-2 border-0 border-t border-solid border-line px-2 flex-col gap-0.5">
+        <div class="hidden md:flex pt-2.5 mt-2 border-0 border-t border-solid border-line px-2 items-center gap-1.5">
+          <VaneLogo :size="16" class="flex-none" />
           <div class="text-[11px] font-mono text-ink-3 truncate">Vane {{ store.boot?.version || "" }}</div>
         </div>
       </aside>
@@ -1721,6 +1734,47 @@ const activeNav = computed(() => {
 
           <section class="flex flex-col gap-2.5 pt-4 border-0 border-t border-solid border-line">
             <div>
+              <div class="text-[13px] fw-550 text-ink">Logo 配色</div>
+              <div class="text-[11.5px] text-ink-3 mt-[1px]">自定义 Vane 标志颜色，同步应用于应用图标、启动页与标签页，点击可实时预览</div>
+            </div>
+            <div class="rounded-[11px] border border-solid border-line bg-hover px-3.5 py-3 flex items-center justify-between gap-3 flex-wrap">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <VaneLogo :size="36" class="flex-none shadow-card" />
+                <div class="min-w-0">
+                  <div class="text-[13px] fw-600 text-ink leading-tight">Vane</div>
+                  <div class="text-[11px] text-ink-3 mt-[2px]">{{ currentLogoPreset.label }} · {{ currentLogoPreset.enLabel }}</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5 flex-wrap" role="radiogroup" aria-label="Logo 配色">
+                <button
+                  v-for="preset in LOGO_COLOR_PRESETS"
+                  :key="preset.id"
+                  type="button"
+                  role="radio"
+                  :aria-checked="currentLogoColor === preset.value"
+                  :title="`${preset.label} (${preset.enLabel})`"
+                  class="h-[30px] px-2.5 rounded-full border border-solid text-[12px] inline-flex items-center gap-1.5 cursor-pointer transition-all duration-150 ease-xc"
+                  :class="
+                    currentLogoColor === preset.value
+                      ? 'border-ink-solid bg-active text-ink fw-560 shadow-card'
+                      : 'border-line bg-modal text-ink-2 hover:border-line-strong hover:text-ink'
+                  "
+                  @click="pickLogoColor(preset.value)"
+                >
+                  <span
+                    class="w-[11px] h-[11px] rounded-full flex-none border border-solid [forced-color-adjust:none]"
+                    :class="preset.id === 'default' ? 'border-line-strong' : 'border-black/15'"
+                    :style="{ backgroundColor: preset.swatch }"
+                    aria-hidden="true"
+                  />
+                  <span>{{ preset.label }}</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section class="flex flex-col gap-2.5 pt-4 border-0 border-t border-solid border-line">
+            <div>
               <div class="text-[13px] fw-550 text-ink">会话宽度</div>
               <div class="text-[11.5px] text-ink-3 mt-[1px]">消息区与输入框的最大宽度，拖动滑块可实时预览</div>
             </div>
@@ -1880,7 +1934,7 @@ const activeNav = computed(() => {
           <!-- About -->
           <div v-else-if="tab === 'about'" class="flex flex-col gap-4">
             <div class="rounded-[12px] border border-solid border-line bg-hover px-4 py-3.5 flex items-center gap-3.5">
-              <img :src="appLogo" alt="Vane" class="w-11 h-11 rounded-[12px] flex-none shadow-card" />
+              <VaneLogo :size="44" :decorative="false" class="flex-none shadow-card" />
               <div class="min-w-0 flex-1">
                 <div class="text-[14px] fw-600 text-ink leading-tight">Vane</div>
                 <div class="text-[11.5px] text-ink-3 mt-[3px] font-mono">v{{ store.boot?.version || "—" }}</div>

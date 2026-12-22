@@ -642,6 +642,8 @@ export interface Settings {
   theme: string;
   /** acrylic | solid */
   themeBackground?: string;
+  /** "" (default white) | #60a5fa | #34d399 | #fb7185 */
+  logoColor?: string;
   /** docked | floating */
   fileViewerMode?: string;
   /** message column max width in px; 0 = default */
