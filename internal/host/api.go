@@ -1032,8 +1032,10 @@ func (a *API) SendSpace(ctx context.Context, id, sessionID string, blocks []Bloc
 
 // SendSpaceWithOptions sends a user message with an explicit strategy: "queue"
 // (default) runs it after the target's current work, "interrupt" cancels only
-// the target's current turn and runs it next. The target is every @-mentioned
-// member, or the Leader when nobody is mentioned.
+// the target's current turn and runs it next, "spawn" runs it in a new parallel
+// instance of the target. The target is every @-mentioned member. When nobody is
+// mentioned the Leader handles the message, and the members it dispatches run
+// under the picked strategy.
 func (a *API) SendSpaceWithOptions(ctx context.Context, id, sessionID string, blocks []Block, opts SpaceSendOptions) error {
 	return a.h.sendSpaceMessageWithOptions(context.WithoutCancel(ctx), id, sessionID, blocks, opts)
 }
@@ -1081,6 +1083,12 @@ func (a *API) SteerSpaceQueuedTask(ctx context.Context, id, sessionID, botID, ru
 // queue and explicitly cancels its active run so the task executes immediately.
 func (a *API) InterruptSpaceQueuedTask(ctx context.Context, id, sessionID, botID, runID string) error {
 	return a.h.interruptSpaceQueuedTask(context.WithoutCancel(ctx), id, sessionID, botID, runID)
+}
+
+// SpawnSpaceQueuedTask takes a queued invoke out of a member's queue and runs it
+// right away in a new parallel instance of that member.
+func (a *API) SpawnSpaceQueuedTask(ctx context.Context, id, sessionID, workerID, runID string) error {
+	return a.h.spawnSpaceQueuedTask(context.WithoutCancel(ctx), id, sessionID, workerID, runID)
 }
 
 // ResumeSpaceRuntime restores any persisted orchestration state (queues, pending

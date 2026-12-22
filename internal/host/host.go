@@ -262,6 +262,7 @@ func (h *Host) listPendingPermissions() []PendingPermission {
 			if !ok {
 				continue
 			}
+			roleID, _ := splitSpaceWorkerID(item.botID)
 			botName := item.botID
 			agentID := ""
 			agentName := ""
@@ -271,8 +272,8 @@ func (h *Host) listPendingPermissions() []PendingPermission {
 					botName = "超管"
 				}
 				agentID = sp.LeaderAgentID
-			} else if b, bok := h.botByID(item.botID); bok {
-				botName = b.Name
+			} else if b, bok := h.botByID(roleID); bok {
+				botName = h.botDisplayName(item.botID)
 				agentID = effectiveSpaceMemberAgentID(sp, b)
 			}
 			if a, aok := h.agent(agentID); aok {
@@ -294,7 +295,8 @@ func (h *Host) listPendingPermissions() []PendingPermission {
 					Scope:     "space",
 					SpaceID:   item.spaceID,
 					SessionID: item.sessionID,
-					BotID:     item.botID,
+					BotID:     roleID,
+					WorkerID:  spaceWorkerField(item.botID),
 					BotName:   botName,
 					Title:     title,
 					AgentID:   agentID,

@@ -215,7 +215,7 @@ func (h *Host) requestSpaceWake(req spaceWakeRequest) spaceWakeResult {
 		return spaceWakeResult{}.fail("协作空间不存在")
 	}
 	to := strings.TrimSpace(req.To)
-	target, ok := h.resolveSpaceWakeTarget(sp, to)
+	target, ok := h.resolveSpaceWakeInstance(sp, sessionID, to)
 	if !ok {
 		return spaceWakeResult{}.fail("目标「%s」不是本空间唯一的成员。可用：%s", to, h.spaceWakeTargetNames(sp))
 	}
@@ -309,10 +309,16 @@ func (h *Host) requestSpaceWake(req spaceWakeRequest) spaceWakeResult {
 	h.persistSpaceRuntime(spaceID, sessionID)
 
 	if immediate {
-		if run.isLead && sp.ApproveDispatch {
-			if !h.proposeSpaceDispatch(rt, run, []SpaceDispatchEntry{{
-				RunID: "run-" + newID(), BotID: target.ID, BotName: target.Name, Task: ho.reason,
-			}}) {
+		lock := h.lockedSpaceStrategy(run)
+		if run.isLead && (sp.ApproveDispatch || lock != "") {
+			entries := []SpaceDispatchEntry{h.newSpaceDispatchEntry(spaceDispatchItem{
+				To: spaceRoleID(target.ID), WorkerID: spaceWorkerField(target.ID), Task: ho.reason,
+			}, lock)}
+			if !sp.ApproveDispatch {
+				h.launchSpaceDispatchEntries(spaceID, sessionID, run.runID, run.botID, run.botName, run.hop+1, chainID, run.cancelGen, entries)
+				return spaceWakeResult{OK: true, Queued: true, Message: "已移交 @" + target.Name}
+			}
+			if !h.proposeSpaceDispatch(rt, run, entries) {
 				return spaceWakeResult{}.fail("本轮协作已被取消，移交未生效")
 			}
 			return spaceWakeResult{OK: true, Queued: true, Message: "已提议派发，等待确认 @" + target.Name}

@@ -38,6 +38,10 @@ func (h *Host) shouldUseSpaceWorktree(sp Space, sessionID, botID string, isLead 
 	if mode == spaceWorktreeModeIsolated {
 		return true
 	}
+	// A parallel instance would otherwise edit the same files as its siblings.
+	if _, slot := splitSpaceWorkerID(botID); slot > 1 {
+		return true
+	}
 	// Auto mode: isolate parallel multi-worker batches or reuse existing worktree.
 	if ms := h.spaces.memberState(sp.ID, sessionID, botID); ms.WorktreePath != "" && isDir(ms.WorktreePath) {
 		return true
@@ -68,6 +72,7 @@ func (h *Host) resolveSpaceMemberWorkDir(ctx context.Context, sp *Space, session
 	}
 	ms = h.spaces.memberState(sp.ID, sessionID, bot.ID)
 	if !useWorktree || isLead || strings.TrimSpace(sp.Cwd) == "" {
+		h.warnSharedSpaceWorkerDir(sp.ID, sessionID, bot, ms, baseDir)
 		return baseDir, ms, nil
 	}
 
@@ -77,6 +82,7 @@ func (h *Host) resolveSpaceMemberWorkDir(ctx context.Context, sp *Space, session
 	mainRepo, repoErr := h.resolveMainGitRepo(ctx, baseDir)
 	if repoErr != nil {
 		// Bound directory is not a Git repository; gracefully share baseDir.
+		h.warnSharedSpaceWorkerDir(sp.ID, sessionID, bot, ms, baseDir)
 		return baseDir, ms, nil
 	}
 
@@ -91,6 +97,7 @@ func (h *Host) resolveSpaceMemberWorkDir(ctx context.Context, sp *Space, session
 	if err != nil {
 		// Fall back cleanly if git repo has no commits yet or worktree add fails.
 		logf("为 Space Worker %s 创建 worktree 失败，回退共享目录: %v", bot.Name, err)
+		h.warnSharedSpaceWorkerDir(sp.ID, sessionID, bot, ms, baseDir)
 		return baseDir, ms, nil
 	}
 	ms = h.spaces.setMemberState(sp.ID, sessionID, bot.ID, func(s *SpaceMemberState) {
@@ -112,6 +119,20 @@ func (h *Host) resolveSpaceMemberWorkDir(ctx context.Context, sp *Space, session
 	return wtPath, ms, nil
 }
 
+// warnSharedSpaceWorkerDir tells the user that a new parallel instance has no
+// worktree of its own. Silent for main instances and for resumed sessions.
+func (h *Host) warnSharedSpaceWorkerDir(spaceID, sessionID string, bot Bot, ms SpaceMemberState, dir string) {
+	if _, slot := splitSpaceWorkerID(bot.ID); slot < 2 || canResumeSpaceSession(ms, dir) {
+		return
+	}
+	h.emitSpace(spaceRunKey(spaceID, sessionID), Event{
+		"type":  "notice",
+		"level": "warn",
+		"text":  fmt.Sprintf("@%s 没有独立 Worktree，正与其他实例共用工作目录 `%s`，请避免同时修改相同文件", bot.Name, dir),
+		"t":     now(),
+	})
+}
+
 func (h *Host) createSpaceWorkerWorktreeLocked(ctx context.Context, mainRepo, spaceID, sessionID string, bot Bot) (wtPath, baseRef, branch string, copied []string, err error) {
 	if cur, berr := h.runGit(ctx, mainRepo, "symbolic-ref", "--short", "HEAD"); berr == nil && cur != "" {
 		baseRef = cur
@@ -122,12 +143,16 @@ func (h *Host) createSpaceWorkerWorktreeLocked(ctx context.Context, mainRepo, sp
 	if len(spaceSeg) > 12 {
 		spaceSeg = spaceSeg[:12]
 	}
-	botSeg := sanitizeWorktreeSegment(bot.Name)
+	roleID, slot := splitSpaceWorkerID(bot.ID)
+	botSeg := sanitizeWorktreeSegment(spaceRoleName(bot.Name, slot))
 	if botSeg == "" || botSeg == "worktree" {
-		botSeg = sanitizeWorktreeSegment(bot.ID)
+		botSeg = sanitizeWorktreeSegment(roleID)
 	}
 	if len(botSeg) > 16 {
 		botSeg = botSeg[:16]
+	}
+	if slot > 1 {
+		botSeg += fmt.Sprintf("-%d", slot)
 	}
 	token := shortWorktreeToken()
 	branch = fmt.Sprintf("space/%s/%s-%s", spaceSeg, botSeg, token)
@@ -204,12 +229,13 @@ func (h *Host) spaceWorktrees(ctx context.Context, spaceID, sessionID string) ([
 	}
 	h.spaces.mu.Unlock()
 
-	sort.Slice(states, func(i, j int) bool { return states[i].BotID < states[j].BotID })
+	sort.Slice(states, func(i, j int) bool { return states[i].actorID() < states[j].actorID() })
 	out := make([]SpaceWorkerWorktree, 0, len(states))
 	for _, ms := range states {
 		info := SpaceWorkerWorktree{
 			BotID:      ms.BotID,
-			BotName:    h.botDisplayName(ms.BotID),
+			WorkerID:   ms.WorkerID,
+			BotName:    h.botDisplayName(ms.actorID()),
 			Path:       ms.WorktreePath,
 			Repo:       ms.WorktreeRepo,
 			Branch:     ms.WorktreeBranch,
@@ -397,7 +423,7 @@ func (h *Host) cleanupSpaceWorktrees(ctx context.Context, spaceID, sessionID, bo
 
 	var errs []error
 	for _, ms := range targets {
-		if err := h.cleanupSpaceWorkerWorktreeLocked(ctx, spaceID, sessionID, ms.BotID, ms, force, force); err != nil {
+		if err := h.cleanupSpaceWorkerWorktreeLocked(ctx, spaceID, sessionID, ms.actorID(), ms, force, force); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -488,7 +514,8 @@ func claimsConflict(kind, resA, resB string) bool {
 }
 
 // acquireSpaceClaim acquires or renews a file or task claim for a Space member.
-// Re-acquiring by the same botId is idempotent and extends the lease TTL;
+// botID is the holder's instance id, so parallel instances of one bot conflict.
+// Re-acquiring by the same holder is idempotent and extends the lease TTL;
 // conflicting claims held by another active bot return an error.
 func (h *Host) acquireSpaceClaim(spaceID, sessionID, botID, botName, runID, batchID, kind, resource string, ttl time.Duration) (SpaceResourceClaim, error) {
 	kind = strings.ToLower(strings.TrimSpace(kind))
@@ -526,7 +553,7 @@ func (h *Host) acquireSpaceClaim(spaceID, sessionID, botID, botName, runID, batc
 		if existing.Kind != kind || !claimsConflict(kind, existing.Resource, norm) {
 			continue
 		}
-		if existing.BotID == botID {
+		if existing.actorID() == botID {
 			if existing.Resource == norm {
 				existing.ExpiresAt = exp
 				if runID != "" {
@@ -544,7 +571,7 @@ func (h *Host) acquireSpaceClaim(spaceID, sessionID, botID, botName, runID, batc
 		}
 		holder := existing.BotName
 		if holder == "" {
-			holder = existing.BotID
+			holder = existing.actorID()
 		}
 		h.spaceMu.Unlock()
 		return SpaceResourceClaim{}, fmt.Errorf("资源冲突：%s %q 已被 @%s 锁定（claim=%s）", kind, existing.Resource, holder, existing.ID)
@@ -554,7 +581,8 @@ func (h *Host) acquireSpaceClaim(spaceID, sessionID, botID, botName, runID, batc
 		ID:         "clm-" + newID(),
 		Kind:       kind,
 		Resource:   norm,
-		BotID:      botID,
+		BotID:      spaceRoleID(botID),
+		WorkerID:   spaceWorkerField(botID),
 		BotName:    botName,
 		RunID:      runID,
 		BatchID:    batchID,
@@ -587,7 +615,7 @@ func (h *Host) releaseSpaceClaim(spaceID, sessionID, botID, kind, resource strin
 				delete(rt.claims, id)
 				continue
 			}
-			if botID != "" && c.BotID != botID {
+			if botID != "" && c.actorID() != botID {
 				continue
 			}
 			if releaseAll || (c.Kind == strings.ToLower(strings.TrimSpace(kind)) && c.Resource == norm) {

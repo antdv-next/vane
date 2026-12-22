@@ -263,7 +263,7 @@ export class SpaceTranscriptSession {
     for (const item of this.state.items) {
       if (item.kind !== "bot_run") continue;
       if (item.end) runs.delete(item.id);
-      else runs.set(item.id, { runId: item.id, botId: item.botId, botName: item.botName, itemId: item.id, seqStart: item.startedAt, updatedAt: Date.now() });
+      else runs.set(item.id, { runId: item.id, botId: item.botId, botName: item.botName, workerId: item.workerId, instanceName: item.instanceName, itemId: item.id, seqStart: item.startedAt, updatedAt: Date.now() });
       for (const seg of item.segments) {
         if (seg.kind !== "permission") continue;
         if (seg.resolved) permissions.delete(seg.requestId);
@@ -271,6 +271,7 @@ export class SpaceTranscriptSession {
           requestId: seg.requestId,
           runId: item.id,
           botId: item.botId,
+          workerId: item.workerId,
           toolCallId: seg.toolCall?.toolCallId,
           title: seg.toolCall?.title || seg.toolCall?.kind,
           updatedAt: Date.now(),
@@ -283,7 +284,7 @@ export class SpaceTranscriptSession {
       const runEnd = list.find((e) => e.type === "bot_run_end") as Extract<SpaceEvent, { type: "bot_run_end" }> | undefined;
       if (runStart && !runEnd) {
         const summary = this.summaries.get(itemId);
-        runs.set(itemId, { runId: runStart.runId, botId: runStart.botId ?? summary?.botId, botName: runStart.botName ?? summary?.botName, itemId, seqStart: runStart.seq ?? summary?.seqStart ?? 0, updatedAt: runStart.t ?? Date.now() });
+        runs.set(itemId, { runId: runStart.runId, botId: runStart.botId ?? summary?.botId, botName: runStart.botName ?? summary?.botName, workerId: runStart.workerId ?? summary?.workerId, instanceName: runStart.instanceName ?? summary?.instanceName, itemId, seqStart: runStart.seq ?? summary?.seqStart ?? 0, updatedAt: runStart.t ?? Date.now() });
       }
       const resolved = new Set(list.filter((e) => e.type === "permission_resolved").map((e) => (e as Extract<SpaceEvent, { type: "permission_resolved" }>).requestId));
       for (const event of events.values()) {
@@ -292,7 +293,7 @@ export class SpaceTranscriptSession {
         if (request.resolved || resolved.has(request.requestId)) continue;
         const summary = this.summaries.get(itemId);
         permissions.set(request.requestId, {
-          requestId: request.requestId, runId: request.runId, botId: request.botId ?? summary?.botId,
+          requestId: request.requestId, runId: request.runId, botId: request.botId ?? summary?.botId, workerId: request.workerId ?? summary?.workerId,
           toolCallId: request.toolCall?.toolCallId, title: request.toolCall?.title || request.toolCall?.kind, updatedAt: request.t ?? Date.now(),
         });
       }
@@ -311,6 +312,8 @@ export class SpaceTranscriptSession {
           seqEnd: Math.max(previous.seqEnd, item.seqEnd),
           botId: item.botId || previous.botId,
           botName: item.botName || previous.botName,
+          workerId: item.workerId || previous.workerId,
+          instanceName: item.instanceName || previous.instanceName,
           preview: item.preview || previous.preview,
           hasArtifacts: Boolean(previous.hasArtifacts || item.hasArtifacts),
         }

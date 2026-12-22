@@ -12,6 +12,7 @@ import {
   selectSpaceSession,
   store,
 } from "../store";
+import { spaceActorId } from "../transcript";
 import type { Bot, PendingPermission, PermissionOption, Space, SpacePendingDispatch, ToolCall } from "../types";
 import BotAvatar from "./BotAvatar.vue";
 import ProviderIcon from "./ProviderIcon.vue";
@@ -238,7 +239,7 @@ async function answerPermission(p: PendingPermission, optionId: string) {
   try {
     if (p.scope === "space") {
       if (!p.spaceId || !p.sessionId || !p.botId) return;
-      await respondSpace(p.spaceId, p.sessionId, p.botId, p.requestId, optionId);
+      await respondSpace(p.spaceId, p.sessionId, spaceActorId(p), p.requestId, optionId);
     } else if (p.conversationId) {
       await respond(p.conversationId, p.requestId, optionId);
     }

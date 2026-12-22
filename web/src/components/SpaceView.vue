@@ -38,6 +38,7 @@ import {
   ensureSpaceItem,
   hasTrafficLights,
   interruptSpaceQueuedTask,
+  spawnSpaceQueuedTask,
   isMac,
   loadSpaceOlder,
   openSpaceBotInspect,
@@ -56,6 +57,8 @@ import { spaceMarkdownKey, type SpaceDispatchRunState, type SpaceMentionInfo } f
 import { useThinkingPhrase } from "../thinkingPhrases";
 import {
   extractPendingSpaceDispatch,
+  spaceActorId,
+  spaceActorName,
   spaceBotAnswerText,
   stripSpaceDispatchBlocks,
   stripStreamingSpaceDispatch,
@@ -98,7 +101,7 @@ const renderEntries = computed(() => {
 const loadingHistory = computed(() => Boolean(store.spaceLoading[space.value.id]) && renderEntries.value.length === 0);
 function summaryOf(item: SpaceItem): SpaceIndexItem {
   const kind = item.kind;
-  return { itemId: item.id, kind, seqStart: itemTimestamp(item), seqEnd: itemTimestamp(item), t: itemTimestamp(item), updatedAt: 0, botId: item.kind === "bot_run" ? item.botId : undefined, botName: item.kind === "bot_run" ? item.botName : undefined, shard: { path: "", size: 0, encoding: "", schemaVersion: 0, sealed: false } };
+  return { itemId: item.id, kind, seqStart: itemTimestamp(item), seqEnd: itemTimestamp(item), t: itemTimestamp(item), updatedAt: 0, ...(item.kind === "bot_run" ? { botId: item.botId, botName: item.botName, workerId: item.workerId, instanceName: item.instanceName } : {}), shard: { path: "", size: 0, encoding: "", schemaVersion: 0, sealed: false } };
 }
 const scrollerItemIds = computed(() => renderEntries.value.map((entry) => entry.item?.id ?? entry.summary.itemId));
 const scrollerItemIndexById = computed(() => {
@@ -121,7 +124,7 @@ const isDedicatedLeaderSpace = computed(
 );
 const membersLive = activeSpaceMembersLive;
 const emptyStateAvatars = computed<SpaceStackAvatar[]>(() =>
-  membersLive.value.map((m) => ({
+  membersLive.value.filter((m) => !m.workerId).map((m) => ({
     avatar: botAvatarOf(m.botId),
     name: m.botName,
   })),
@@ -137,8 +140,8 @@ const runningMembers = computed(() =>
   membersLive.value.filter((m) => m.status === "running" || m.status === "connecting"),
 );
 const anyCancelling = computed(() => runningMembers.value.some((m) => Boolean(m.cancelling)));
-const isMemberCancelling = (botId: string) =>
-  runningMembers.value.some((m) => m.botId === botId && Boolean(m.cancelling));
+const isMemberCancelling = (actorId: string) =>
+  runningMembers.value.some((m) => spaceActorId(m) === actorId && Boolean(m.cancelling));
 const anyRunning = computed(() => runningMembers.value.length > 0 || Boolean(transcriptState.value?.openRuns.length));
 const hasActiveWork = computed(
   () => anyRunning.value || queuedTasks.value.length > 0 || pendingDispatches.value.length > 0,
@@ -274,18 +277,44 @@ const senderRef = ref<SenderRef | null>(null);
 const senderAutoSize = { minRows: 1, maxRows: 10 };
 const senderSubmitType = computed(() => senderSubmitTypeFor(store.settings?.sendKey));
 const sendKeyHint = computed(() => sendKeyShortcutLabel(store.settings?.sendKey, isMac.value));
-// Applies to the next message only, so an interrupt is always a deliberate pick.
+const SEND_STRATEGIES: Record<
+  SpaceSendStrategy,
+  { label: string; action: string; icon: string; description: string; tooltip: string }
+> = {
+  queue: {
+    label: "排队",
+    action: "排队发送",
+    icon: "lucide:list-plus",
+    description: "等目标完成当前任务后执行",
+    tooltip: "不打断当前执行，排队发送",
+  },
+  interrupt: {
+    label: "打断目标",
+    action: "打断目标并发送",
+    icon: "lucide:zap",
+    description: "只停止目标当前任务，立即执行",
+    tooltip: "只打断 @ 的成员（未 @ 时为超管）的当前任务并立即执行，其他成员与已有排队不受影响",
+  },
+  spawn: {
+    label: "新开并行",
+    action: "新开并行实例并发送",
+    icon: "lucide:git-branch-plus",
+    description: "由目标的新实例执行，不影响现有任务",
+    tooltip: "为 @ 的成员新开一个并行实例执行（未 @ 时由超管选择成员），现有任务继续进行",
+  },
+};
+// Applies to the next message only, so anything but queueing is a deliberate pick.
 const sendStrategy = ref<SpaceSendStrategy>("queue");
 const strategyMenuOpen = ref(false);
 const strategyMenu = computed(() => ({
   selectable: true,
   selectedKeys: [sendStrategy.value],
-  items: [
-    { key: "queue", label: "排队：等目标完成当前任务后执行" },
-    { key: "interrupt", label: "打断目标：只停止目标当前任务，立即执行" },
-  ],
+  items: (Object.keys(SEND_STRATEGIES) as SpaceSendStrategy[]).map((key) => ({
+    key,
+    label: `${SEND_STRATEGIES[key].label}：${SEND_STRATEGIES[key].description}`,
+  })),
   onClick: ({ key }: { key: string | number }) => {
-    sendStrategy.value = key === "interrupt" ? "interrupt" : "queue";
+    sendStrategy.value = key as SpaceSendStrategy;
     strategyMenuOpen.value = false;
   },
 }));
@@ -298,9 +327,7 @@ watch([() => space.value.id, sessionId], () => {
 });
 const sendTooltip = computed(() => {
   if (!hasActiveWork.value || !hasDraftContent.value) return `发送 (${sendKeyHint.value})`;
-  return sendStrategy.value === "interrupt"
-    ? `只打断 @ 的成员（未 @ 时为超管）的当前任务并立即执行，其他成员与已有排队不受影响 (${sendKeyHint.value})`
-    : `不打断当前执行，排队发送 (${sendKeyHint.value})`;
+  return `${SEND_STRATEGIES[sendStrategy.value].tooltip} (${sendKeyHint.value})`;
 });
 const senderPlaceholder = "发消息，@ 提及成员";
 const composing = ref(false);
@@ -669,6 +696,9 @@ interface PendingSpacePerm {
   runId: string;
   botId: string;
   botName: string;
+  workerId?: string;
+  /** Member name: instances share their member's avatar. */
+  avatarName: string;
   requestId: string;
   title: string;
   detail?: string;
@@ -722,7 +752,9 @@ const pendingPerms = computed<PendingSpacePerm[]>(() => {
       return {
         runId: p.runId ?? "",
         botId: p.botId ?? "",
-        botName: run?.botName || p.botId || p.requestId,
+        botName: (run && spaceActorName(run)) || spaceActorId(p) || p.requestId,
+        workerId: p.workerId,
+        avatarName: run?.botName ?? "",
         requestId: p.requestId,
         title: p.title || seg?.toolCall?.title || seg?.toolCall?.kind || "需要你的确认",
         detail: seg?.toolCall?.locations?.[0]?.path,
@@ -739,7 +771,9 @@ const pendingPerms = computed<PendingSpacePerm[]>(() => {
         list.push({
           runId: it.id,
           botId: it.botId,
-          botName: it.botName,
+          botName: spaceActorName(it),
+          workerId: it.workerId,
+          avatarName: it.botName,
           requestId: seg.requestId,
           title: seg.toolCall?.title || seg.toolCall?.kind || "需要你的确认",
           detail: seg.toolCall?.locations?.[0]?.path,
@@ -840,7 +874,7 @@ const currentDispatchSelectedIds = computed(() => {
 const dispatchSummaryText = computed(() => {
   const pd = currentDispatch.value;
   if (!pd) return "";
-  const targets = pd.entries.map((e) => `@${e.botName}`).join("、");
+  const targets = pd.entries.map((e) => `@${spaceActorName(e)}`).join("、");
   return `${pd.leaderName} 提议派发给 ${targets}`;
 });
 const filesSummary = computed(() => {
@@ -923,28 +957,30 @@ onBeforeUnmount(() => {
 function memberStripStatus(m: SpaceMemberLive): MemberStripStatusView {
   const running = m.status === "running" || m.status === "connecting";
   if (m.cancelling) return { text: "停止中", tone: "err", running: true };
-  const permCount = pendingPerms.value.filter((p) => p.botId === m.botId).length || (m.pending ?? 0);
+  const actorId = spaceActorId(m);
+  const permCount = pendingPerms.value.filter((p) => spaceActorId(p) === actorId).length || (m.pending ?? 0);
   if (permCount > 0) return { text: `待权限 ${permCount}`, tone: "warn", running };
   if (running) return { text: "执行中", tone: "ok", running: true };
   const dispatchCount = pendingDispatches.value.reduce(
-    (n, pd) => n + pd.entries.filter((e) => e.botId === m.botId).length,
+    (n, pd) => n + pd.entries.filter((e) => spaceActorId(e) === actorId).length,
     0,
   );
   if (dispatchCount > 0) return { text: `待确认 ${dispatchCount}`, tone: "warn", running: false };
-  const queuedCount = queuedTasks.value.filter((q) => q.botId === m.botId).length || (m.queued ?? 0);
+  const queuedCount = queuedTasks.value.filter((q) => spaceActorId(q) === actorId).length || (m.queued ?? 0);
   if (queuedCount > 0) return { text: `排队 ${queuedCount}`, tone: "", running: false };
   if (m.status === "error") return { text: "出错", tone: "err", running: false };
   return { text: "空闲", tone: "", running: false };
 }
 
 function onMemberStripClick(m: SpaceMemberLive) {
-  const hasPerm = pendingPerms.value.some((p) => p.botId === m.botId);
+  const actorId = spaceActorId(m);
+  const hasPerm = pendingPerms.value.some((p) => spaceActorId(p) === actorId);
   if (hasPerm) {
     activeDeck.value = "permission";
     if (m.activeRunId) scrollToItemStart(m.activeRunId, true, true);
     return;
   }
-  const hasDispatch = pendingDispatches.value.some((pd) => pd.entries.some((e) => e.botId === m.botId));
+  const hasDispatch = pendingDispatches.value.some((pd) => pd.entries.some((e) => spaceActorId(e) === actorId));
   if (hasDispatch) {
     activeDeck.value = "dispatch";
     return;
@@ -956,23 +992,22 @@ function onMemberStripClick(m: SpaceMemberLive) {
   const entries = renderEntries.value;
   for (let i = entries.length - 1; i >= 0; i--) {
     const entry = entries[i];
-    const botId = entry.item?.kind === "bot_run" ? entry.item.botId : entry.summary.botId;
-    if (botId === m.botId) {
+    if (spaceActorId(entry.item?.kind === "bot_run" ? entry.item : entry.summary) === actorId) {
       scrollToItemStart(entry.item?.id ?? entry.summary.itemId, true, true);
       return;
     }
   }
-  const hasQueued = queuedTasks.value.some((q) => q.botId === m.botId);
+  const hasQueued = queuedTasks.value.some((q) => spaceActorId(q) === actorId);
   if (hasQueued) {
     activeDeck.value = "queue";
     return;
   }
-  insertMentionName(m.botName);
+  insertMentionName(spaceActorName(m));
 }
 
 async function onRespondPerm(p: PendingSpacePerm, optionId: string) {
   try {
-    await respondSpace(space.value.id, store.activeSpaceSessionId ?? "", p.botId, p.requestId, optionId);
+    await respondSpace(space.value.id, store.activeSpaceSessionId ?? "", spaceActorId(p), p.requestId, optionId);
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e));
   }
@@ -1069,8 +1104,19 @@ async function onInterruptQueued(botId: string, runId: string) {
   }
 }
 
+async function onSpawnQueued(actorId: string, runId: string) {
+  if (!sessionId.value) return;
+  try {
+    await spawnSpaceQueuedTask(space.value.id, sessionId.value, actorId, runId);
+    message.success("已转到新的并行实例执行");
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  }
+}
+
 async function doSend(msgFromSender?: string) {
-  const interrupt = hasActiveWork.value && sendStrategy.value === "interrupt";
+  const strategy: SpaceSendStrategy = hasActiveWork.value ? sendStrategy.value : "queue";
+  const interrupt = strategy === "interrupt";
   if (interrupt && interrupting.value) return;
   const raw =
     typeof msgFromSender === "string"
@@ -1092,8 +1138,8 @@ async function doSend(msgFromSender?: string) {
   following.value = true;
   if (interrupt) interrupting.value = true;
   try {
-    if (interrupt) {
-      await sendSpaceWithStrategy(space.value.id, store.activeSpaceSessionId ?? "", blocks, "interrupt");
+    if (strategy !== "queue") {
+      await sendSpaceWithStrategy(space.value.id, store.activeSpaceSessionId ?? "", blocks, strategy);
     } else {
       await sendSpace(space.value.id, store.activeSpaceSessionId ?? "", blocks);
     }
@@ -1410,12 +1456,12 @@ function botAvatarOf(botId: string): string {
 
 const memberStatusById = computed(() => {
   const map = new Map<string, string>();
-  for (const m of membersLive.value) map.set(m.botId, m.status);
+  for (const m of membersLive.value) map.set(spaceActorId(m), m.status);
   return map;
 });
 
-function memberStatusOf(botId: string): string {
-  return memberStatusById.value.get(botId) ?? "idle";
+function memberStatusOf(actorId: string): string {
+  return memberStatusById.value.get(actorId) ?? "idle";
 }
 
 function isRunStreaming(run: Extract<SpaceItem, { kind: "bot_run" }>): boolean {
@@ -1555,9 +1601,23 @@ function dispatchRunDuration(runId?: string): string {
   return run ? runDurationText(run) : "";
 }
 
+// Prose may also mention a parallel instance ("@前端 #2").
+const proseMentionTargets = computed<MentionTarget[]>(() => [
+  ...mentionTargets.value,
+  ...membersLive.value
+    .filter((m) => m.workerId)
+    .map((m) => ({
+      id: spaceActorId(m),
+      name: spaceActorName(m),
+      avatar: botAvatarOf(m.botId),
+      description: botById(m.botId)?.description,
+      isLead: false,
+    })),
+]);
+
 // Stable MarkedConfig for Space prose @mentions (rebuilt only when roster names change).
 const spaceMentionKey = computed(() =>
-  mentionTargets.value
+  proseMentionTargets.value
     .map((t) => t.name.trim())
     .filter(Boolean)
     .sort()
@@ -1573,8 +1633,8 @@ provide(spaceMarkdownKey, {
       return { kind: "you", name };
     }
     const target =
-      mentionTargets.value.find((t) => t.name === name) ??
-      mentionTargets.value.find((t) => t.name.toLowerCase() === name.toLowerCase());
+      proseMentionTargets.value.find((t) => t.name === name) ??
+      proseMentionTargets.value.find((t) => t.name.toLowerCase() === name.toLowerCase());
     if (!target) return null;
 
     let task: string | undefined;
@@ -1587,9 +1647,9 @@ provide(spaceMarkdownKey, {
         for (let i = ownerRun.segments.length - 1; i >= 0; i--) {
           const seg = ownerRun.segments[i];
           if (seg.kind !== "dispatch") continue;
-          const entry = seg.dispatches.find(
-            (d) => d.botId === target.id || d.botName === target.name,
-          );
+          const entry =
+            seg.dispatches.find((d) => spaceActorId(d) === target.id) ??
+            seg.dispatches.find((d) => d.botId === target.id);
           if (entry) {
             task = entry.task;
             state = dispatchRunState(entry.runId);
@@ -1689,7 +1749,7 @@ const dispatchOriginByRunId = computed(() => {
         if (d.runId) map.set(d.runId, it.id);
       }
     }
-    lastRunByBotName.set(it.botName, it.id);
+    lastRunByBotName.set(spaceActorName(it), it.id);
   }
   return map;
 });
@@ -1770,7 +1830,7 @@ function splitMentionParts(text: string, mentions?: SpaceMention[]): MentionPart
   if (!text) return [];
   const names = (mentions ?? [])
     .filter((m) => m.botName)
-    .map((m) => ({ botId: m.botId, name: m.botName }))
+    .map((m) => ({ botId: spaceActorId(m), name: m.botName }))
     .sort((a, b) => b.name.length - a.name.length);
   if (names.length === 0) return [{ text }];
   const out: MentionPart[] = [];
@@ -1917,7 +1977,7 @@ async function copyDiagnostics() {
   lines.push("## 成员实时状态");
   for (const m of membersLive.value) {
     lines.push(
-      `- @${m.botName} (${m.botId}) agent=${m.agentId} status=${m.status}` +
+      `- @${spaceActorName(m)} (${spaceActorId(m)}) agent=${m.agentId} status=${m.status}` +
         `${m.pending ? ` pending=${m.pending}` : ""}` +
         `${m.queued ? ` queued=${m.queued}` : ""}` +
         `${m.activeRunId ? ` activeRun=${m.activeRunId}` : ""}` +
@@ -1929,7 +1989,7 @@ async function copyDiagnostics() {
   const open = items.value.filter((it): it is Extract<SpaceItem, { kind: "bot_run" }> => it.kind === "bot_run" && !it.end);
   if (open.length === 0) lines.push("- （无）");
   for (const r of open) {
-    lines.push(`- ${r.botName} run=${r.id} src=${r.source ?? "-"} 开始=${hm(r.startedAt)} 工具=${toolCallCount(r)}步`);
+    lines.push(`- ${spaceActorName(r)} run=${r.id} src=${r.source ?? "-"} 开始=${hm(r.startedAt)} 工具=${toolCallCount(r)}步`);
   }
   lines.push("");
   lines.push("## 最近消息轨迹（新→旧）");
@@ -1940,7 +2000,7 @@ async function copyDiagnostics() {
       const end = it.end
         ? `end=${it.end.stopReason}${it.end.error ? `(${it.end.error.slice(0, 80)})` : ""} @${hm(it.end.t)}`
         : "end=（未结束）";
-      lines.push(`[${hm(it.startedAt)}] ${it.botName}: ${end} · 回复=${spaceBotAnswerText(it).length}字 · 工具=${toolCallCount(it)}步`);
+      lines.push(`[${hm(it.startedAt)}] ${spaceActorName(it)}: ${end} · 回复=${spaceBotAnswerText(it).length}字 · 工具=${toolCallCount(it)}步`);
     } else {
       lines.push(`[${hm(it.t)}] 通知(${it.level}): ${it.text.slice(0, 120)}`);
     }
@@ -2081,8 +2141,8 @@ async function confirmDelete() {
         >
           <Tooltip
             v-for="m in membersLive"
-            :key="m.botId"
-            :title="`${m.botName}${m.isLead ? '（超管）' : ''}${m.agentName || m.agentId ? ` · ${m.agentName || m.agentId}` : ''}`"
+            :key="spaceActorId(m)"
+            :title="`${spaceActorName(m)}${m.isLead ? '（超管）' : ''}${m.agentName || m.agentId ? ` · ${m.agentName || m.agentId}` : ''}`"
             :mouse-enter-delay="0.3"
           >
             <button
@@ -2101,7 +2161,7 @@ async function confirmDelete() {
                 />
                 <span v-if="memberStripStatus(m).running" class="xc-live-dot xc-live-dot-sm" aria-label="执行中" />
               </span>
-              <span class="text-[12px]" :class="memberStripStatus(m).running ? 'text-ink fw-540' : 'text-ink-2'">{{ m.botName }}</span>
+              <span class="text-[12px]" :class="memberStripStatus(m).running ? 'text-ink fw-540' : 'text-ink-2'">{{ spaceActorName(m) }}</span>
               <span
                 class="text-[11px] font-mono"
                 :class="
@@ -2258,7 +2318,7 @@ async function confirmDelete() {
                 </div>
                 <div class="flex-1 min-w-0 max-w-[680px] flex flex-col gap-2.5">
                   <div class="flex items-center gap-2 h-8">
-                    <span v-if="entry.summary.botName" class="text-[12.5px] fw-560 text-ink-3">{{ entry.summary.botName }}</span>
+                    <span v-if="entry.summary.botName" class="text-[12.5px] fw-560 text-ink-3">{{ spaceActorName(entry.summary) }}</span>
                     <span v-else class="xc-skel-bar h-[13px] w-[76px] rounded-[5px]" />
                     <span v-if="entry.summary.t" class="text-[11px] font-mono text-ink-3/70">{{ timeOnlyText(entry.summary.t) }}</span>
                   </div>
@@ -2419,7 +2479,7 @@ async function confirmDelete() {
 
                   <template #header>
                     <div class="flex items-center gap-1.5 flex-wrap min-h-8 leading-none">
-                      <span class="text-[12.5px] fw-580 text-ink-2">{{ item.botName }}</span>
+                      <span class="text-[12.5px] fw-580 text-ink-2">{{ spaceActorName(item) }}</span>
                       <span
                         v-if="item.isLead"
                         class="inline-flex items-center gap-0.5 px-1.5 h-[16px] rounded-[4px] bg-warn-soft text-warn text-[10px] fw-600"
@@ -2453,9 +2513,9 @@ async function confirmDelete() {
                         <span>执行中</span>
                         <SpaceStopButton
                           variant="inline"
-                          :label="isMemberCancelling(item.botId) ? '强制停止' : '停止'"
-                          :cancelling="isMemberCancelling(item.botId)"
-                          @stop="onStopBot(item.botId, item.botName)"
+                          :label="isMemberCancelling(spaceActorId(item)) ? '强制停止' : '停止'"
+                          :cancelling="isMemberCancelling(spaceActorId(item))"
+                          @stop="onStopBot(spaceActorId(item), spaceActorName(item))"
                         />
                       </span>
                     </div>
@@ -2613,7 +2673,7 @@ async function confirmDelete() {
                           type="button"
                           class="inline-flex items-center gap-[6px] max-w-full py-[3px] pr-2 pl-[6px] -ml-[6px] rounded-[8px] border-0 bg-transparent text-[12.5px] font-medium leading-[20px] text-ink-2 cursor-pointer transition-colors duration-140 ease-xc hover:bg-hover hover:text-ink"
                           title="点击查看执行过程"
-                          @click="openSpaceBotInspect(item.botId)"
+                          @click="openSpaceBotInspect(spaceActorId(item))"
                         >
                           <span class="shimmer-text">{{ waitingPhrase }}</span>
                           <svg
@@ -2760,7 +2820,7 @@ async function confirmDelete() {
               <template v-else-if="kind === 'queue' && queuedTasks.length">
                 <span class="w-[6px] h-[6px] rounded-full flex-none bg-ink-solid opacity-70" />
                 <span class="fw-560 text-ink flex-none">排队中 ({{ queuedTasks.length }})</span>
-                <span class="flex-1 min-w-0 text-left text-ink-2 truncate">@{{ queuedTasks[0].botName }} · {{ queuedTasks[0].preview }}</span>
+                <span class="flex-1 min-w-0 text-left text-ink-2 truncate">@{{ spaceActorName(queuedTasks[0]) }} · {{ queuedTasks[0].preview }}</span>
                 <span class="text-[11px] text-ink-3 flex-none px-[6px] py-[1px] rounded-[5px] bg-hover transition-colors duration-140 group-hover/peek:text-ink group-hover/peek:bg-active">切换</span>
               </template>
               <template v-else-if="kind === 'files' && attachedFiles.length">
@@ -2802,7 +2862,7 @@ async function confirmDelete() {
                 >
                   <div class="flex items-center gap-[6px] min-w-0">
                     <span class="inline-flex items-center gap-1 h-[19px] pl-[3px] pr-[6px] rounded-[6px] bg-surface-strong/80 border border-solid border-line text-[11px] fw-560 text-ink flex-none">
-                      <BotAvatar :avatar="botAvatarOf(currentPerm.botId)" :name="currentPerm.botName" :size="14" state="notifying" :halo="false" />
+                      <BotAvatar :avatar="botAvatarOf(currentPerm.botId)" :name="currentPerm.avatarName" :size="14" state="notifying" :halo="false" />
                       <span>{{ currentPerm.botName }}</span>
                     </span>
                     <span class="text-[13px] fw-580 text-ink truncate">{{ currentPerm.title }}</span>
@@ -2917,7 +2977,11 @@ async function confirmDelete() {
                     @change="(e) => toggleDispatchEntry(currentDispatch.id, entry.runId, Boolean(e.target.checked))"
                   />
                   <BotAvatar :avatar="botAvatarOf(entry.botId)" :name="entry.botName" :size="18" :halo="false" />
-                  <span class="text-[12px] fw-580 text-ink flex-none">@{{ entry.botName }}</span>
+                  <span class="text-[12px] fw-580 text-ink flex-none">@{{ spaceActorName(entry) }}</span>
+                  <span
+                    v-if="entry.strategy && entry.strategy !== 'queue'"
+                    class="text-[10.5px] leading-[16px] px-1.5 rounded-[4px] bg-hover text-ink-3 flex-none"
+                  >{{ SEND_STRATEGIES[entry.strategy].label }}</span>
                   <span class="text-[12px] text-ink-2 truncate min-w-0 flex-1" :title="entry.task">{{ entry.task }}</span>
                 </label>
               </div>
@@ -2928,12 +2992,12 @@ async function confirmDelete() {
               <div class="w-full flex flex-col gap-1 max-h-[124px] overflow-y-auto">
                 <div
                   v-for="(qt, qi) in queuedTasks"
-                  :key="`${qt.botId}:${qt.runId}`"
+                  :key="`${spaceActorId(qt)}:${qt.runId}`"
                   class="flex items-center gap-2 min-h-[28px] py-[2px] pl-[6px] pr-1 rounded-[7px] transition-colors duration-140 ease-xc hover:bg-hover"
                 >
                   <span class="w-[17px] h-[17px] rounded-[5px] bg-hover border border-solid border-line text-ink-3 text-[10.5px] inline-grid place-items-center flex-none font-mono">{{ qi + 1 }}</span>
                   <BotAvatar :avatar="botAvatarOf(qt.botId)" :name="qt.botName" :size="16" :halo="false" />
-                  <span class="text-[12px] fw-560 text-ink flex-none">@{{ qt.botName }}</span>
+                  <span class="text-[12px] fw-560 text-ink flex-none">@{{ spaceActorName(qt) }}</span>
                   <span class="text-[10.5px] leading-[16px] px-1.5 rounded-[4px] bg-hover text-ink-3 flex-none">
                     {{ queueSourceLabel(qt.source, qt.dispatchedBy) }}
                   </span>
@@ -2944,7 +3008,7 @@ async function confirmDelete() {
                         type="button"
                         class="w-[22px] h-[22px] border-0 p-0 rounded-[6px] bg-transparent text-ink-2 inline-grid place-items-center cursor-pointer transition-colors duration-140 hover:bg-ink-solid hover:text-ink-inv"
                         aria-label="置顶"
-                        @click.stop="onSteerQueued(qt.botId, qt.runId)"
+                        @click.stop="onSteerQueued(spaceActorId(qt), qt.runId)"
                       >
                         <Icon icon="lucide:arrow-up-to-line" :width="12.5" :height="12.5" />
                       </button>
@@ -2954,9 +3018,20 @@ async function confirmDelete() {
                         type="button"
                         class="w-[22px] h-[22px] border-0 p-0 rounded-[6px] bg-transparent text-ink-2 inline-grid place-items-center cursor-pointer transition-colors duration-140 hover:bg-ink-solid hover:text-ink-inv"
                         aria-label="立即打断执行"
-                        @click.stop="onInterruptQueued(qt.botId, qt.runId)"
+                        @click.stop="onInterruptQueued(spaceActorId(qt), qt.runId)"
                       >
                         <Icon icon="lucide:zap" :width="12.5" :height="12.5" />
+                      </button>
+                    </Tooltip>
+                    <!-- The Leader is always a single instance -->
+                    <Tooltip v-if="qt.botId !== leadMember?.botId" title="新开并行：转到该成员的新实例，立即执行此项" :mouse-enter-delay="0.25">
+                      <button
+                        type="button"
+                        class="w-[22px] h-[22px] border-0 p-0 rounded-[6px] bg-transparent text-ink-2 inline-grid place-items-center cursor-pointer transition-colors duration-140 hover:bg-ink-solid hover:text-ink-inv"
+                        aria-label="新开并行执行"
+                        @click.stop="onSpawnQueued(spaceActorId(qt), qt.runId)"
+                      >
+                        <Icon icon="lucide:git-branch-plus" :width="12.5" :height="12.5" />
                       </button>
                     </Tooltip>
                     <Tooltip title="取消此排队任务" :mouse-enter-delay="0.25">
@@ -2964,7 +3039,7 @@ async function confirmDelete() {
                         type="button"
                         class="w-[22px] h-[22px] border-0 p-0 rounded-[6px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors duration-140 hover:bg-err-soft hover:text-err"
                         aria-label="取消"
-                        @click.stop="onCancelQueued(qt.botId, qt.runId)"
+                        @click.stop="onCancelQueued(spaceActorId(qt), qt.runId)"
                       >
                         <Icon icon="lucide:x" :width="12.5" :height="12.5" />
                       </button>
@@ -3061,13 +3136,13 @@ async function confirmDelete() {
                           type="button"
                           class="h-full border-0 bg-transparent text-inherit inline-flex items-center justify-center gap-1.5 cursor-pointer text-[12px] fw-560 transition-opacity duration-140 hover:not-disabled:opacity-85 disabled:cursor-not-allowed"
                           :class="hasActiveWork && hasDraftContent ? 'pl-3 pr-2' : 'w-[30px] p-0'"
-                          :aria-label="hasActiveWork && hasDraftContent ? (sendStrategy === 'interrupt' ? '打断目标并发送' : '排队发送') : '发送'"
+                          :aria-label="hasActiveWork && hasDraftContent ? SEND_STRATEGIES[sendStrategy].action : '发送'"
                           :disabled="!hasDraftContent || interrupting"
                           @click="onSendClick"
                         >
                           <template v-if="hasActiveWork && hasDraftContent">
-                            <Icon :icon="sendStrategy === 'interrupt' ? 'lucide:zap' : 'lucide:list-plus'" :width="13" :height="13" class="flex-none" />
-                            <span>{{ interrupting ? "打断中…" : sendStrategy === "interrupt" ? "打断目标" : "排队" }}</span>
+                            <Icon :icon="SEND_STRATEGIES[sendStrategy].icon" :width="13" :height="13" class="flex-none" />
+                            <span>{{ interrupting ? "打断中…" : SEND_STRATEGIES[sendStrategy].label }}</span>
                           </template>
                           <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="w-[14px] h-[14px]">
                             <line x1="12" y1="19" x2="12" y2="5" />

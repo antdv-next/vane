@@ -192,6 +192,8 @@ export const api = {
     call<void>("SteerSpaceQueuedTask", id, sessionId, botId, runId),
   interruptSpaceQueuedTask: (id: string, sessionId: string, botId: string, runId: string) =>
     call<void>("InterruptSpaceQueuedTask", id, sessionId, botId, runId),
+  spawnSpaceQueuedTask: (id: string, sessionId: string, workerId: string, runId: string) =>
+    call<void>("SpawnSpaceQueuedTask", id, sessionId, workerId, runId),
   resumeSpaceRuntime: (id: string, sessionId: string) =>
     call<number>("ResumeSpaceRuntime", id, sessionId),
   spaceWorktrees: (id: string, sessionId: string) =>

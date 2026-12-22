@@ -15,6 +15,8 @@ const (
 	spaceSweeperInterval        = 15 * time.Second
 )
 
+// BotID fields below hold instance ids (see splitSpaceWorkerID), which equal the
+// bot id for a member's main instance.
 type persistedSpaceInvoke struct {
 	SpaceID           string  `json:"spaceId"`
 	SessionID         string  `json:"sessionId"`
@@ -29,6 +31,7 @@ type persistedSpaceInvoke struct {
 	DispatchedBy      string  `json:"dispatchedBy,omitempty"`
 	TriggerSeq        int64   `json:"triggerSeq,omitempty"`
 	ExpectedCancelGen int     `json:"expectedCancelGen"`
+	Handoff           string  `json:"handoff,omitempty"`
 }
 
 type persistedDispatchResult struct {
@@ -92,6 +95,9 @@ type SpaceRuntimeSnapshot struct {
 	PendingHandoffs   []persistedSpaceHandoff           `json:"pendingHandoffs,omitempty"`
 	RunLeases         map[string]SpaceRunLease          `json:"runLeases,omitempty"`
 	Claims            []SpaceResourceClaim              `json:"claims,omitempty"`
+	// WorkerSlots is the highest parallel-instance slot handed out per bot, so a
+	// slot is never reused within a session.
+	WorkerSlots map[string]int `json:"workerSlots,omitempty"`
 }
 
 func (s *spaceStore) runtimePath(spaceID, sessionID string) string {
@@ -106,7 +112,8 @@ func (snap *SpaceRuntimeSnapshot) isEmpty() bool {
 		len(snap.Queues) == 0 &&
 		len(snap.PendingHandoffs) == 0 &&
 		len(snap.RunLeases) == 0 &&
-		len(snap.Claims) == 0
+		len(snap.Claims) == 0 &&
+		len(snap.WorkerSlots) == 0
 }
 
 func (h *Host) snapshotSpaceRuntimeLocked(rt *spaceRuntime) SpaceRuntimeSnapshot {
@@ -119,6 +126,12 @@ func (h *Host) snapshotSpaceRuntimeLocked(rt *spaceRuntime) SpaceRuntimeSnapshot
 		snap.ChainWakes = make(map[string]int, len(rt.chainWakes))
 		for k, v := range rt.chainWakes {
 			snap.ChainWakes[k] = v
+		}
+	}
+	if len(rt.workerSlots) > 0 {
+		snap.WorkerSlots = make(map[string]int, len(rt.workerSlots))
+		for k, v := range rt.workerSlots {
+			snap.WorkerSlots[k] = v
 		}
 	}
 	if len(rt.pendingDispatches) > 0 {
@@ -205,6 +218,7 @@ func (h *Host) snapshotSpaceRuntimeLocked(rt *spaceRuntime) SpaceRuntimeSnapshot
 					DispatchedBy:      inv.dispatchedBy,
 					TriggerSeq:        inv.triggerSeq,
 					ExpectedCancelGen: inv.expectedCancelGen,
+					Handoff:           inv.handoff,
 				})
 			}
 			if len(items) > 0 {
@@ -363,6 +377,11 @@ func (h *Host) restoreSpaceRuntime(spaceID, sessionID string) {
 			rt.chainWakes[k] = v
 		}
 	}
+	for k, v := range snap.WorkerSlots {
+		if v > rt.workerSlots[k] {
+			rt.workerSlots[k] = v
+		}
+	}
 	for _, p := range snap.PendingDispatches {
 		if p.ID == "" || p.CancelGen != rt.cancelGen {
 			continue
@@ -439,6 +458,7 @@ func (h *Host) restoreSpaceRuntime(spaceID, sessionID string) {
 				dispatchedBy:      it.DispatchedBy,
 				triggerSeq:        it.TriggerSeq,
 				expectedCancelGen: it.ExpectedCancelGen,
+				handoff:           it.Handoff,
 			})
 		}
 	}
@@ -528,7 +548,8 @@ func (h *Host) registerSpaceRunLeaseLocked(rt *spaceRuntime, run *spaceRun) {
 	ts := now()
 	rt.leases[run.botID] = &SpaceRunLease{
 		RunID:       run.runID,
-		BotID:       run.botID,
+		BotID:       spaceRoleID(run.botID),
+		WorkerID:    spaceWorkerField(run.botID),
 		BotName:     run.botName,
 		BootID:      h.bootID,
 		BatchID:     run.batchID,
