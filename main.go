@@ -17,9 +17,11 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/png"
 	"io/fs"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -48,6 +50,78 @@ var packageJSON []byte
 
 //go:embed resources/icon.png
 var trayIconPNG []byte
+
+// parseHexColor parses a 6-digit "#rrggbb" hex string into RGB bytes.
+func parseHexColor(s string) (r, g, b uint8, ok bool) {
+	s = strings.TrimPrefix(strings.TrimSpace(s), "#")
+	if len(s) != 6 {
+		return 0, 0, 0, false
+	}
+	raw, err := hex.DecodeString(s)
+	if err != nil || len(raw) != 3 {
+		return 0, 0, 0, false
+	}
+	return raw[0], raw[1], raw[2], true
+}
+
+// tintAppIconPNG recolors the white Vane mark inside the embedded app icon PNG
+// while leaving the dark obsidian squircle tile, outer rim, and transparency intact.
+// An empty or "#ffffff" hex color returns src unchanged.
+func tintAppIconPNG(src []byte, hexColor string) []byte {
+	c := strings.ToLower(strings.TrimSpace(hexColor))
+	if c == "" || c == "#ffffff" {
+		return src
+	}
+	tr, tg, tb, ok := parseHexColor(c)
+	if !ok {
+		return src
+	}
+	img, err := png.Decode(bytes.NewReader(src))
+	if err != nil {
+		return src
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
+	draw.Draw(dst, dst.Bounds(), img, b.Min, draw.Src)
+
+	// The Vane mark sits strictly inside [190..835] x [280..760] on the 1024px icon,
+	// well clear of the outer squircle glass rim, so every bright pixel inside this
+	// box is an anti-aliased blend from #111215 to #ffffff.
+	x0 := w * 190 / 1024
+	x1 := w * 835 / 1024
+	y0 := h * 280 / 1024
+	y1 := h * 760 / 1024
+	const (
+		baseR = 17.0
+		baseG = 18.0
+		baseB = 21.0
+	)
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			off := dst.PixOffset(x, y)
+			r, g, bl, a := dst.Pix[off], dst.Pix[off+1], dst.Pix[off+2], dst.Pix[off+3]
+			if a != 255 || (r <= 17 && g <= 18 && bl <= 21) {
+				continue
+			}
+			t := ((float64(r)-baseR)/(255.0-baseR) + (float64(g)-baseG)/(255.0-baseG) + (float64(bl)-baseB)/(255.0-baseB)) / 3.0
+			if t <= 0 {
+				continue
+			}
+			if t > 1 {
+				t = 1
+			}
+			dst.Pix[off] = uint8(math.Round(baseR + t*(float64(tr)-baseR)))
+			dst.Pix[off+1] = uint8(math.Round(baseG + t*(float64(tg)-baseG)))
+			dst.Pix[off+2] = uint8(math.Round(baseB + t*(float64(tb)-baseB)))
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, dst); err != nil {
+		return src
+	}
+	return buf.Bytes()
+}
 
 // resizeTrayIconPNG downsamples the embedded app icon to a square PNG suitable
 // for system trays (Windows rejects PNGs > 256px; mygo recommends 32x32).
@@ -176,6 +250,42 @@ func desktop() {
 	var editorWin *mygo.Window
 	var editorAlwaysOnTop bool
 	var h *host.Host
+	var iconMu sync.Mutex
+	var appliedLogoColor string
+	var currentAppIcon = trayIconPNG
+	var currentTrayIcon = resizeTrayIconPNG(trayIconPNG, 32)
+	applyDesktopAppIcon := func(logoColor string, force bool) {
+		iconMu.Lock()
+		if !force && logoColor == appliedLogoColor {
+			iconMu.Unlock()
+			return
+		}
+		appliedLogoColor = logoColor
+		appPNG := tintAppIconPNG(trayIconPNG, logoColor)
+		trayPNG := resizeTrayIconPNG(appPNG, 32)
+		currentAppIcon = appPNG
+		currentTrayIcon = trayPNG
+		iconMu.Unlock()
+		mygo.RunOnMain(func() {
+			if runtime.GOOS == "darwin" {
+				_ = mygo.App.Dock.SetIcon(appPNG)
+			}
+			if win != nil && !win.IsDestroyed() {
+				_ = win.SetIcon(appPNG)
+			}
+			if editorWin != nil && !editorWin.IsDestroyed() {
+				_ = editorWin.SetIcon(appPNG)
+			}
+			if tray != nil {
+				_ = tray.SetIcon(trayPNG, false)
+			}
+		})
+	}
+	getCurrentIcons := func() (appPNG, trayPNG []byte, custom bool) {
+		iconMu.Lock()
+		defer iconMu.Unlock()
+		return currentAppIcon, currentTrayIcon, appliedLogoColor != ""
+	}
 	var closeHostOnce sync.Once
 	closeHost := func() {
 		closeHostOnce.Do(func() {
@@ -213,6 +323,9 @@ func desktop() {
 			}
 			ew := mygo.NewWindow(opts)
 			editorWin = ew
+			if appPNG, _, custom := getCurrentIcons(); custom && len(appPNG) > 0 {
+				_ = ew.SetIcon(appPNG)
+			}
 			ew.OnClosed(func() {
 				if editorWin == ew {
 					editorWin = nil
@@ -267,6 +380,9 @@ func desktop() {
 			}
 			w := mygo.NewWindow(opts)
 			win = w
+			if appPNG, _, custom := getCurrentIcons(); custom && len(appPNG) > 0 {
+				_ = w.SetIcon(appPNG)
+			}
 			mainWinOpen.Store(true)
 			w.OnClosed(func() {
 				if win == w {
@@ -305,11 +421,16 @@ func desktop() {
 
 	var err error
 	h, err = host.New(host.Options{
-		DataDir:              data,
-		CacheDir:             cache,
-		Version:              appVersion(),
-		Mode:                 "desktop",
-		Push:                 func(p host.Push) { PushEvent.Broadcast(p) },
+		DataDir:  data,
+		CacheDir: cache,
+		Version:  appVersion(),
+		Mode:     "desktop",
+		Push: func(p host.Push) {
+			if p.Kind == "settings" && p.Settings != nil {
+				applyDesktopAppIcon(p.Settings.LogoColor, false)
+			}
+			PushEvent.Broadcast(p)
+		},
 		OpenEditorWindow:     openEditorWindow,
 		CloseEditorWindow:    closeEditorWindow,
 		FocusMainWindow:      focusMainWindow,
@@ -398,10 +519,15 @@ func desktop() {
 	})
 
 	mygo.App.WhenReady(func() {
+		initialLogoColor := h.Settings().LogoColor
+		if initialLogoColor != "" {
+			applyDesktopAppIcon(initialLogoColor, true)
+		}
 		_ = focusMainWindow()
+		_, trayPNG, _ := getCurrentIcons()
 		if t, err := mygo.NewTray(mygo.TrayOptions{
 			ID:      "vane",
-			Icon:    resizeTrayIconPNG(trayIconPNG, 32),
+			Icon:    trayPNG,
 			ToolTip: "Vane",
 			Menu: mygo.NewMenu([]*mygo.MenuItem{
 				{Label: "显示主窗口", Click: func(*mygo.MenuItem, *mygo.Window) { _ = focusMainWindow() }},

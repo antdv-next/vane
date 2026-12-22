@@ -16,6 +16,7 @@ import { Icon } from "@iconify/vue";
 import { Checkbox, Dropdown, Image, Modal, Tooltip, message } from "antdv-next";
 import { computed, h, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
 import { api, inApp, spaceArtifactUrl } from "../api";
+import { bindAttachmentFile } from "../attachmentPreview";
 import { createSpaceMarkdownConfig } from "../markdown";
 import { sendKeyShortcutLabel, senderSubmitTypeFor, shouldCustomSubmitOnKeydown } from "../sendKey";
 import {
@@ -63,6 +64,7 @@ import {
 } from "../transcript";
 import type { Block, PermissionOption, SpaceIndexItem, SpaceMemberLive, SpaceMention } from "../types";
 import { useDelayedFlag } from "../useDelayedFlag";
+import AttachmentDeck from "./AttachmentDeck.vue";
 import BotAvatar from "./BotAvatar.vue";
 import ProjectDialog from "./ProjectDialog.vue";
 import PlanCard from "./PlanCard.vue";
@@ -1091,21 +1093,25 @@ async function addFiles(fileList: FileList | File[] | null) {
       }).catch(() => "");
       const comma = dataUrl.indexOf(",");
       if (comma > 0) {
-        added.push({
+        const block: Block = {
           type: "image",
           mimeType: file.type,
           data: dataUrl.slice(comma + 1),
           uri: `file://${file.name}`,
-        });
+        };
+        bindAttachmentFile(block, file);
+        added.push(block);
       }
     } else {
-      added.push({
+      const block: Block = {
         type: "resource_link",
         uri: `file://${file.name}`,
         name: file.name,
         mimeType: file.type,
         size: file.size,
-      });
+      };
+      bindAttachmentFile(block, file);
+      added.push(block);
     }
   }
   if (added.length > 0) {
@@ -2919,64 +2925,12 @@ async function confirmDelete() {
             </div>
 
             <!-- Active Front Card: Attached Files / Images Tray -->
-            <div v-else-if="effectiveDeck === 'files' && attachedFiles.length > 0" class="flex items-center gap-[14px] px-4 py-3 bg-transparent">
-              <div
-                class="xc-mini-cards-group flex items-center gap-[10px]"
-                :class="{ 'is-stacked': attachedFiles.length > 1 }"
-                :style="attachedFiles.length > 1 ? { '--fan-count': Math.min(attachedFiles.length, 4) } : undefined"
-              >
-                <div
-                  v-for="(a, idx) in attachedFiles.slice(0, 4)"
-                  :key="idx"
-                  class="xc-mini-card group/card w-[68px] h-[68px] p-0 rounded-[12px] border border-solid border-line-strong bg-surface-strong shadow-card flex flex-col items-center justify-center gap-1 relative cursor-pointer select-none flex-none"
-                >
-                  <button
-                    type="button"
-                    class="absolute -top-[6px] -right-[6px] z-6 w-[18px] h-[18px] rounded-full bg-ink-solid text-ink-inv text-[12px] leading-none flex items-center justify-center border-0 cursor-pointer opacity-0 scale-85 transition-all duration-140 group-hover/card:opacity-100 group-hover/card:scale-100"
-                    aria-label="移除"
-                    @click.stop="attachedFiles.splice(idx, 1)"
-                  >
-                    ×
-                  </button>
-                  <img
-                    v-if="a.type === 'image'"
-                    :src="`data:${a.mimeType};base64,${a.data}`"
-                    alt="附件图片"
-                    class="w-full h-full object-cover rounded-[11px] block"
-                  />
-                  <template v-else>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="w-[18px] h-[18px] text-ink-2 flex-none">
-                      <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
-                      <polyline points="14 2 14 8 20 8" />
-                    </svg>
-                    <span class="text-[10px] text-ink-2 max-w-[56px] truncate">{{ a.type === 'resource_link' ? a.name : '附件' }}</span>
-                  </template>
-                  <span
-                    v-if="idx === 0 && attachedFiles.length > 4"
-                    class="absolute bottom-1 right-1 text-[10px] leading-[15px] px-[5px] rounded-full bg-ink-solid text-ink-inv font-semibold font-mono"
-                  >
-                    +{{ attachedFiles.length - 4 }}
-                  </span>
-                </div>
-              </div>
-
-              <Tooltip title="继续添加图片或文件" :mouse-enter-delay="0.3">
-                <button
-                  type="button"
-                  class="w-[68px] h-[68px] rounded-[12px] border-[1.5px] border-dashed border-line-strong bg-transparent flex items-center justify-center text-ink-3 cursor-pointer flex-none transition-all duration-160 ease-xc hover:border-ink-solid hover:bg-surface hover:text-ink active:scale-[0.96]"
-                  aria-label="添加附件"
-                  @click="openFilePicker"
-                >
-                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M16 5h6" />
-                    <path d="M19 2v6" />
-                    <path d="M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5" />
-                    <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
-                    <circle cx="9" cy="9" r="2" />
-                  </svg>
-                </button>
-              </Tooltip>
-            </div>
+            <AttachmentDeck
+              v-else-if="effectiveDeck === 'files' && attachedFiles.length > 0"
+              :blocks="attachedFiles"
+              @remove="(idx) => attachedFiles.splice(idx, 1)"
+              @add="openFilePicker"
+            />
 
             <!-- Layer 2: Main Sender Card -->
             <div

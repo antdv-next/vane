@@ -2733,7 +2733,7 @@ watch(
         @scroll="onChatListScroll"
         @transitionend="scheduleStuckRefresh"
       >
-        <template v-if="isProjectMode && items.length">
+        <template v-if="isProjectMode">
           <div
             class="xc-sec-head is-projects is-sticky"
             :class="{ 'is-acts-open': projectViewOpen }"
@@ -2821,7 +2821,7 @@ watch(
                 </div>
               </template>
             </template>
-            <div v-else class="xc-sec-empty">还没有关联目录的对话</div>
+            <div v-else-if="items.length" class="xc-sec-empty">还没有关联目录的对话</div>
           </template>
 
           <div class="xc-sec-divider" aria-hidden="true" />
@@ -2865,8 +2865,16 @@ watch(
                 :class="{ 'is-selecting': selecting }"
                 @active-change="onConvActiveChange"
               />
-              <div v-else class="xc-sec-empty">没有未关联工作目录的对话</div>
+              <div v-else-if="items.length" class="xc-sec-empty">没有未关联工作目录的对话</div>
             </div>
+          </div>
+
+          <div
+            v-if="!items.length"
+            class="flex-1 flex flex-col items-center justify-center gap-2 py-10 px-[14px] text-center"
+          >
+            <Empty :image="Empty.PRESENTED_IMAGE_SIMPLE" :description="false" class="xc-conv-empty" />
+            <div class="text-[12.5px] text-ink-3">还没有对话记录</div>
           </div>
         </template>
 

@@ -947,6 +947,7 @@ func normalizeLoadedSettings(s Settings) Settings {
 	if s.ThemeBackground == "" {
 		s.ThemeBackground = "acrylic"
 	}
+	s.LogoColor = normalizeLogoColor(s.LogoColor)
 	if s.FileViewerMode != "floating" {
 		s.FileViewerMode = "docked"
 	}
@@ -982,6 +983,21 @@ func readSettingsFile(dir string) (Settings, bool, error) {
 		return Settings{}, false, fmt.Errorf("解析 settings.json 失败：%w", err)
 	}
 	return normalizeLoadedSettings(s), true, nil
+}
+
+func normalizeLogoColor(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "#ffffff":
+		return ""
+	case "#60a5fa":
+		return "#60a5fa"
+	case "#34d399":
+		return "#34d399"
+	case "#fb7185":
+		return "#fb7185"
+	default:
+		return ""
+	}
 }
 
 func stripOuterQuotes(s string) string {

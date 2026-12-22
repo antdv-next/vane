@@ -10,6 +10,7 @@ type Event = map[string]any
 type Settings struct {
 	Theme           string                   `json:"theme"`                     // system | light | dark
 	ThemeBackground string                   `json:"themeBackground,omitempty"` // acrylic | solid
+	LogoColor       string                   `json:"logoColor,omitempty"`       // "" (default white) | #60a5fa | #34d399 | #fb7185
 	FileViewerMode  string                   `json:"fileViewerMode,omitempty"`  // docked | floating
 	ChatWidth       int                      `json:"chatWidth,omitempty"`       // message column max width in px; 0 = default
 	SendKey         string                   `json:"sendKey"`                   // enter | modEnter | cmdEnter
