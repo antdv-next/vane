@@ -461,6 +461,20 @@ await property("Bugfix d2baef0/20f80b0: sidecar config confirmation, error bound
     10,
   );
   assert.ok(Array.isArray(applied), "applied config switch was not credited");
+
+  // Qoder-style stale setConfig response: old model value must trigger a retry,
+  // while a response that reflects the request (or an omitted list) must not.
+  const staleOptions = [
+    { id: "model", category: "model", currentValue: "old-model" },
+    { id: "mode", category: "mode", currentValue: "default" },
+  ];
+  assert.equal(sidecar.isStaleConfigResponse(staleOptions, "model", "new-model", "old-model"), true);
+  assert.equal(
+    sidecar.isStaleConfigResponse([{ id: "model", currentValue: "new-model" }], "model", "new-model", "old-model"),
+    false,
+  );
+  assert.equal(sidecar.isStaleConfigResponse([], "model", "new-model", "old-model"), false);
+  assert.equal(sidecar.isStaleConfigResponse(staleOptions, "model", "old-model", "old-model"), false);
 });
 
 // ---------------------------------------------------------------------------

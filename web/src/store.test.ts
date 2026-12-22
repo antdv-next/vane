@@ -71,6 +71,7 @@ function detail(id: string, sid = `${id}-session`): SpaceDetail {
   return { space: { id, name: id, memberBotIds: [], sessions: [session], activeSessionId: sid, createdAt: 0, updatedAt: 0, status: "idle" }, session, sessions: [session], members: [], storageState: "v2", latestSeq: 0, hasMore: false, nextBeforeSeq: 0 };
 }
 const option = (): ConfigOption => ({ id: "model", name: "Model", category: "model", type: "select", currentValue: "default", options: ["default", "local", "fixed", "explicit", "updated"].map((value) => ({ value, name: value })) });
+const thoughtOption = (): ConfigOption => ({ id: "thought_level", name: "Thought", category: "thought_level", type: "select", currentValue: "low", options: ["low", "medium", "high"].map((value) => ({ value, name: value })) });
 const pref = (value: string): ChatModelPref => ({ configId: "model", value });
 const storage = new Map<string, string>();
 let mod: typeof import("./store");
@@ -552,6 +553,39 @@ describe("new Chat model defaults", () => {
     vm.onPickModel("model", "local");
     await nextTick();
     expect(vm.chosenModel.value).toBe("local");
+  });
+
+  it("keeps thinking effort preferences and NewChat picks isolated per agent", async () => {
+    mod.setChatPreferredEffort("agent", "high");
+    mod.setChatPreferredEffort("other", "low");
+    expect(mod.getChatPreferredEffort("agent")).toBe("high");
+    expect(mod.getChatPreferredEffort("other")).toBe("low");
+    expect(mod.getChatPreferredEffort("missing")).toBe("");
+
+    const { default: NewChat } = await import("./components/NewChat.vue");
+    const vm = mountSetup<{
+      selected: string;
+      chosenThought: { configId: string; value: string } | null;
+      onPickThought: (id: string, value: string) => void;
+    }>(NewChat);
+    await nextTick();
+    vm.onPickThought("thought_level", "high");
+    expect(vm.chosenThought?.value).toBe("high");
+    vm.selected = "other";
+    expect(vm.chosenThought).toBeNull();
+  });
+
+  it("applies NewChat effort defaults only from the selected agent", async () => {
+    mocks.api.connect.mockResolvedValueOnce({ ...live("ready"), configOptions: [option(), thoughtOption()] });
+    mod.setChatPreferredEffort("other", "low");
+    await mod.start("agent", "/project", [{ type: "text", text: "hello" }]);
+    expect(mocks.api.setConfig).not.toHaveBeenCalledWith("chat", "thought_level", expect.anything());
+
+    mocks.api.connect.mockResolvedValueOnce({ ...live("ready"), configOptions: [option(), thoughtOption()] });
+    mocks.api.create.mockResolvedValueOnce(meta("chat2"));
+    mod.setChatPreferredEffort("agent", "high");
+    await mod.start("agent", "/project", [{ type: "text", text: "hello" }]);
+    expect(mocks.api.setConfig).toHaveBeenCalledWith("chat2", "thought_level", "high");
   });
 
   it("reports missing or unavailable models and refresh failures", async () => {

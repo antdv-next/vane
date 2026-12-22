@@ -62,6 +62,7 @@ const wtBranchInputRef = ref<{ focus?: () => void; input?: HTMLInputElement } | 
 // Reset synchronously so a same-tick model pick survives the provider change.
 watch(selected, () => {
   explicitModel.value = null;
+  chosenThought.value = null;
 }, { flush: "sync" });
 
 function onPickModel(cid: string, val: string) {

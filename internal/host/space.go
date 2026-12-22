@@ -3834,22 +3834,49 @@ func (h *Host) connectSpaceSessionWithWorktree(ctx context.Context, sp Space, se
 		if err := sc.call(openCtx, "open", params, &openRes); err != nil {
 			scErr = friendlyError(a, err)
 		} else {
+			var applied struct {
+				ConfigOptions []any `json:"configOptions"`
+			}
 			if bot.ModelValue != "" {
 				if modelCfgID := resolveModelConfigID(openRes.ConfigOptions, bot.ModelConfigID); modelCfgID != "" {
-					_ = sc.call(openCtx, "setConfig", map[string]any{
+					applied.ConfigOptions = nil
+					if err := sc.call(openCtx, "setConfig", map[string]any{
 						"key":      spaceSessionKey(sp.ID, sessionID, bot.ID),
 						"configId": modelCfgID,
 						"value":    bot.ModelValue,
-					}, nil)
+					}, &applied); err == nil {
+						if len(applied.ConfigOptions) > 0 {
+							openRes.ConfigOptions = applied.ConfigOptions
+						} else {
+							for _, raw := range openRes.ConfigOptions {
+								if opt, ok := raw.(map[string]any); ok && opt["id"] == modelCfgID {
+									opt["currentValue"] = bot.ModelValue
+									break
+								}
+							}
+						}
+					}
 				}
 			}
 			if bot.ThoughtValue != "" {
 				if thoughtCfgID := resolveThoughtConfigID(openRes.ConfigOptions, bot.ThoughtConfigID); thoughtCfgID != "" {
-					_ = sc.call(openCtx, "setConfig", map[string]any{
+					applied.ConfigOptions = nil
+					if err := sc.call(openCtx, "setConfig", map[string]any{
 						"key":      spaceSessionKey(sp.ID, sessionID, bot.ID),
 						"configId": thoughtCfgID,
 						"value":    bot.ThoughtValue,
-					}, nil)
+					}, &applied); err == nil {
+						if len(applied.ConfigOptions) > 0 {
+							openRes.ConfigOptions = applied.ConfigOptions
+						} else {
+							for _, raw := range openRes.ConfigOptions {
+								if opt, ok := raw.(map[string]any); ok && opt["id"] == thoughtCfgID {
+									opt["currentValue"] = bot.ThoughtValue
+									break
+								}
+							}
+						}
+					}
 				}
 			}
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"sync"
 	"testing"
 )
 
@@ -103,6 +104,118 @@ func TestChatDefaultAppliedBeforePrompt(t *testing.T) {
 	prompt := <-calls
 	if config["configId"] != "model" || config["value"] != "selected-model" || prompt["blocks"] == nil {
 		t.Fatalf("default not applied before prompt: config=%v prompt=%v", config, prompt)
+	}
+}
+
+func TestConnectAppliesRestoredConfigOptions(t *testing.T) {
+	modelOptions := func(current string) []any {
+		return []any{
+			map[string]any{
+				"id": "model", "category": "model", "currentValue": current,
+				"options": []any{
+					map[string]any{"value": "default-model", "name": "Default"},
+					map[string]any{"value": "selected-model", "name": "Selected"},
+				},
+			},
+		}
+	}
+	freshOptions := func(model, thought string) []any {
+		return []any{
+			modelOptions(model)[0],
+			map[string]any{
+				"id": "reasoning_effort", "category": "thought_level", "currentValue": thought,
+				"options": []any{
+					map[string]any{"value": "low", "name": "Low"},
+					map[string]any{"value": "high", "name": "High"},
+				},
+			},
+		}
+	}
+	var setCalls []string
+	var callsMu sync.Mutex
+	h, _, _ := newFakeSidecarHost(t, false, func(h *Host, method string, params map[string]any) any {
+		switch method {
+		case "open":
+			return map[string]any{
+				"acpSessionId":  "acp-1",
+				"resumed":       false,
+				"configOptions": modelOptions("default-model"),
+			}
+		case "setConfig":
+			configID, _ := params["configId"].(string)
+			value, _ := params["value"].(string)
+			callsMu.Lock()
+			setCalls = append(setCalls, configID+"="+value)
+			callsMu.Unlock()
+			switch configID {
+			case "model":
+				return map[string]any{"configOptions": freshOptions(value, "low")}
+			case "reasoning_effort":
+				return map[string]any{"configOptions": freshOptions("selected-model", value)}
+			}
+		}
+		return map[string]any{}
+	})
+	id := "c1"
+	h.store.create(Meta{
+		ID: id, AgentID: "codex", AgentName: "Codex", Cwd: t.TempDir(),
+		ModelConfigID: "model", ModelValue: "selected-model",
+		ThoughtConfigID: "", ThoughtValue: "high",
+	})
+	live, err := h.connect(context.Background(), id)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	if got := currentConfigOptionValue("reasoning_effort", live.ConfigOptions); got != "high" {
+		t.Fatalf("restored config options lost the thought level: %#v", live.ConfigOptions)
+	}
+	if got := currentConfigOptionValue("model", live.ConfigOptions); got != "selected-model" {
+		t.Fatalf("restored config options lost the model: %#v", live.ConfigOptions)
+	}
+	callsMu.Lock()
+	defer callsMu.Unlock()
+	if len(setCalls) != 2 || setCalls[0] != "model=selected-model" || setCalls[1] != "reasoning_effort=high" {
+		t.Fatalf("unexpected restore calls: %v", setCalls)
+	}
+}
+
+func TestConnectPreservesConfigUpdatesDuringOpen(t *testing.T) {
+	initial := []any{
+		map[string]any{"id": "model", "category": "model", "currentValue": "default-model"},
+	}
+	fresh := []any{
+		map[string]any{"id": "model", "category": "model", "currentValue": "selected-model"},
+		map[string]any{
+			"id": "reasoning_effort", "category": "thought_level", "currentValue": "high",
+			"options": []any{
+				map[string]any{"value": "low", "name": "Low"},
+				map[string]any{"value": "high", "name": "High"},
+			},
+		},
+	}
+	id := "c1"
+	h, _, _ := newFakeSidecarHost(t, false, func(h *Host, method string, params map[string]any) any {
+		switch method {
+		case "open":
+			return map[string]any{"acpSessionId": "acp-1", "resumed": false, "configOptions": initial}
+		case "setConfig":
+			// Simulate a config_option_update arriving while h.open() awaits the
+			// restore setConfig response, which itself omits configOptions.
+			h.agentEvents(id, []Event{{"type": "config_update", "configOptions": fresh}})
+			return map[string]any{}
+		}
+		return map[string]any{}
+	})
+	h.store.create(Meta{
+		ID: id, AgentID: "codex", AgentName: "Codex", Cwd: t.TempDir(),
+		ModelConfigID: "model", ModelValue: "selected-model",
+	})
+	live, err := h.connect(context.Background(), id)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	if got := currentConfigOptionValue("reasoning_effort", live.ConfigOptions); got != "high" {
+		t.Fatalf("connect overwrote config_update received during open: %#v", live.ConfigOptions)
 	}
 }
 

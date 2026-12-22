@@ -253,7 +253,14 @@ const permissionMenu = computed(() => ({
 }));
 
 // Standalone Reasoning / Thinking Effort selector (Codex-style Brain icon outside picker)
-const localEffort = ref<string>(getChatPreferredEffort() || "medium");
+const localEffort = ref<string>(getChatPreferredEffort(props.agentId) || "medium");
+
+watch(
+  () => props.agentId,
+  (agentId) => {
+    if (!props.conversationId) localEffort.value = getChatPreferredEffort(agentId) || "medium";
+  },
+);
 
 const liveEffortOption = computed<ConfigOption | null>(() => findThoughtOption(props.live.configOptions));
 
@@ -304,13 +311,9 @@ const THINK_TIER_CLASSES: Record<EffortKey, string> = {
 function pickEffort(val: string) {
   if (props.persistChatEffort !== false) {
     localEffort.value = val;
-    setChatPreferredEffort(val);
+    setChatPreferredEffort(props.agentId, val);
   }
-  if (liveEffortOption.value) {
-    emit("pick-model", liveEffortOption.value.id, val);
-  } else {
-    emit("pick-thought", effortOption.value?.id || "thought_level", val);
-  }
+  emit("pick-thought", liveEffortOption.value?.id || effortOption.value?.id || "thought_level", val);
 }
 
 const effortMenu = computed(() => ({

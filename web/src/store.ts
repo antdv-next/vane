@@ -241,7 +241,7 @@ export function chatModelWarning(agentId: string, model?: ChatModelPref | null):
 }
 
 const CHAT_MODELS_STORAGE_KEY = "x-chat.chatModels";
-const CHAT_EFFORT_STORAGE_KEY = "x-chat.effort";
+const CHAT_THOUGHTS_STORAGE_KEY = "x-chat.chatThoughts";
 
 function readChatModelPrefs(): Record<string, ChatModelPref> {
   try {
@@ -268,21 +268,29 @@ export function setChatPreferredModel(agentId: string, configId: string, value: 
   }
 }
 
-export function getChatPreferredEffort(): string {
+function readChatThoughtPrefs(): Record<string, string> {
   try {
-    return localStorage.getItem(CHAT_EFFORT_STORAGE_KEY) || "";
+    return JSON.parse(localStorage.getItem(CHAT_THOUGHTS_STORAGE_KEY) || "{}") as Record<string, string>;
   } catch {
-    return "";
+    return {};
   }
 }
 
-export function setChatPreferredEffort(value: string) {
+export function getChatPreferredEffort(agentId: string): string {
+  if (!agentId) return "";
+  return readChatThoughtPrefs()[agentId] || "";
+}
+
+export function setChatPreferredEffort(agentId: string, value: string) {
+  if (!agentId) return;
+  const prefs = readChatThoughtPrefs();
+  if (value) {
+    prefs[agentId] = value;
+  } else {
+    delete prefs[agentId];
+  }
   try {
-    if (value) {
-      localStorage.setItem(CHAT_EFFORT_STORAGE_KEY, value);
-    } else {
-      localStorage.removeItem(CHAT_EFFORT_STORAGE_KEY);
-    }
+    localStorage.setItem(CHAT_THOUGHTS_STORAGE_KEY, JSON.stringify(prefs));
   } catch {
     /* ignore quota errors */
   }
@@ -1828,7 +1836,7 @@ export async function start(
           }
         }
         const liveThought = findThoughtOption(live.configOptions);
-        const desiredEffort = initialThought?.value || getChatPreferredEffort();
+        const desiredEffort = initialThought?.value || getChatPreferredEffort(agentId);
         if (
           liveThought &&
           desiredEffort &&

@@ -142,6 +142,10 @@ type live struct {
 	pending      map[string]bool
 	pendingReqs  map[string]Event
 	pendingSteer *pendingConversationSteer
+	// Incremented whenever agentEvents applies a config_update while connect is
+	// still opening the session, so connect can keep the newer options instead
+	// of overwriting them with the snapshot returned by open().
+	configRev uint64
 }
 
 func sortedPendingEvents(m map[string]Event) []Event {
@@ -342,15 +346,15 @@ func New(opts Options) (*Host, error) {
 		localPush:         localPush,
 		pushLog:           newPushLog(defaultPushReplayCapacity),
 		store:             st,
-		spaces:        spSt,
-		settings:      loadSettings(opts.DataDir),
+		spaces:            spSt,
+		settings:          loadSettings(opts.DataDir),
 		lives:             map[string]*live{},
 		spaceRuntimes:     map[string]*spaceRuntime{},
 		spaceWakeDebounce: defaultSpaceWakeDebounce,
-		terms:         map[string]*termSession{},
-		installs:      map[string]context.CancelFunc{},
-		botRunning:    map[string]string{},
-		botRuns:       map[string]botRunState{},
+		terms:             map[string]*termSession{},
+		installs:          map[string]context.CancelFunc{},
+		botRunning:        map[string]string{},
+		botRuns:           map[string]botRunState{},
 	}
 	h.remote = newRemoteManager(h)
 	h.scheduler = newBotScheduler(h, schedSt)
@@ -1090,6 +1094,7 @@ func (h *Host) connect(ctx context.Context, id string) (LiveState, error) {
 		pending:    map[string]bool{},
 	}
 	h.lives[id] = l
+	configRev := l.configRev
 	h.liveMu.Unlock()
 	h.pushLive(id)
 
@@ -1100,8 +1105,12 @@ func (h *Host) connect(ctx context.Context, id string) (LiveState, error) {
 		l.state = LiveState{Status: "error", Error: err.Error(), ConfigOptions: []any{}, Commands: []Command{}}
 		l.err = err
 	} else {
-		// Preserve session updates (notably available_commands_update / usage)
-		// pushed by the agent while h.open() was still completing (e.g. setConfig).
+		// Preserve session updates (notably available_commands_update / usage /
+		// config_options) pushed by the agent while h.open() was still
+		// completing (e.g. setConfig restoring model or thought level).
+		if l.configRev != configRev && len(l.state.ConfigOptions) > 0 {
+			st.ConfigOptions = l.state.ConfigOptions
+		}
 		if len(st.Commands) == 0 && len(l.state.Commands) > 0 {
 			st.Commands = l.state.Commands
 		}
@@ -1205,11 +1214,16 @@ func (h *Host) open(ctx context.Context, m Meta) (LiveState, string, error) {
 			// embedded table lacks). Re-applying it would be rejected as an
 			// unknown model, so treat the current value as already applied.
 			if currentConfigOptionValue(modelCfgID, res.ConfigOptions) != m.ModelValue {
+				var applied struct {
+					ConfigOptions []any `json:"configOptions"`
+				}
 				if err := sc.call(ctx, "setConfig", map[string]any{
 					"key": m.ID, "configId": modelCfgID, "value": m.ModelValue,
-				}, nil); err != nil {
+				}, &applied); err != nil {
 					logf("restore model for %s: %v", m.ID, err)
 					h.emit(m.ID, Event{"type": "notice", "level": "warn", "text": fmt.Sprintf("无法应用所选模型 %s，请检查 Agent 的模型配置：%v", m.ModelValue, err), "t": now()})
+				} else if len(applied.ConfigOptions) > 0 {
+					res.ConfigOptions = applied.ConfigOptions
 				} else {
 					for _, raw := range res.ConfigOptions {
 						if opt, ok := raw.(map[string]any); ok && opt["id"] == modelCfgID {
@@ -1223,10 +1237,15 @@ func (h *Host) open(ctx context.Context, m Meta) (LiveState, string, error) {
 	}
 	if m.ThoughtValue != "" {
 		if thoughtCfgID := resolveThoughtConfigID(res.ConfigOptions, m.ThoughtConfigID); thoughtCfgID != "" {
+			var applied struct {
+				ConfigOptions []any `json:"configOptions"`
+			}
 			if err := sc.call(ctx, "setConfig", map[string]any{
 				"key": m.ID, "configId": thoughtCfgID, "value": m.ThoughtValue,
-			}, nil); err != nil {
+			}, &applied); err != nil {
 				logf("restore thought level for %s: %v", m.ID, err)
+			} else if len(applied.ConfigOptions) > 0 {
+				res.ConfigOptions = applied.ConfigOptions
 			} else {
 				for _, raw := range res.ConfigOptions {
 					if opt, ok := raw.(map[string]any); ok && opt["id"] == thoughtCfgID {
@@ -1675,6 +1694,7 @@ func (h *Host) agentEvents(id string, events []Event) {
 				// list avoids wiping the options the UI is showing.
 				if opts, ok := e["configOptions"].([]any); ok && len(opts) > 0 {
 					l.state.ConfigOptions = opts
+					l.configRev++
 					liveChanged = true
 				}
 			case "commands_update":
