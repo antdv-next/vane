@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -316,13 +317,28 @@ func (s *spaceStore) workerIDs(spaceID, sessionID, roleID string) []string {
 		return nil
 	}
 	var out []string
-	for actorID := range s.loadStatesLocked(spaceRunKey(spaceID, sessionID)) {
-		if role, slot := splitSpaceWorkerID(actorID); slot > 1 && role == roleID {
+	for actorID, ms := range s.loadStatesLocked(spaceRunKey(spaceID, sessionID)) {
+		if role, slot := splitSpaceWorkerID(actorID); slot > 1 && role == roleID && !ms.Closed {
 			out = append(out, actorID)
 		}
 	}
 	sortSpaceWorkerIDs(out)
 	return out
+}
+
+// lastWorkerSlot is the highest slot on record for a bot, closed instances included.
+func (s *spaceStore) lastWorkerSlot(spaceID, sessionID, roleID string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	last := 1
+	if s.hasSessionLocked(spaceID, sessionID) {
+		for actorID := range s.loadStatesLocked(spaceRunKey(spaceID, sessionID)) {
+			if role, slot := splitSpaceWorkerID(actorID); role == roleID {
+				last = max(last, slot)
+			}
+		}
+	}
+	return last
 }
 
 func sortSpaceWorkerIDs(ids []string) {
@@ -435,7 +451,7 @@ func (h *Host) reserveSpaceWorkerLocked(sp Space, rt *spaceRuntime, sessionID, r
 	if err := h.checkSpaceSpawnLocked(sp, rt, roleID); err != nil {
 		return "", err
 	}
-	last := max(rt.workerSlots[roleID], 1)
+	last := max(rt.workerSlots[roleID], h.spaces.lastWorkerSlot(sp.ID, sessionID, roleID))
 	for _, id := range h.spaceWorkerIDsLocked(rt, sp.ID, sessionID, roleID) {
 		_, slot := splitSpaceWorkerID(id)
 		last = max(last, slot)
@@ -580,7 +596,9 @@ func (h *Host) reserveSpaceDispatchWorkersLocked(sp Space, rt *spaceRuntime, ses
 			rejected[e.RunID] = err
 		default:
 			e.Strategy = ""
-			fallbacks = append(fallbacks, fmt.Sprintf("%s；本次派发改为排队执行", err.Error()))
+			if text := fmt.Sprintf("%s；超出的任务改为排队执行", err.Error()); !slices.Contains(fallbacks, text) {
+				fallbacks = append(fallbacks, text)
+			}
 		}
 	}
 	return rejected, fallbacks
@@ -702,6 +720,8 @@ func (h *Host) newSpaceDispatchEntry(it spaceDispatchItem, locked string) SpaceD
 		Task:     it.Task,
 		Strategy: it.Strategy,
 		Handoff:  it.Handoff,
+
+		sequential: it.Sequential,
 	}
 	if locked != "" {
 		e.Strategy = locked

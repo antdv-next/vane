@@ -530,7 +530,7 @@ func TestParseSpaceDispatchOptions(t *testing.T) {
 		`{"to":"前端 #2","task":"x"}`:                                 {To: "bot-fe", WorkerID: "bot-fe~2", Task: "x"},
 		`{"to":"前端 #1","task":"x"}`:                                 {To: "bot-fe", Task: "x"},
 		`{"to":"@bot-fe~3","task":"x","strategy":"Interrupt"}`:      {To: "bot-fe", WorkerID: "bot-fe~3", Strategy: "interrupt", Task: "x"},
-		`{"to":"前端","workerId":2,"task":"x","strategy":"queue"}`:    {To: "bot-fe", WorkerID: "bot-fe~2", Task: "x"},
+		`{"to":"前端","workerId":2,"task":"x","strategy":"queue"}`:    {To: "bot-fe", WorkerID: "bot-fe~2", Task: "x", Sequential: true},
 		`{"to":"前端","workerId":"main","task":"x","strategy":"??"}`:  {To: "bot-fe", Task: "x"},
 		`{"to":"前端","workerId":"#2","task":"x","strategy":"spawn"}`: {To: "bot-fe", Strategy: "spawn", Task: "x"},
 		`{"to":"前端","task":"x","handoff":{"files":["a.ts"]}}`:       {To: "bot-fe", Handoff: `{"files":["a.ts"]}`, Task: "x"},

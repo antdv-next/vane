@@ -910,6 +910,10 @@ export interface SpaceMemberLive {
   cancelling?: boolean;
   worktreePath?: string;
   worktreeBranch?: string;
+  /** one-line preview of the running task */
+  task?: string;
+  /** idle parallel instance whose agent is not running */
+  sleeping?: boolean;
 }
 
 /**
@@ -1509,6 +1513,11 @@ export const Host = {
   checkUpdates: bind<[], void>("Host.CheckUpdates", () => []),
   /** CleanupSpaceWorktrees removes one (botID != "") or all worker worktrees in one Space session. */
   cleanupSpaceWorktrees: bind<[string, string, string, boolean], void>("Host.CleanupSpaceWorktrees", (id: string, sessionID: string, botID: string, force: boolean) => [id, sessionID, botID, force]),
+  /**
+   * CloseSpaceWorker removes an idle parallel instance ("<botId>~<slot>") from one
+   * space session. Its worktree is removed too unless it holds unmerged work.
+   */
+  closeSpaceWorker: bind<[string, string, string], void>("Host.CloseSpaceWorker", (id: string, sessionID: string, workerID: string) => [id, sessionID, workerID]),
   /** Connect makes sure the conversation has a live agent session. */
   connect: bind<[string], LiveState>("Host.Connect", (id: string) => [id]),
   /**

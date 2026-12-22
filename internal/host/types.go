@@ -342,6 +342,8 @@ type SpaceMemberLive struct {
 	Cancelling      bool    `json:"cancelling,omitempty"` // stop requested; clicking again force-kills session
 	WorktreePath    string  `json:"worktreePath,omitempty"`
 	WorktreeBranch  string  `json:"worktreeBranch,omitempty"`
+	Task            string  `json:"task,omitempty"`     // one-line preview of the running task
+	Sleeping        bool    `json:"sleeping,omitempty"` // idle parallel instance whose agent is not running
 }
 
 // SpaceDispatchEntry describes one proposed or active task assigned to a member.
@@ -358,6 +360,8 @@ type SpaceDispatchEntry struct {
 	StrategyLocked bool `json:"strategyLocked,omitempty"`
 	// Handoff is background the Leader wrote for the target.
 	Handoff string `json:"handoff,omitempty"`
+	// sequential marks a task the Leader explicitly asked to queue.
+	sequential bool
 }
 
 // SpacePendingDispatch holds a Leader's proposed dispatch batch waiting for user approval.
@@ -620,6 +624,8 @@ type SpaceMemberState struct {
 	LeaderHash          string `json:"leaderHash,omitempty"`
 	BotFilesHash        string `json:"botFilesHash,omitempty"`
 	RulesHash           string `json:"rulesHash,omitempty"`
+	// Closed marks a closed parallel instance, kept only for its worktree.
+	Closed bool `json:"closed,omitempty"`
 }
 
 // BotFiles holds a bot's on-disk SOUL.md and MEMORY.md contents and paths.

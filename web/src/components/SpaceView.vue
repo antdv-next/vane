@@ -23,6 +23,7 @@ import {
   LEADER_BOT_ID,
   activeSpace,
   activeSpaceMembersLive,
+  activeSpaceNumberedBots,
   activeSpacePendingDispatches,
   activeSpaceQueuedTasks,
   activeSpaceSession,
@@ -53,12 +54,14 @@ import {
   steerSpaceQueuedTask,
   store,
 } from "../store";
+import { spaceActorLabel } from "../spaceInstances";
 import { spaceMarkdownKey, type SpaceDispatchRunState, type SpaceMentionInfo } from "../theme-keys";
 import { useThinkingPhrase } from "../thinkingPhrases";
 import {
   extractPendingSpaceDispatch,
   spaceActorId,
   spaceActorName,
+  type SpaceActorRef,
   spaceBotAnswerText,
   stripSpaceDispatchBlocks,
   stripStreamingSpaceDispatch,
@@ -66,7 +69,7 @@ import {
   type Segment,
   type SpaceItem,
 } from "../transcript";
-import type { Block, PermissionOption, SpaceIndexItem, SpaceMemberLive, SpaceMention, SpaceSendStrategy } from "../types";
+import type { Block, PermissionOption, SpaceDispatchEntry, SpaceIndexItem, SpaceMemberLive, SpaceMention, SpaceSendStrategy } from "../types";
 import { useDelayedFlag } from "../useDelayedFlag";
 import AttachmentDeck from "./AttachmentDeck.vue";
 import BotAvatar from "./BotAvatar.vue";
@@ -123,6 +126,8 @@ const isDedicatedLeaderSpace = computed(
   () => space.value.leaderMode === "agent" || (!space.value.leaderMode && Boolean(space.value.leaderAgentId)),
 );
 const membersLive = activeSpaceMembersLive;
+/** Displayed name; spaceActorName stays the one that messages and mentions use. */
+const actorLabel = (ref: SpaceActorRef) => spaceActorLabel(ref, activeSpaceNumberedBots.value);
 const emptyStateAvatars = computed<SpaceStackAvatar[]>(() =>
   membersLive.value.filter((m) => !m.workerId).map((m) => ({
     avatar: botAvatarOf(m.botId),
@@ -318,15 +323,32 @@ const strategyMenu = computed(() => ({
     strategyMenuOpen.value = false;
   },
 }));
-watch(hasActiveWork, (active) => {
+// A new instance asked for in the member panel is honoured even while nobody is
+// busy, when messages otherwise carry no strategy.
+const spawnRequested = ref(false);
+const strategyActive = computed(() => hasActiveWork.value || spawnRequested.value);
+watch(strategyActive, (active) => {
   if (!active) sendStrategy.value = "queue";
 });
 watch([() => space.value.id, sessionId], () => {
   sendStrategy.value = "queue";
   strategyMenuOpen.value = false;
+  spawnRequested.value = false;
 });
+watch(
+  () => store.spaceSpawnRequest,
+  (req) => {
+    if (!req) return;
+    store.spaceSpawnRequest = null;
+    if (req.sessionId !== sessionId.value) return;
+    const tag = `@${req.botName}`;
+    if (!tokenizeDraft(draft.value).some((s) => s.type === "tag" && s.props?.label === tag)) insertMentionName(req.botName);
+    spawnRequested.value = true;
+    sendStrategy.value = "spawn";
+  },
+);
 const sendTooltip = computed(() => {
-  if (!hasActiveWork.value || !hasDraftContent.value) return `发送 (${sendKeyHint.value})`;
+  if (!strategyActive.value || !hasDraftContent.value) return `发送 (${sendKeyHint.value})`;
   return `${SEND_STRATEGIES[sendStrategy.value].tooltip} (${sendKeyHint.value})`;
 });
 const senderPlaceholder = "发消息，@ 提及成员";
@@ -353,6 +375,9 @@ function isImeComposing(e: KeyboardEvent) {
 }
 
 const attachedFiles = ref<Block[]>([]);
+watch(hasDraftContent, (filled) => {
+  if (!filled) spawnRequested.value = false;
+});
 const fileInput = ref<HTMLInputElement | null>(null);
 const draggingFiles = ref(false);
 let dragDepth = 0;
@@ -366,6 +391,11 @@ interface MentionTarget {
   agentId?: string;
   agentName?: string;
   isLead: boolean;
+  /** Shown instead of the name when the member has several instances. */
+  label?: string;
+  state?: string;
+  /** Member name: instances share their member's avatar. */
+  avatarName?: string;
 }
 
 const mentionOpen = ref(false);
@@ -418,13 +448,33 @@ const proseMentionTargets = computed<MentionTarget[]>(() => [
     })),
 ]);
 
+const INSTANCE_STATE: Record<string, string> = { running: "运行中", connecting: "连接中", error: "出错" };
+
+// Members with parallel instances are listed once per instance.
+const mentionChoices = computed<MentionTarget[]>(() =>
+  mentionTargets.value.flatMap((t) => {
+    const instances = membersLive.value.filter((m) => m.botId === t.id);
+    if (instances.length < 2) return [t];
+    return instances.map((m) => ({
+      ...t,
+      id: spaceActorId(m),
+      name: spaceActorName(m),
+      label: actorLabel(m),
+      avatarName: m.botName,
+      state: INSTANCE_STATE[m.status] ?? (m.sleeping ? "休眠中" : "空闲"),
+      description: m.task || t.description,
+    }));
+  }),
+);
+
 const filteredMentionTargets = computed(() => {
   const q = mentionQuery.value.trim().toLowerCase();
-  const list = mentionTargets.value;
+  const list = mentionChoices.value;
   if (!q) return list;
   return list.filter(
     (b) =>
       b.name.toLowerCase().includes(q) ||
+      (b.label ?? "").toLowerCase().replace(/\s/g, "").includes(q) ||
       b.id.toLowerCase().includes(q) ||
       (b.description ?? "").toLowerCase().includes(q),
   );
@@ -766,7 +816,7 @@ const pendingPerms = computed<PendingSpacePerm[]>(() => {
       return {
         runId: p.runId ?? "",
         botId: p.botId ?? "",
-        botName: (run && spaceActorName(run)) || spaceActorId(p) || p.requestId,
+        botName: (run && actorLabel(run)) || spaceActorId(p) || p.requestId,
         workerId: p.workerId,
         avatarName: run?.botName ?? "",
         requestId: p.requestId,
@@ -785,7 +835,7 @@ const pendingPerms = computed<PendingSpacePerm[]>(() => {
         list.push({
           runId: it.id,
           botId: it.botId,
-          botName: spaceActorName(it),
+          botName: actorLabel(it),
           workerId: it.workerId,
           avatarName: it.botName,
           requestId: seg.requestId,
@@ -876,6 +926,11 @@ function permOptionLabel(o: PermissionOption): string {
   return o.name;
 }
 
+/** A task that will spawn has no instance yet, so it goes by the member's name. */
+function dispatchTargetName(e: SpaceDispatchEntry): string {
+  return e.strategy === "spawn" ? e.botName : actorLabel(e);
+}
+
 const currentDispatch = computed(() => pendingDispatches.value[0] ?? null);
 const pendingDispatchTotal = computed(() =>
   pendingDispatches.value.reduce((sum, pd) => sum + pd.entries.length, 0),
@@ -888,7 +943,7 @@ const currentDispatchSelectedIds = computed(() => {
 const dispatchSummaryText = computed(() => {
   const pd = currentDispatch.value;
   if (!pd) return "";
-  const targets = pd.entries.map((e) => `@${spaceActorName(e)}`).join("、");
+  const targets = [...new Set(pd.entries.map((e) => `@${dispatchTargetName(e)}`))].join("、");
   return `${pd.leaderName} 提议派发给 ${targets}`;
 });
 const filesSummary = computed(() => {
@@ -1129,7 +1184,7 @@ async function onSpawnQueued(actorId: string, runId: string) {
 }
 
 async function doSend(msgFromSender?: string) {
-  const strategy: SpaceSendStrategy = hasActiveWork.value ? sendStrategy.value : "queue";
+  const strategy: SpaceSendStrategy = strategyActive.value ? sendStrategy.value : "queue";
   const interrupt = strategy === "interrupt";
   if (interrupt && interrupting.value) return;
   const raw =
@@ -1162,6 +1217,10 @@ async function doSend(msgFromSender?: string) {
     // Restore draft if sending fails
     if (text) draft.value = text;
     if (files.length) attachedFiles.value = files;
+    if (strategy === "spawn") {
+      spawnRequested.value = true;
+      sendStrategy.value = "spawn";
+    }
     message.error(e instanceof Error ? e.message : String(e));
   } finally {
     if (interrupt) interrupting.value = false;
@@ -2142,7 +2201,7 @@ async function confirmDelete() {
           <Tooltip
             v-for="m in membersLive"
             :key="spaceActorId(m)"
-            :title="`${spaceActorName(m)}${m.isLead ? '（超管）' : ''}${m.agentName || m.agentId ? ` · ${m.agentName || m.agentId}` : ''}`"
+            :title="`${actorLabel(m)}${m.isLead ? '（超管）' : ''}${m.agentName || m.agentId ? ` · ${m.agentName || m.agentId}` : ''}`"
             :mouse-enter-delay="0.3"
           >
             <button
@@ -2161,7 +2220,7 @@ async function confirmDelete() {
                 />
                 <span v-if="memberStripStatus(m).running" class="xc-live-dot xc-live-dot-sm" aria-label="执行中" />
               </span>
-              <span class="text-[12px]" :class="memberStripStatus(m).running ? 'text-ink fw-540' : 'text-ink-2'">{{ spaceActorName(m) }}</span>
+              <span class="text-[12px]" :class="memberStripStatus(m).running ? 'text-ink fw-540' : 'text-ink-2'">{{ actorLabel(m) }}</span>
               <span
                 class="text-[11px] font-mono"
                 :class="
@@ -2318,7 +2377,7 @@ async function confirmDelete() {
                 </div>
                 <div class="flex-1 min-w-0 max-w-[680px] flex flex-col gap-2.5">
                   <div class="flex items-center gap-2 h-8">
-                    <span v-if="entry.summary.botName" class="text-[12.5px] fw-560 text-ink-3">{{ spaceActorName(entry.summary) }}</span>
+                    <span v-if="entry.summary.botName" class="text-[12.5px] fw-560 text-ink-3">{{ actorLabel(entry.summary) }}</span>
                     <span v-else class="xc-skel-bar h-[13px] w-[76px] rounded-[5px]" />
                     <span v-if="entry.summary.t" class="text-[11px] font-mono text-ink-3/70">{{ timeOnlyText(entry.summary.t) }}</span>
                   </div>
@@ -2479,7 +2538,7 @@ async function confirmDelete() {
 
                   <template #header>
                     <div class="flex items-center gap-1.5 flex-wrap min-h-8 leading-none">
-                      <span class="text-[12.5px] fw-580 text-ink-2">{{ spaceActorName(item) }}</span>
+                      <span class="text-[12.5px] fw-580 text-ink-2">{{ actorLabel(item) }}</span>
                       <span
                         v-if="item.isLead"
                         class="inline-flex items-center gap-0.5 px-1.5 h-[16px] rounded-[4px] bg-warn-soft text-warn text-[10px] fw-600"
@@ -2515,7 +2574,7 @@ async function confirmDelete() {
                           variant="inline"
                           :label="isMemberCancelling(spaceActorId(item)) ? '强制停止' : '停止'"
                           :cancelling="isMemberCancelling(spaceActorId(item))"
-                          @stop="onStopBot(spaceActorId(item), spaceActorName(item))"
+                          @stop="onStopBot(spaceActorId(item), actorLabel(item))"
                         />
                       </span>
                     </div>
@@ -2768,7 +2827,7 @@ async function confirmDelete() {
             >
               <div class="relative flex-none">
                 <span class="w-[26px] h-[26px] grid place-items-center">
-                  <BotAvatar :avatar="t.avatar" :name="t.name" :size="22" :halo="false" />
+                  <BotAvatar :avatar="t.avatar" :name="t.avatarName || t.name" :size="22" :halo="false" />
                 </span>
                 <span
                   class="absolute -right-[1.5px] -bottom-[1.5px] w-[7px] h-[7px] rounded-full border border-solid border-modal"
@@ -2777,7 +2836,8 @@ async function confirmDelete() {
               </div>
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-1.5">
-                  <span class="text-[12.5px] fw-580 truncate">{{ t.name }}</span>
+                  <span class="text-[12.5px] fw-580 truncate">{{ t.label || t.name }}</span>
+                  <span v-if="t.state" class="text-[10.5px] flex-none" :class="t.state === '运行中' ? 'text-ok' : 'text-ink-3'">（{{ t.state }}）</span>
                   <span
                     v-if="t.isLead"
                     class="inline-flex items-center gap-0.5 px-1 h-[15px] rounded-[4px] bg-warn-soft text-warn text-[9.5px] fw-600"
@@ -2820,7 +2880,7 @@ async function confirmDelete() {
               <template v-else-if="kind === 'queue' && queuedTasks.length">
                 <span class="w-[6px] h-[6px] rounded-full flex-none bg-ink-solid opacity-70" />
                 <span class="fw-560 text-ink flex-none">排队中 ({{ queuedTasks.length }})</span>
-                <span class="flex-1 min-w-0 text-left text-ink-2 truncate">@{{ spaceActorName(queuedTasks[0]) }} · {{ queuedTasks[0].preview }}</span>
+                <span class="flex-1 min-w-0 text-left text-ink-2 truncate">@{{ actorLabel(queuedTasks[0]) }} · {{ queuedTasks[0].preview }}</span>
                 <span class="text-[11px] text-ink-3 flex-none px-[6px] py-[1px] rounded-[5px] bg-hover transition-colors duration-140 group-hover/peek:text-ink group-hover/peek:bg-active">切换</span>
               </template>
               <template v-else-if="kind === 'files' && attachedFiles.length">
@@ -2977,7 +3037,7 @@ async function confirmDelete() {
                     @change="(e) => toggleDispatchEntry(currentDispatch.id, entry.runId, Boolean(e.target.checked))"
                   />
                   <BotAvatar :avatar="botAvatarOf(entry.botId)" :name="entry.botName" :size="18" :halo="false" />
-                  <span class="text-[12px] fw-580 text-ink flex-none">@{{ spaceActorName(entry) }}</span>
+                  <span class="text-[12px] fw-580 text-ink flex-none">@{{ dispatchTargetName(entry) }}</span>
                   <span
                     v-if="entry.strategy && entry.strategy !== 'queue' && SEND_STRATEGIES[entry.strategy]"
                     class="text-[10.5px] leading-[16px] px-1.5 rounded-[4px] bg-hover text-ink-3 flex-none"
@@ -2997,7 +3057,7 @@ async function confirmDelete() {
                 >
                   <span class="w-[17px] h-[17px] rounded-[5px] bg-hover border border-solid border-line text-ink-3 text-[10.5px] inline-grid place-items-center flex-none font-mono">{{ qi + 1 }}</span>
                   <BotAvatar :avatar="botAvatarOf(qt.botId)" :name="qt.botName" :size="16" :halo="false" />
-                  <span class="text-[12px] fw-560 text-ink flex-none">@{{ spaceActorName(qt) }}</span>
+                  <span class="text-[12px] fw-560 text-ink flex-none">@{{ actorLabel(qt) }}</span>
                   <span class="text-[10.5px] leading-[16px] px-1.5 rounded-[4px] bg-hover text-ink-3 flex-none">
                     {{ queueSourceLabel(qt.source, qt.dispatchedBy) }}
                   </span>
@@ -3135,12 +3195,12 @@ async function confirmDelete() {
                         <button
                           type="button"
                           class="h-full border-0 bg-transparent text-inherit inline-flex items-center justify-center gap-1.5 cursor-pointer text-[12px] fw-560 transition-opacity duration-140 hover:not-disabled:opacity-85 disabled:cursor-not-allowed"
-                          :class="hasActiveWork && hasDraftContent ? 'pl-3 pr-2' : 'w-[30px] p-0'"
-                          :aria-label="hasActiveWork && hasDraftContent ? SEND_STRATEGIES[sendStrategy].action : '发送'"
+                          :class="strategyActive && hasDraftContent ? 'pl-3 pr-2' : 'w-[30px] p-0'"
+                          :aria-label="strategyActive && hasDraftContent ? SEND_STRATEGIES[sendStrategy].action : '发送'"
                           :disabled="!hasDraftContent || interrupting"
                           @click="onSendClick"
                         >
-                          <template v-if="hasActiveWork && hasDraftContent">
+                          <template v-if="strategyActive && hasDraftContent">
                             <Icon :icon="SEND_STRATEGIES[sendStrategy].icon" :width="13" :height="13" class="flex-none" />
                             <span>{{ interrupting ? "打断中…" : SEND_STRATEGIES[sendStrategy].label }}</span>
                           </template>
@@ -3151,7 +3211,7 @@ async function confirmDelete() {
                         </button>
                       </Tooltip>
                       <Dropdown
-                        v-if="hasActiveWork && hasDraftContent"
+                        v-if="strategyActive && hasDraftContent"
                         v-model:open="strategyMenuOpen"
                         :menu="strategyMenu"
                         :trigger="['click']"
