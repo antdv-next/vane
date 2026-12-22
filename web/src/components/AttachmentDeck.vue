@@ -33,8 +33,8 @@ const previewBlock = ref<Block | null>(null);
         :title="`点击预览 ${attachmentName(a)}`"
         :aria-label="`预览 ${attachmentName(a)}`"
         @click="previewBlock = a"
-        @keydown.enter.prevent="previewBlock = a"
-        @keydown.space.prevent="previewBlock = a"
+        @keydown.enter.self.prevent="previewBlock = a"
+        @keydown.space.self.prevent="previewBlock = a"
       >
         <button
           type="button"

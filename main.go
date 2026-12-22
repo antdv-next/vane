@@ -421,10 +421,10 @@ func desktop() {
 
 	var err error
 	h, err = host.New(host.Options{
-		DataDir:              data,
-		CacheDir:             cache,
-		Version:              appVersion(),
-		Mode:                 "desktop",
+		DataDir:  data,
+		CacheDir: cache,
+		Version:  appVersion(),
+		Mode:     "desktop",
 		Push: func(p host.Push) {
 			if p.Kind == "settings" && p.Settings != nil {
 				applyDesktopAppIcon(p.Settings.LogoColor, false)
