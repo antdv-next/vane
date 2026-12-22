@@ -67,38 +67,38 @@ func listWorkspaceTree(root string) ([]WorkspaceNode, error) {
 }
 
 type bfsTreeNode struct {
-	title    string
-	path     string
-	isDir    bool
-	children []*bfsTreeNode
+	title          string
+	path           string
+	isDir          bool
+	childrenLoaded bool
+	children       []*bfsTreeNode
 }
 
 func (n *bfsTreeNode) toWorkspaceNode() WorkspaceNode {
 	out := WorkspaceNode{
 		Title: n.title,
 		Path:  n.path,
+		IsDir: n.isDir,
 	}
 	if n.isDir {
-		out.Children = make([]WorkspaceNode, 0, len(n.children))
-		for _, c := range n.children {
-			out.Children = append(out.Children, c.toWorkspaceNode())
+		out.Truncated = !n.childrenLoaded
+		if n.childrenLoaded {
+			out.Children = make([]WorkspaceNode, 0, len(n.children))
+			for _, c := range n.children {
+				out.Children = append(out.Children, c.toWorkspaceNode())
+			}
 		}
 	}
 	return out
 }
 
-func readSortedDirItems(dir string) []struct {
+type workspaceDirItem struct {
 	name  string
 	isDir bool
-} {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	items := make([]struct {
-		name  string
-		isDir bool
-	}, 0, len(entries))
+}
+
+func sortedWorkspaceItems(entries []os.DirEntry) []workspaceDirItem {
+	items := make([]workspaceDirItem, 0, len(entries))
 	for _, e := range entries {
 		name := e.Name()
 		if name == ".DS_Store" || name == "Thumbs.db" {
@@ -108,10 +108,7 @@ func readSortedDirItems(dir string) []struct {
 		if isDir && workspaceSkipDirs[name] {
 			continue
 		}
-		items = append(items, struct {
-			name  string
-			isDir bool
-		}{name: name, isDir: isDir})
+		items = append(items, workspaceDirItem{name: name, isDir: isDir})
 	}
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].isDir != items[j].isDir {
@@ -122,28 +119,58 @@ func readSortedDirItems(dir string) []struct {
 	return items
 }
 
+func readSortedDirItems(dir string) []workspaceDirItem {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	return sortedWorkspaceItems(entries)
+}
+
 func scanWorkspaceBFS(rootDir string) []WorkspaceNode {
-	rootNode := &bfsTreeNode{isDir: true}
+	rootNode := &bfsTreeNode{isDir: true, childrenLoaded: true}
+	rootItems := readSortedDirItems(rootDir)
 	type queueItem struct {
 		dir   string
 		depth int
 		node  *bfsTreeNode
 	}
-	queue := []queueItem{{dir: rootDir, depth: 0, node: rootNode}}
-	remaining := workspaceMaxEntries
+	queue := make([]queueItem, 0, len(rootItems))
+	for _, it := range rootItems {
+		child := &bfsTreeNode{
+			title: it.name,
+			path:  it.name,
+			isDir: it.isDir,
+		}
+		rootNode.children = append(rootNode.children, child)
+		if it.isDir && workspaceMaxDepth > 1 {
+			queue = append(queue, queueItem{
+				dir:   filepath.Join(rootDir, it.name),
+				depth: 1,
+				node:  child,
+			})
+		}
+	}
+	remaining := workspaceMaxEntries - len(rootItems)
+	if remaining < 0 {
+		remaining = 0
+	}
 
-	for len(queue) > 0 && remaining > 0 {
+	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
-		if cur.depth >= workspaceMaxDepth {
+		if remaining <= 0 || cur.depth >= workspaceMaxDepth {
 			continue
 		}
 		items := readSortedDirItems(cur.dir)
+		// Do not emit a partial child list: leave the directory whole so the
+		// frontend fetches its exact contents on demand.
+		if len(items) > remaining {
+			break
+		}
+		remaining -= len(items)
+		cur.node.childrenLoaded = true
 		for _, it := range items {
-			if remaining <= 0 {
-				break
-			}
-			remaining--
 			child := &bfsTreeNode{
 				title: it.name,
 				path:  it.name,
@@ -165,6 +192,58 @@ func scanWorkspaceBFS(rootDir string) []WorkspaceNode {
 		out = append(out, c.toWorkspaceNode())
 	}
 	return out
+}
+
+// listWorkspaceDir returns one directory level for lazy tree expansion.
+func listWorkspaceDir(root, relPath string) ([]WorkspaceNode, error) {
+	rel := strings.Trim(strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/"), "/")
+	if rel == "" {
+		return nil, errors.New("目录路径不能为空")
+	}
+	var nodes []WorkspaceNode
+	var dirPath string
+	err := workspaceMutation(root, func(ws *os.Root) error {
+		path, err := workspaceTarget(ws, rel)
+		if err != nil {
+			return err
+		}
+		f, err := ws.Open(path)
+		if err != nil {
+			return fmt.Errorf("无法读取目录：%w", err)
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return errors.New("目标不是目录")
+		}
+		entries, err := f.ReadDir(-1)
+		if err != nil {
+			return err
+		}
+		items := sortedWorkspaceItems(entries)
+		nodes = make([]WorkspaceNode, 0, len(items))
+		for _, it := range items {
+			nodes = append(nodes, WorkspaceNode{
+				Title:     it.name,
+				Path:      it.name,
+				IsDir:     it.isDir,
+				Truncated: it.isDir,
+			})
+		}
+		base := expandHome(strings.TrimSpace(root))
+		dirPath, err = filepath.Abs(filepath.Join(base, filepath.FromSlash(rel)))
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if statuses := workspaceGitStatuses(dirPath); len(statuses) > 0 {
+		applyGitStatuses(nodes, "", statuses)
+	}
+	return nodes, nil
 }
 
 func gitStatusPriority(s string) int {
@@ -274,7 +353,7 @@ func applyGitStatuses(nodes []WorkspaceNode, prefix string, statuses map[string]
 		st := statuses[rel]
 		if len(nodes[i].Children) > 0 {
 			st = mergeGitStatus(st, applyGitStatuses(nodes[i].Children, rel, statuses))
-		} else if nodes[i].Children != nil {
+		} else if nodes[i].IsDir {
 			dirPrefix := rel + "/"
 			for k, v := range statuses {
 				if strings.HasPrefix(k, dirPrefix) {

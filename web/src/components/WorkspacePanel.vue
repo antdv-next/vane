@@ -516,14 +516,18 @@ function onExplorerResizeEnd() {
 }
 
 // File tree logic
+function nodeIsDir(n: WorkspaceNode): boolean {
+  return n.isDir === true || Array.isArray(n.children);
+}
+
 function filterNodes(nodes: WorkspaceNode[], q: string): WorkspaceNode[] {
   const out: WorkspaceNode[] = [];
   for (const n of nodes) {
     const matchSelf = n.title.toLowerCase().includes(q);
-    if (n.children) {
-      const sub = matchSelf ? n.children : filterNodes(n.children, q);
+    if (nodeIsDir(n)) {
+      const sub = n.children ? (matchSelf ? n.children : filterNodes(n.children, q)) : [];
       if (matchSelf || sub.length > 0) {
-        out.push({ ...n, children: sub });
+        out.push({ ...n, children: n.children ? sub : n.children });
       }
     } else if (matchSelf) {
       out.push(n);
@@ -535,9 +539,9 @@ function filterNodes(nodes: WorkspaceNode[], q: string): WorkspaceNode[] {
 function collectDirKeys(nodes: WorkspaceNode[], parentPath = "", out: string[] = []): string[] {
   for (const n of nodes) {
     const relPath = parentPath ? `${parentPath}/${n.path}` : n.path;
-    if (Array.isArray(n.children)) {
+    if (nodeIsDir(n)) {
       out.push(relPath);
-      collectDirKeys(n.children, relPath, out);
+      if (n.children) collectDirKeys(n.children, relPath, out);
     }
   }
   return out;
@@ -545,7 +549,7 @@ function collectDirKeys(nodes: WorkspaceNode[], parentPath = "", out: string[] =
 
 function decorateTreeNodes(nodes: WorkspaceNode[], parentPath = ""): TreeNodeItem[] {
   return nodes.map((n) => {
-    const isDir = Array.isArray(n.children);
+    const isDir = nodeIsDir(n);
     const relPath = parentPath ? `${parentPath}/${n.path}` : n.path;
     const status = n.gitStatus;
     const title: VNodeChild = h(
@@ -566,7 +570,7 @@ function decorateTreeNodes(nodes: WorkspaceNode[], parentPath = ""): TreeNodeIte
       title,
       isLeaf: !isDir,
       icon: (nodeProps: { expanded?: boolean }) => renderFileIcon(relPath, isDir, Boolean(nodeProps?.expanded), 15),
-      children: n.children ? decorateTreeNodes(n.children, relPath) : undefined,
+      children: isDir && !n.truncated && n.children ? decorateTreeNodes(n.children, relPath) : undefined,
     };
   });
 }
@@ -585,9 +589,40 @@ const effectiveExpandedKeys = computed<string[]>(() => {
   return expandedKeys.value;
 });
 
+const loadingDirs = new Set<string>();
+
+async function loadDirChildren(relPath: string) {
+  if (!relPath || !filesCwd.value || loadingDirs.has(relPath)) return;
+  const node = findWorkspaceNode(relPath);
+  if (!node || !nodeIsDir(node) || !node.truncated) return;
+  const targetCwd = filesCwd.value;
+  loadingDirs.add(relPath);
+  try {
+    const children = await api.workspaceListDir(targetCwd, relPath);
+    if (filesCwd.value !== targetCwd) return;
+    const current = findWorkspaceNode(relPath);
+    if (!current) return;
+    current.children = children;
+    current.truncated = false;
+  } catch (e) {
+    if (filesCwd.value === targetCwd) {
+      message.error(e instanceof Error ? e.message : String(e));
+    }
+  } finally {
+    loadingDirs.delete(relPath);
+  }
+}
+
 function onTreeExpand(keys: (string | number)[]) {
   if (filterText.value.trim()) return;
-  expandedKeys.value = keys.map(String);
+  const prev = new Set(expandedKeys.value);
+  const next = keys.map(String);
+  expandedKeys.value = next;
+  for (const key of next) {
+    if (prev.has(key)) continue;
+    const node = findWorkspaceNode(key);
+    if (node && nodeIsDir(node) && node.truncated) void loadDirChildren(key);
+  }
 }
 
 function onTreeNodeClick(_e: MouseEvent, node: { key?: string | number; isLeaf?: boolean }) {
@@ -617,6 +652,10 @@ async function loadTree() {
     const nodes = await api.workspaceTree(targetCwd);
     if (filesCwd.value !== targetCwd) return;
     tree.value = metaScope ? nodes.filter((n) => !SPACE_META_HIDDEN.has(n.title)) : nodes;
+    for (const key of expandedKeys.value) {
+      const node = findWorkspaceNode(key);
+      if (node && nodeIsDir(node) && node.truncated) void loadDirChildren(key);
+    }
   } catch (e) {
     if (filesCwd.value !== targetCwd) return;
     treeError.value = e instanceof Error ? e.message : String(e);
@@ -661,6 +700,14 @@ async function revealInTree(segments: string[]) {
   selectedKeys.value = [rel];
   if (filesCwd.value && !loadingTree.value && !treeHasPath(tree.value, segments)) {
     await loadTree();
+  }
+  if (filesCwd.value) {
+    for (let i = 0; i < segments.length - 1; i++) {
+      const prefix = segments.slice(0, i + 1).join("/");
+      const node = findWorkspaceNode(prefix);
+      if (!node) break;
+      if (nodeIsDir(node) && node.truncated) await loadDirChildren(prefix);
+    }
   }
   await nextTick();
   const el = treeContainerRef.value?.querySelector<HTMLElement>(`[data-ws-path="${CSS.escape(rel)}"]`);

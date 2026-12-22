@@ -873,6 +873,8 @@ type EditorSyncEvent struct {
 type WorkspaceNode struct {
 	Title     string          `json:"title"`
 	Path      string          `json:"path"`
+	IsDir     bool            `json:"isDir,omitempty"`
+	Truncated bool            `json:"truncated,omitempty"` // directory children were not scanned; load on expand
 	GitStatus string          `json:"gitStatus,omitempty"` // M | A | R | U
 	Children  []WorkspaceNode `json:"children,omitempty"`
 }
