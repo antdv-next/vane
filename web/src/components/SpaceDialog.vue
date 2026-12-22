@@ -74,8 +74,8 @@ const permPolicy = ref<PermPolicy>("inherit");
 const approveDispatch = ref(false);
 const DEFAULT_ROLE_WORKERS = 3;
 const DEFAULT_SESSION_WORKERS = 8;
-const maxRoleWorkers = ref(DEFAULT_ROLE_WORKERS);
-const maxSessionWorkers = ref(DEFAULT_SESSION_WORKERS);
+const maxRoleWorkers = ref<number | null>(DEFAULT_ROLE_WORKERS);
+const maxSessionWorkers = ref<number | null>(DEFAULT_SESSION_WORKERS);
 const worktreeMode = ref<Space["worktreeMode"]>();
 
 const avatarPickerOpen = ref(false);
@@ -758,8 +758,8 @@ async function persistSpaceSave(cleanedOverrides: Record<string, SpaceMemberOver
     approveDispatch: approveDispatch.value,
     // No UI yet, but leaving it out would reset what the space already uses.
     worktreeMode: worktreeMode.value,
-    maxRoleWorkers: maxRoleWorkers.value,
-    maxSessionWorkers: maxSessionWorkers.value,
+    maxRoleWorkers: maxRoleWorkers.value || DEFAULT_ROLE_WORKERS,
+    maxSessionWorkers: maxSessionWorkers.value || DEFAULT_SESSION_WORKERS,
     leaderPrompt: !isEdit.value && (leaderPromptTouched.value || Boolean(draftLeader.value)) ? draftLeader.value : undefined,
   };
   saving.value = true;
@@ -1213,25 +1213,25 @@ function submit() {
                   <label class="inline-flex items-center gap-1.5">
                     <span>单角色</span>
                     <InputNumber
+                      v-model:value="maxRoleWorkers"
                       size="small"
                       class="w-[60px]"
-                      :value="maxRoleWorkers"
                       :min="1"
                       :max="10"
                       :precision="0"
-                      @change="(v) => (maxRoleWorkers = Number(v) || DEFAULT_ROLE_WORKERS)"
+                      @blur="() => { if (!maxRoleWorkers) maxRoleWorkers = DEFAULT_ROLE_WORKERS; }"
                     />
                   </label>
                   <label class="inline-flex items-center gap-1.5">
                     <span>单会话</span>
                     <InputNumber
+                      v-model:value="maxSessionWorkers"
                       size="small"
                       class="w-[60px]"
-                      :value="maxSessionWorkers"
                       :min="1"
                       :max="20"
                       :precision="0"
-                      @change="(v) => (maxSessionWorkers = Number(v) || DEFAULT_SESSION_WORKERS)"
+                      @blur="() => { if (!maxSessionWorkers) maxSessionWorkers = DEFAULT_SESSION_WORKERS; }"
                     />
                   </label>
                 </div>

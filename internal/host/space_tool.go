@@ -272,7 +272,9 @@ func (h *Host) requestSpaceWake(req spaceWakeRequest) spaceWakeResult {
 	}
 	if targetSess := rt.sessions[target.ID]; targetSess != nil {
 		busy := targetSess.activeRun != nil || targetSess.connecting != nil || targetSess.status == "running"
-		if busy && len(targetSess.queue) >= maxSpaceQueue {
+		// A Leader run locked to "spawn" or "interrupt" does not enqueue behind
+		// the target's existing queue limit.
+		if busy && len(targetSess.queue) >= maxSpaceQueue && !(run.isLead && h.lockedSpaceStrategy(run) != "") {
 			h.spaceMu.Unlock()
 			return spaceWakeResult{}.fail("@%s 的任务队列已满，请稍后再试或直接回复用户", target.Name)
 		}

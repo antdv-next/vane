@@ -4561,6 +4561,58 @@ func (h *Host) sendSpaceMessageWithOptions(ctx context.Context, spaceID, session
 	if interrupt {
 		source = "interrupt"
 	}
+	if spawn {
+		type spawnItem struct {
+			workerID string
+			err      error
+		}
+		h.spaceMu.Lock()
+		rt := h.spaceRuntimeLocked(runKey)
+		if rt == nil || rt.closing {
+			h.spaceMu.Unlock()
+			return errors.New("协作会话已关闭")
+		}
+		cancelGen := rt.cancelGen
+		results := make([]spawnItem, 0, len(targetIDs))
+		spawnedIDs := make([]string, 0, len(targetIDs))
+		for _, tid := range targetIDs {
+			workerID, err := h.reserveSpaceWorkerLocked(sp, rt, sessionID, spaceRoleID(tid))
+			results = append(results, spawnItem{workerID: workerID, err: err})
+			if err == nil {
+				spawnedIDs = append(spawnedIDs, workerID)
+			}
+		}
+		if len(spawnedIDs) > 0 {
+			arb := registerSpaceMsgArbitrationLocked(rt, msgSeq, chainID, spawnedIDs, spaceLeaderTargetID(sp))
+			for _, id := range spawnedIDs {
+				if arb != nil {
+					arb.launched[id] = true
+				}
+			}
+		}
+		h.spaceMu.Unlock()
+		for _, res := range results {
+			if res.err != nil {
+				h.emitSpace(runKey, Event{"type": "notice", "level": "warn", "text": "未能新开并行实例：" + res.err.Error(), "t": now()})
+				continue
+			}
+			h.noticeSpaceSpawned(runKey, res.workerID)
+			h.startReservedSpaceWorker(&spaceInvoke{
+				spaceID:           spaceID,
+				sessionID:         sessionID,
+				botID:             res.workerID,
+				runID:             "run-" + newID(),
+				source:            source,
+				instruction:       text,
+				extraBlocks:       extraBlocks,
+				chainID:           chainID,
+				triggerSeq:        msgSeq,
+				expectedCancelGen: cancelGen,
+			})
+		}
+		return nil
+	}
+
 	h.spaceMu.Lock()
 	rt := h.spaceRuntimeLocked(runKey)
 	if rt == nil || rt.closing {
@@ -4578,26 +4630,10 @@ func (h *Host) sendSpaceMessageWithOptions(ctx context.Context, spaceID, session
 		}
 		launchTargets = append(launchTargets, tid)
 	}
-	if !interrupt && !spawn {
+	if !interrupt {
 		rt.pendingStarts += len(launchTargets)
 	}
 	h.spaceMu.Unlock()
-
-	if spawn {
-		for _, tid := range launchTargets {
-			h.spawnSpaceInvoke(sp, spaceRoleID(tid), &spaceInvoke{
-				spaceID:     spaceID,
-				sessionID:   sessionID,
-				runID:       "run-" + newID(),
-				source:      source,
-				instruction: text,
-				extraBlocks: extraBlocks,
-				chainID:     chainID,
-				triggerSeq:  msgSeq,
-			})
-		}
-		return nil
-	}
 
 	if interrupt {
 		var interrupted []string

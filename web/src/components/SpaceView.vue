@@ -404,6 +404,20 @@ const mentionTargets = computed<MentionTarget[]>(() => {
   return list;
 });
 
+// Prose and drafts may also mention a parallel instance ("@前端 #2").
+const proseMentionTargets = computed<MentionTarget[]>(() => [
+  ...mentionTargets.value,
+  ...membersLive.value
+    .filter((m) => m.workerId)
+    .map((m) => ({
+      id: spaceActorId(m),
+      name: spaceActorName(m),
+      avatar: botAvatarOf(m.botId),
+      description: botById(m.botId)?.description,
+      isLead: false,
+    })),
+]);
+
 const filteredMentionTargets = computed(() => {
   const q = mentionQuery.value.trim().toLowerCase();
   const list = mentionTargets.value;
@@ -502,7 +516,7 @@ function escapeRegExp(s: string): string {
 
 function tokenizeDraft(val: string): SlotConfigType[] {
   if (!val) return [];
-  const names = [...new Set(mentionTargets.value.map((t) => t.name).filter(Boolean))].sort(
+  const names = [...new Set(proseMentionTargets.value.map((t) => t.name).filter(Boolean))].sort(
     (a, b) => b.length - a.length,
   );
   if (!names.length) return [{ type: "text", value: val }];
@@ -1600,20 +1614,6 @@ function dispatchRunDuration(runId?: string): string {
   const run = dispatchWorkerRun(runId);
   return run ? runDurationText(run) : "";
 }
-
-// Prose may also mention a parallel instance ("@前端 #2").
-const proseMentionTargets = computed<MentionTarget[]>(() => [
-  ...mentionTargets.value,
-  ...membersLive.value
-    .filter((m) => m.workerId)
-    .map((m) => ({
-      id: spaceActorId(m),
-      name: spaceActorName(m),
-      avatar: botAvatarOf(m.botId),
-      description: botById(m.botId)?.description,
-      isLead: false,
-    })),
-]);
 
 // Stable MarkedConfig for Space prose @mentions (rebuilt only when roster names change).
 const spaceMentionKey = computed(() =>
@@ -2979,7 +2979,7 @@ async function confirmDelete() {
                   <BotAvatar :avatar="botAvatarOf(entry.botId)" :name="entry.botName" :size="18" :halo="false" />
                   <span class="text-[12px] fw-580 text-ink flex-none">@{{ spaceActorName(entry) }}</span>
                   <span
-                    v-if="entry.strategy && entry.strategy !== 'queue'"
+                    v-if="entry.strategy && entry.strategy !== 'queue' && SEND_STRATEGIES[entry.strategy]"
                     class="text-[10.5px] leading-[16px] px-1.5 rounded-[4px] bg-hover text-ink-3 flex-none"
                   >{{ SEND_STRATEGIES[entry.strategy].label }}</span>
                   <span class="text-[12px] text-ink-2 truncate min-w-0 flex-1" :title="entry.task">{{ entry.task }}</span>

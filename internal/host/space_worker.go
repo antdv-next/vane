@@ -491,28 +491,6 @@ func (h *Host) clearSpaceWorkerStarting(spaceID, sessionID, actorID string) {
 	}
 }
 
-// spawnSpaceInvoke runs inv in a new instance of roleID, or tells the user why
-// that is impossible. It never falls back to queueing.
-func (h *Host) spawnSpaceInvoke(sp Space, roleID string, inv *spaceInvoke) {
-	runKey := spaceRunKey(inv.spaceID, inv.sessionID)
-	h.spaceMu.Lock()
-	rt := h.spaceRuntimeLocked(runKey)
-	if rt == nil || rt.closing {
-		h.spaceMu.Unlock()
-		return
-	}
-	workerID, err := h.reserveSpaceWorkerLocked(sp, rt, inv.sessionID, roleID)
-	inv.botID = workerID
-	inv.expectedCancelGen = rt.cancelGen
-	h.spaceMu.Unlock()
-	if err != nil {
-		h.emitSpace(runKey, Event{"type": "notice", "level": "warn", "text": "未能新开并行实例：" + err.Error(), "t": now()})
-		return
-	}
-	h.noticeSpaceSpawned(runKey, workerID)
-	h.startReservedSpaceWorker(inv)
-}
-
 func (h *Host) noticeSpaceSpawned(runKey, workerID string) {
 	h.emitSpace(runKey, Event{
 		"type":  "notice",

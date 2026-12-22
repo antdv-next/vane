@@ -561,3 +561,40 @@ func TestSpaceContextHandoffIsBounded(t *testing.T) {
 		}
 	}
 }
+
+func TestMultiTargetSpawnElectsSpawnedPrimaryForArbitration(t *testing.T) {
+	f := newSpawnFixture(t, SpaceInput{})
+	busySpaceMember(f.h, f.sp, "bot-fe", "run-fe", "")
+	busySpaceMember(f.h, f.sp, "bot-qa", "run-qa", "")
+
+	if err := f.send("@前端 @测试 一起看下这个方案", "spawn", ""); err != nil {
+		t.Fatal(err)
+	}
+	fePrompt := f.waitCall(t, "prompt", "bot-fe~2")
+	qaPrompt := f.waitCall(t, "prompt", "bot-qa~2")
+	if !strings.Contains(fePrompt, "你被选为主回复者") {
+		t.Fatalf("first spawned instance must be elected primary: %s", fePrompt)
+	}
+	if !strings.Contains(qaPrompt, "主回复者：前端 #2") {
+		t.Fatalf("second spawned instance must reference the spawned primary: %s", qaPrompt)
+	}
+}
+
+func TestLockedSpawnSpaceWakeIgnoresFullMainQueue(t *testing.T) {
+	f := newSpawnFixture(t, SpaceInput{})
+	fullQueue := make([]*spaceInvoke, maxSpaceQueue)
+	for i := range fullQueue {
+		fullQueue[i] = queuedInvoke(f.sp, "bot-fe", "q-"+string(rune('a'+i)), "mention", "排队任务")
+	}
+	busySpaceMember(f.h, f.sp, "bot-fe", "run-fe", "", fullQueue...)
+
+	if err := f.send("紧急新开并行处理", "spawn", ""); err != nil {
+		t.Fatal(err)
+	}
+	f.waitCall(t, "prompt", "bot-lead")
+	if res := f.h.requestSpaceWake(spaceWakeRequest{Key: f.key("bot-lead"), To: "前端", Reason: "并行任务"}); !res.OK {
+		t.Fatalf("locked spawn space_wake must not be blocked by main queue limit: %s", res.Error)
+	}
+	f.endTurn("bot-lead", "已交给前端新实例")
+	f.waitCall(t, "prompt", "bot-fe~2")
+}
