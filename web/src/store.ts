@@ -1170,12 +1170,12 @@ function onPush(p: Push) {
 }
 
 let reloadGeneration = 0;
-async function reload() {
+async function reload(fetchBoot: () => Promise<Bootstrap> = api.bootstrap) {
   const generation = hostGeneration;
   const request = ++reloadGeneration;
   const settingsAtStart = settingsVersion;
   const versions = new Map([...chatStreams].map(([id, stream]) => [id, stream.metaVersion]));
-  const boot = await api.bootstrap();
+  const boot = await fetchBoot();
   if (generation !== hostGeneration || request !== reloadGeneration) return;
   store.boot = boot;
   notePushCursor(boot.pushSeq, boot.pushEpoch);
@@ -1227,6 +1227,11 @@ async function reload() {
   // Keep paged space sessions warm across reconnects.
   if (openSpace && spaces[openSpace]) await resumeSpace(openSpace);
   else store.activeSpaceId = null;
+}
+
+/** Re-reads settings/Bots and spaces from disk on the host and refreshes the store. */
+export async function refreshHost() {
+  await reload(() => api.refresh());
 }
 
 async function migrateLegacyArchives() {

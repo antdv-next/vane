@@ -41,6 +41,7 @@ import {
   removeWorktree,
   rename,
   reorderProjectDirs,
+  refreshHost,
   saveSettings,
   select,
   selectSpace,
@@ -112,6 +113,20 @@ const deleteWithBranch = ref(false);
 const deleteBusy = ref(false);
 const showArchived = ref(false);
 const showArchivedBots = ref(false);
+const refreshing = ref(false);
+
+async function onRefreshList() {
+  if (refreshing.value) return;
+  refreshing.value = true;
+  try {
+    await refreshHost();
+    message.success("已刷新");
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  } finally {
+    refreshing.value = false;
+  }
+}
 
 // A row is unusable when the Bot that owns it is gone: settings.bots is the only
 // source of truth, and a removed Bot leaves its conversations behind.
@@ -2626,6 +2641,23 @@ watch(
           </Button>
         </Tooltip>
 
+        <Tooltip title="刷新（重新读取 Bot 与协作空间）" :mouse-enter-delay="0.3">
+          <Button
+            type="text"
+            class="xc-conv-tb"
+            aria-label="刷新列表"
+            :disabled="refreshing"
+            @click="onRefreshList"
+          >
+            <Icon
+              icon="lucide:refresh-cw"
+              :width="15"
+              :height="15"
+              :class="{ 'animate-xc-spin': refreshing }"
+            />
+          </Button>
+        </Tooltip>
+
         <NotifBell />
 
         <Tooltip :title="showArchived ? '返回对话' : '归档'" :mouse-enter-delay="0.3">
@@ -2891,6 +2923,23 @@ watch(
           </Button>
         </Tooltip>
 
+        <Tooltip title="刷新（重新读取 Bot 与协作空间）" :mouse-enter-delay="0.3">
+          <Button
+            type="text"
+            class="xc-conv-tb"
+            aria-label="刷新列表"
+            :disabled="refreshing"
+            @click="onRefreshList"
+          >
+            <Icon
+              icon="lucide:refresh-cw"
+              :width="15"
+              :height="15"
+              :class="{ 'animate-xc-spin': refreshing }"
+            />
+          </Button>
+        </Tooltip>
+
         <NotifBell />
 
         <Tooltip :title="showArchivedBots ? '返回 Bot' : '归档'" :mouse-enter-delay="0.3">
@@ -3030,6 +3079,23 @@ watch(
             @click="commandMenuOpen = true"
           >
             <Icon icon="lucide:search" :width="15" :height="15" />
+          </Button>
+        </Tooltip>
+
+        <Tooltip title="刷新（重新读取 Bot 与协作空间）" :mouse-enter-delay="0.3">
+          <Button
+            type="text"
+            class="xc-conv-tb"
+            aria-label="刷新列表"
+            :disabled="refreshing"
+            @click="onRefreshList"
+          >
+            <Icon
+              icon="lucide:refresh-cw"
+              :width="15"
+              :height="15"
+              :class="{ 'animate-xc-spin': refreshing }"
+            />
           </Button>
         </Tooltip>
 
