@@ -199,7 +199,7 @@ func migrateLegacyPair(legacyData, data, legacyCache, cache string) error {
 	}
 	if cachePending {
 		if err := migrateLegacyDir(legacyCache, cache, []string{"sidecar", "acp-bridges"}); err != nil {
-			return fmt.Errorf("迁移旧缓存目录失败：%w", err)
+			log.Printf("Vane: 迁移旧缓存目录失败（已跳过，下次启动将重试）：%v", err)
 		}
 	}
 	releaseLock()
@@ -391,15 +391,21 @@ func desktop() {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return // another x-chat has the window (and the data directory)
 	}
+	data, cache := dataDirs()
+	if err := migrateLegacyData(data, cache); err != nil {
+		log.Printf("Vane: %v", err)
+		mygo.App.WhenReady(func() {
+			mygo.Dialog.Error("Vane 无法启动", err.Error())
+			mygo.App.Quit()
+		})
+		_ = mygo.App.Run()
+		return
+	}
 	// Signed updates from the GitHub releases of mygo.config.ts: the plugin
 	// checks in the background, once a day, and shows its window when there
 	// is a newer version. Development builds and apps a package manager
 	// installed cannot update themselves; the window says why.
 	mygo.Use(updater.Plugin)
-	data, cache := dataDirs()
-	if err := migrateLegacyData(data, cache); err != nil {
-		log.Fatalf("Vane: %v", err)
-	}
 	// All desktop window/tray references are read and mutated strictly on the
 	// UI main thread (via mygo.RunOnMain and mygo lifecycle callbacks), which
 	// avoids AB-BA deadlocks between RPC goroutines and OnClosed callbacks.

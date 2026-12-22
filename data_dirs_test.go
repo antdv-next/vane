@@ -226,10 +226,53 @@ func TestMigrateLegacyDirLeavesGitWorktreesInPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	list := run(repoDir, "worktree", "list", "--porcelain")
-	if !strings.Contains(list, "worktree "+resolvedWt) {
+	if !strings.Contains(list, "worktree "+filepath.ToSlash(resolvedWt)) {
 		t.Fatalf("worktree missing from git metadata:\n%s", list)
 	}
 	if strings.Contains(list, "prunable") {
 		t.Fatalf("worktree became prunable after migration:\n%s", list)
+	}
+}
+
+func TestMigrateLegacyPairIgnoresCacheFailure(t *testing.T) {
+	root := t.TempDir()
+	legacyData := filepath.Join(root, "x-chat")
+	data := filepath.Join(root, "Vane")
+	legacyCache := filepath.Join(root, "cache", "x-chat")
+	cache := filepath.Join(root, "cache", "Vane")
+
+	mustWriteFile(t, filepath.Join(legacyData, "settings.json"), `{"theme":"light"}`)
+	mustWriteFile(t, filepath.Join(legacyCache, "acp-bridges", "b.js"), "bridge")
+	// Force per-entry cache move so we can inject a failure on acp-bridges.
+	mustWriteFile(t, filepath.Join(cache, "existing.txt"), "keep")
+
+	oldRename := renamePath
+	t.Cleanup(func() { renamePath = oldRename })
+	renamePath = func(oldpath, newpath string) error {
+		if filepath.Base(oldpath) == "acp-bridges" {
+			return errors.New("injected cache rename failure")
+		}
+		return os.Rename(oldpath, newpath)
+	}
+
+	if err := migrateLegacyPair(legacyData, data, legacyCache, cache); err != nil {
+		t.Fatalf("cache failure should not abort startup, got: %v", err)
+	}
+	if !markerExists(data, migrationDoneMarker) {
+		t.Fatal("data migration should have completed")
+	}
+	if markerExists(cache, migrationDoneMarker) {
+		t.Fatal("cache completion marker must not be written after failure")
+	}
+
+	renamePath = oldRename
+	if err := migrateLegacyPair(legacyData, data, legacyCache, cache); err != nil {
+		t.Fatalf("retry migration: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cache, "acp-bridges", "b.js")); err != nil {
+		t.Fatalf("cache entry not migrated on retry: %v", err)
+	}
+	if !markerExists(cache, migrationDoneMarker) {
+		t.Fatal("cache completion marker missing after retry")
 	}
 }
