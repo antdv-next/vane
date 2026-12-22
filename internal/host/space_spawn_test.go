@@ -62,27 +62,53 @@ func (f *spawnFixture) send(text, strategy, key string) error {
 // waitCall returns the next call of method for actorID, skipping other calls.
 func (f *spawnFixture) waitCall(t *testing.T, method, actorID string) string {
 	t.Helper()
+	return f.waitCalls(t, method, actorID)[actorID]
+}
+
+// waitCalls waits for one call of method for every actorID regardless of order.
+func (f *spawnFixture) waitCalls(t *testing.T, method string, actorIDs ...string) map[string]string {
+	t.Helper()
+	want := make(map[string]string, len(actorIDs))
+	for _, id := range actorIDs {
+		want[f.key(id)] = id
+	}
+	got := make(map[string]string, len(actorIDs))
 	deadline := time.After(10 * time.Second)
-	for {
+	for len(got) < len(want) {
 		select {
 		case c := <-f.calls:
+			if c.Method != method {
+				continue
+			}
 			var p struct {
 				Key string `json:"key"`
 			}
 			_ = json.Unmarshal(c.Params, &p)
-			if c.Method == method && p.Key == f.key(actorID) {
-				var buf strings.Builder
-				enc := json.NewEncoder(&buf)
-				enc.SetEscapeHTML(false)
-				var v any
-				_ = json.Unmarshal(c.Params, &v)
-				_ = enc.Encode(v)
-				return buf.String()
+			actorID, ok := want[p.Key]
+			if !ok {
+				continue
 			}
+			if _, seen := got[actorID]; seen {
+				continue
+			}
+			var buf strings.Builder
+			enc := json.NewEncoder(&buf)
+			enc.SetEscapeHTML(false)
+			var v any
+			_ = json.Unmarshal(c.Params, &v)
+			_ = enc.Encode(v)
+			got[actorID] = buf.String()
 		case <-deadline:
-			t.Fatalf("timed out waiting for %s of %s", method, actorID)
+			var missing []string
+			for _, id := range actorIDs {
+				if _, ok := got[id]; !ok {
+					missing = append(missing, id)
+				}
+			}
+			t.Fatalf("timed out waiting for %s of %v", method, missing)
 		}
 	}
+	return got
 }
 
 func (f *spawnFixture) endTurn(actorID, text string) {
@@ -570,8 +596,8 @@ func TestMultiTargetSpawnElectsSpawnedPrimaryForArbitration(t *testing.T) {
 	if err := f.send("@前端 @测试 一起看下这个方案", "spawn", ""); err != nil {
 		t.Fatal(err)
 	}
-	fePrompt := f.waitCall(t, "prompt", "bot-fe~2")
-	qaPrompt := f.waitCall(t, "prompt", "bot-qa~2")
+	prompts := f.waitCalls(t, "prompt", "bot-fe~2", "bot-qa~2")
+	fePrompt, qaPrompt := prompts["bot-fe~2"], prompts["bot-qa~2"]
 	if !strings.Contains(fePrompt, "你被选为主回复者") {
 		t.Fatalf("first spawned instance must be elected primary: %s", fePrompt)
 	}

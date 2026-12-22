@@ -118,8 +118,7 @@ func TestFanOutFromIdleMainRespectsRoleAndSessionLimits(t *testing.T) {
 	t.Run("role limit", func(t *testing.T) {
 		f := newSpawnFixture(t, SpaceInput{MaxRoleWorkers: 2})
 		f.dispatch(t, `[{"to":"前端","task":"A"},{"to":"前端","task":"B"},{"to":"前端","task":"C"}]`)
-		f.waitCall(t, "prompt", "bot-fe")
-		f.waitCall(t, "prompt", "bot-fe~2")
+		f.waitCalls(t, "prompt", "bot-fe", "bot-fe~2")
 		waitUntil(t, "third task queued on main", func() bool { return len(snapshotMember(f.h, f.sp, "bot-fe").queue) == 1 })
 		if got := f.workers(); len(got) != 1 || got[0] != "bot-fe~2" {
 			t.Fatalf("role limit exceeded when main started idle: %v", got)
@@ -132,8 +131,7 @@ func TestFanOutFromIdleMainRespectsRoleAndSessionLimits(t *testing.T) {
 	t.Run("session limit", func(t *testing.T) {
 		f := newSpawnFixture(t, SpaceInput{MaxRoleWorkers: 3, MaxSessionWorkers: 2})
 		f.dispatch(t, `[{"to":"前端","task":"A"},{"to":"前端","task":"B"},{"to":"测试","task":"Q"}]`)
-		f.waitCall(t, "prompt", "bot-fe")
-		f.waitCall(t, "prompt", "bot-qa")
+		f.waitCalls(t, "prompt", "bot-fe", "bot-qa")
 		waitUntil(t, "overflow queued on main", func() bool { return len(snapshotMember(f.h, f.sp, "bot-fe").queue) == 1 })
 		if got := f.workers(); len(got) != 0 {
 			t.Fatalf("session limit exceeded when multiple roles started idle: %v", got)
