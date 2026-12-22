@@ -348,6 +348,27 @@ export function splitSkillPrefix(text: string): { skill: string; rest: string } 
 
 // ------------------------------------------------------ Space (Group Chat) reducer
 
+// A member Bot may run several instances in one space session. `botId` always
+// names the member; `workerId` ("<botId>~<slot>") and `instanceName` ("前端 #2")
+// are only set for parallel instances, so older records keep working unchanged.
+
+export interface SpaceActorRef {
+  botId?: string;
+  botName?: string;
+  workerId?: string;
+  instanceName?: string;
+}
+
+/** Id of the running instance: what queue, stop and permission calls expect. */
+export function spaceActorId(ref: SpaceActorRef): string {
+  return ref.workerId || ref.botId || "";
+}
+
+/** Display name of the instance; main instances are never numbered. */
+export function spaceActorName(ref: SpaceActorRef): string {
+  return ref.instanceName || ref.botName || "";
+}
+
 export type SpaceItem =
   | {
       kind: "user";
@@ -361,6 +382,8 @@ export type SpaceItem =
       id: string; // runId
       botId: string;
       botName: string;
+      workerId?: string;
+      instanceName?: string;
       agentId?: string;
       agentName?: string;
       isLead?: boolean;
@@ -389,7 +412,8 @@ export interface SpaceTranscript {
 interface SpaceIndex {
   userIds: Set<string>;
   byRunId: Map<string, SpaceBotRun>;
-  lastByBot: Map<string, SpaceBotRun>;
+  /** Latest run per instance (spaceActorId), so parallel ones never mix. */
+  lastByActor: Map<string, SpaceBotRun>;
 }
 
 const spaceIndexCache = new WeakMap<SpaceTranscript, SpaceIndex>();
@@ -397,12 +421,12 @@ const spaceIndexCache = new WeakMap<SpaceTranscript, SpaceIndex>();
 function getSpaceIndex(tr: SpaceTranscript): SpaceIndex {
   let idx = spaceIndexCache.get(tr);
   if (!idx) {
-    idx = { userIds: new Set(), byRunId: new Map(), lastByBot: new Map() };
+    idx = { userIds: new Set(), byRunId: new Map(), lastByActor: new Map() };
     for (const it of tr.items) {
       if (it.kind === "user") idx.userIds.add(it.id);
       else if (it.kind === "bot_run") {
         idx.byRunId.set(it.id, it);
-        idx.lastByBot.set(it.botId, it);
+        idx.lastByActor.set(spaceActorId(it), it);
       }
     }
     spaceIndexCache.set(tr, idx);
@@ -414,18 +438,18 @@ export function emptySpaceTranscript(): SpaceTranscript {
   return { items: [], version: 0 };
 }
 
-function findBotRun(tr: SpaceTranscript, runId?: string, botId?: string): SpaceBotRun | null {
+function findBotRun(tr: SpaceTranscript, runId?: string, actorId?: string): SpaceBotRun | null {
   const idx = getSpaceIndex(tr);
   if (runId) {
     const hit = idx.byRunId.get(runId);
     if (hit) return hit;
   }
-  if (botId) {
-    const last = idx.lastByBot.get(botId);
+  if (actorId) {
+    const last = idx.lastByActor.get(actorId);
     if (last && !last.end) return last;
     for (let i = tr.items.length - 1; i >= 0; i--) {
       const it = tr.items[i];
-      if (it.kind === "bot_run" && it.botId === botId && !it.end) return it;
+      if (it.kind === "bot_run" && spaceActorId(it) === actorId && !it.end) return it;
     }
   }
   return null;
@@ -436,11 +460,11 @@ function findBotRun(tr: SpaceTranscript, runId?: string, botId?: string): SpaceB
 // a runId (or with none matching an open run). Attach them to the bot's most
 // recent run — live push and archive replay share this path, so late output
 // stays visible in both instead of silently disappearing.
-function findBotRunForStream(tr: SpaceTranscript, runId?: string, botId?: string): SpaceBotRun | null {
-  const run = findBotRun(tr, runId, botId);
+function findBotRunForStream(tr: SpaceTranscript, runId?: string, actorId?: string): SpaceBotRun | null {
+  const run = findBotRun(tr, runId, actorId);
   if (run) return run;
-  if (botId) {
-    const last = getSpaceIndex(tr).lastByBot.get(botId);
+  if (actorId) {
+    const last = getSpaceIndex(tr).lastByActor.get(actorId);
     if (last) return last;
   }
   return null;
@@ -469,6 +493,7 @@ function applySpaceOne(tr: SpaceTranscript, e: SpaceEvent): void {
         id: e.runId || sid(),
         botId: e.botId,
         botName: e.botName || e.botId,
+        ...(e.workerId ? { workerId: e.workerId, instanceName: e.instanceName } : {}),
         agentId: e.agentId,
         agentName: e.agentName,
         isLead: e.isLead,
@@ -483,32 +508,32 @@ function applySpaceOne(tr: SpaceTranscript, e: SpaceEvent): void {
       // Re-read the pushed item so reactive Vue Proxies are indexed consistently.
       const stored = tr.items[tr.items.length - 1] as SpaceBotRun;
       idx.byRunId.set(stored.id, stored);
-      idx.lastByBot.set(stored.botId, stored);
+      idx.lastByActor.set(spaceActorId(stored), stored);
       return;
     }
     case "thought_delta": {
-      const run = findBotRunForStream(tr, e.runId, e.botId);
+      const run = findBotRunForStream(tr, e.runId, spaceActorId(e));
       if (run) appendThought(run, e.text, t);
       return;
     }
     case "message_delta": {
-      const run = findBotRunForStream(tr, e.runId, e.botId);
+      const run = findBotRunForStream(tr, e.runId, spaceActorId(e));
       if (run) appendText(run, e.text, t);
       return;
     }
     case "tool_call":
     case "tool_call_update": {
-      const run = findBotRunForStream(tr, e.runId, e.botId);
+      const run = findBotRunForStream(tr, e.runId, spaceActorId(e));
       if (run) upsertToolCall(run, e.toolCall, t);
       return;
     }
     case "plan": {
-      const run = findBotRunForStream(tr, e.runId, e.botId);
+      const run = findBotRunForStream(tr, e.runId, spaceActorId(e));
       if (run) upsertPlan(run, e.entries, t);
       return;
     }
     case "space_dispatch": {
-      const run = findBotRunForStream(tr, e.runId, e.botId);
+      const run = findBotRunForStream(tr, e.runId, spaceActorId(e));
       if (!run) return;
       closeThought(run, t);
       if (e.batchId) {
@@ -529,7 +554,7 @@ function applySpaceOne(tr: SpaceTranscript, e: SpaceEvent): void {
       return;
     }
     case "permission_request": {
-      const run = findBotRunForStream(tr, e.runId, e.botId);
+      const run = findBotRunForStream(tr, e.runId, spaceActorId(e));
       if (!run) return;
       appendPermission(run, e, t);
       if (run.end) closeUnansweredPermission(run);
@@ -551,7 +576,7 @@ function applySpaceOne(tr: SpaceTranscript, e: SpaceEvent): void {
       return;
     }
     case "agent_error": {
-      const run = findBotRun(tr, e.runId, e.botId);
+      const run = findBotRun(tr, e.runId, spaceActorId(e));
       if (run) run.segments.push({ kind: "notice", id: sid(), level: "error", text: e.message });
       else tr.items.push({ kind: "notice", id: sid(), level: "error", text: e.message, t });
       return;
@@ -563,7 +588,7 @@ function applySpaceOne(tr: SpaceTranscript, e: SpaceEvent): void {
       return;
     }
     case "bot_run_end": {
-      const run = findBotRun(tr, e.runId, e.botId);
+      const run = findBotRun(tr, e.runId, spaceActorId(e));
       if (!run || run.end) return;
       finalizeSegments(run, e.stopReason, t);
       run.end = { stopReason: e.stopReason, error: e.error, durationMs: e.durationMs, t };

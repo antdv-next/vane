@@ -333,7 +333,7 @@ func TestSendSpaceWithOptionsStrategy(t *testing.T) {
 	h, api := newTestSpaceHost(t)
 	sp := lifecycleSpace(t, api, false)
 	sid := sp.ActiveSessionID
-	if err := api.SendSpaceWithOptions(context.Background(), sp.ID, sid, textBlocks("x"), SpaceSendOptions{Strategy: "spawn"}); err == nil {
+	if err := api.SendSpaceWithOptions(context.Background(), sp.ID, sid, textBlocks("x"), SpaceSendOptions{Strategy: "fork"}); err == nil {
 		t.Fatal("unsupported strategies must be rejected, not silently queued")
 	}
 	busySpaceMember(h, sp, "bot-lead", "run-lead", "")

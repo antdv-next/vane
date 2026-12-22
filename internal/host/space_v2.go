@@ -433,15 +433,17 @@ func (r *spaceSessionRepository) createActiveItemLocked(itemID string, event Eve
 		r.itemByRun[runID] = itemID
 	}
 	item := SpaceIndexItem{
-		ItemID:    itemID,
-		Kind:      kind,
-		SeqStart:  eventSeq(event),
-		SeqEnd:    eventSeq(event),
-		T:         spaceEventTime(event),
-		UpdatedAt: now(),
-		BotID:     spaceString(event, "botId"),
-		BotName:   spaceString(event, "botName"),
-		Status:    "running",
+		ItemID:       itemID,
+		Kind:         kind,
+		SeqStart:     eventSeq(event),
+		SeqEnd:       eventSeq(event),
+		T:            spaceEventTime(event),
+		UpdatedAt:    now(),
+		BotID:        spaceString(event, "botId"),
+		BotName:      spaceString(event, "botName"),
+		WorkerID:     spaceString(event, "workerId"),
+		InstanceName: spaceString(event, "instanceName"),
+		Status:       "running",
 		Shard: SpaceShardRef{
 			Encoding:      "jsonl",
 			SchemaVersion: spaceV2SchemaVersion,
@@ -548,6 +550,10 @@ func (r *spaceSessionRepository) updateItemSummaryLocked(active *spaceActiveItem
 	if botName := spaceString(event, "botName"); botName != "" {
 		item.BotName = botName
 	}
+	if workerID := spaceString(event, "workerId"); workerID != "" {
+		item.WorkerID = workerID
+		item.InstanceName = spaceString(event, "instanceName")
+	}
 	switch spaceEventType(event) {
 	case "user_message":
 		item.Preview = spaceEventPreview(event)
@@ -572,6 +578,7 @@ func (r *spaceSessionRepository) updateItemSummaryLocked(active *spaceActiveItem
 			RequestID:  spaceString(event, "requestId"),
 			RunID:      spaceString(event, "runId"),
 			BotID:      spaceString(event, "botId"),
+			WorkerID:   spaceString(event, "workerId"),
 			ToolCallID: spaceString(call, "toolCallId"),
 			Title:      spaceString(call, "title"),
 			UpdatedAt:  now(),
@@ -1287,12 +1294,14 @@ func (r *spaceSessionRepository) appendLateEventLocked(item SpaceIndexItem, even
 
 func (r *spaceSessionRepository) upsertOpenRunLocked(item SpaceIndexItem, event Event) {
 	run := SpaceOpenRun{
-		RunID:     item.ItemID,
-		BotID:     item.BotID,
-		BotName:   item.BotName,
-		ItemID:    item.ItemID,
-		SeqStart:  item.SeqStart,
-		UpdatedAt: now(),
+		RunID:        item.ItemID,
+		BotID:        item.BotID,
+		BotName:      item.BotName,
+		WorkerID:     item.WorkerID,
+		InstanceName: item.InstanceName,
+		ItemID:       item.ItemID,
+		SeqStart:     item.SeqStart,
+		UpdatedAt:    now(),
 	}
 	for i := range r.manifest.OpenRuns {
 		if r.manifest.OpenRuns[i].RunID == run.RunID {

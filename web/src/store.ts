@@ -45,6 +45,7 @@ import {
   applySpace,
   emptySpaceTranscript,
   emptyTranscript,
+  spaceActorName,
   type SpaceTranscript,
   type Transcript,
 } from "./transcript";
@@ -1076,7 +1077,7 @@ function onPush(p: Push) {
         if (ev.type === "permission_request" && !ev.resolved && !settled.has(ev.requestId)) {
           const detail = ev.toolCall?.title || ev.toolCall?.kind;
           notifySpaceNeedYou(
-            { spaceId: p.spaceId, sessionId: sid, spaceName, botName: ev.botName, viewing, settings: store.settings },
+            { spaceId: p.spaceId, sessionId: sid, spaceName, botName: spaceActorName(ev), viewing, settings: store.settings },
             detail,
           );
         }
@@ -2368,7 +2369,8 @@ function syncSpacePendingPermissions(spaceId: string, sessionId: string, members
         spaceId,
         sessionId,
         botId: member.botId,
-        botName: member.botName,
+        workerId: member.workerId,
+        botName: spaceActorName(member),
         title,
         agentId: member.agentId,
         agentName: member.agentName,
@@ -2476,8 +2478,9 @@ export function openSpaceDialog(editId: string | null = null) {
   store.spaceDialogOpen = true;
 }
 
-export function openSpaceBotInspect(botId: string) {
-  store.spaceInspectBotId = botId;
+/** Takes an instance id (spaceActorId), like everything stored in spaceInspectBotId. */
+export function openSpaceBotInspect(actorId: string) {
+  store.spaceInspectBotId = actorId;
 }
 
 // Loads are serialized per space: dropping a concurrent load used to swallow
@@ -2719,6 +2722,12 @@ export async function steerSpace(spaceId: string, sessionId: string, blocks: Blo
   return api.steerSpace(spaceId, sessionId, blocks, idempotencyKey || newIdempotencyKey("ssteer"));
 }
 
+const SPACE_STRATEGY_KEY_PREFIX: Record<SpaceSendStrategy, string> = {
+  queue: "smsg",
+  interrupt: "sint",
+  spawn: "sspawn",
+};
+
 export async function sendSpaceWithStrategy(
   spaceId: string,
   sessionId: string,
@@ -2729,7 +2738,7 @@ export async function sendSpaceWithStrategy(
   store.spaceDrafts[sessionId] = "";
   await api.sendSpaceWithOptions(spaceId, sessionId, blocks, {
     strategy,
-    idempotencyKey: idempotencyKey || newIdempotencyKey(strategy === "interrupt" ? "sint" : "smsg"),
+    idempotencyKey: idempotencyKey || newIdempotencyKey(SPACE_STRATEGY_KEY_PREFIX[strategy]),
   });
 }
 
@@ -2743,6 +2752,8 @@ export const steerSpaceQueuedTask = (spaceId: string, sessionId: string, botId: 
   api.steerSpaceQueuedTask(spaceId, sessionId, botId, runId);
 export const interruptSpaceQueuedTask = (spaceId: string, sessionId: string, botId: string, runId: string) =>
   api.interruptSpaceQueuedTask(spaceId, sessionId, botId, runId);
+export const spawnSpaceQueuedTask = (spaceId: string, sessionId: string, workerId: string, runId: string) =>
+  api.spawnSpaceQueuedTask(spaceId, sessionId, workerId, runId);
 
 export const cancelSpaceSession = (spaceId: string, sessionId: string) =>
   api.cancelSpaceSession(spaceId, sessionId);

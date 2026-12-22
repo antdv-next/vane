@@ -26,6 +26,8 @@ import { spaceMarkdownKey, type SpaceDispatchRunState, type SpaceMentionInfo } f
 import { useThinkingPhrase } from "../thinkingPhrases";
 import {
   extractPendingSpaceDispatch,
+  spaceActorId,
+  spaceActorName,
   spaceBotAnswerText,
   splitSkillPrefix,
   stripSpaceDispatchBlocks,
@@ -71,7 +73,7 @@ const inspectRenderLimit = ref(INSPECT_INITIAL_TURNS);
 
 const inspectMember = computed<SpaceMemberLive | null>(() =>
   inspectBotId.value
-    ? activeSpaceMembersLive.value.find((m) => m.botId === inspectBotId.value) ?? null
+    ? activeSpaceMembersLive.value.find((m) => spaceActorId(m) === inspectBotId.value) ?? null
     : null,
 );
 
@@ -100,9 +102,9 @@ interface InspectTurn {
   promptTime?: number;
 }
 
-function runsOfBot(botId: string): BotRunItem[] {
+function runsOfActor(actorId: string): BotRunItem[] {
   const list = activeSpaceTranscript.value?.items ?? [];
-  return list.filter((it): it is BotRunItem => it.kind === "bot_run" && it.botId === botId);
+  return list.filter((it): it is BotRunItem => it.kind === "bot_run" && spaceActorId(it) === actorId);
 }
 
 const dispatchTaskByRunId = computed(() => {
@@ -123,13 +125,13 @@ const dispatchTaskByRunId = computed(() => {
 const inspectTurns = computed<InspectTurn[]>(() => {
   if (!inspectDisplay.value) return [];
   const all = activeSpaceTranscript.value?.items ?? [];
-  const botId = inspectDisplay.value.botId;
+  const actorId = spaceActorId(inspectDisplay.value);
   const fullTasks = dispatchTaskByRunId.value;
   const out: InspectTurn[] = [];
 
   for (let i = 0; i < all.length; i++) {
     const it = all[i];
-    if (it.kind !== "bot_run" || it.botId !== botId) continue;
+    if (it.kind !== "bot_run" || spaceActorId(it) !== actorId) continue;
 
     if (it.source === "dispatch") {
       const fullTask = fullTasks.get(it.id);
@@ -296,7 +298,7 @@ function onInspectRailItemSelect(id: string | number) {
 
 function openInspect(m: SpaceMemberLive) {
   if (!canInspect(m)) return;
-  inspectBotId.value = m.botId;
+  inspectBotId.value = spaceActorId(m);
   inspectRenderLimit.value = INSPECT_INITIAL_TURNS;
   inspectJumpLockUntil = 0;
   inspectFollowing.value = true;
@@ -307,7 +309,7 @@ function openInspect(m: SpaceMemberLive) {
 }
 
 function canInspect(m: SpaceMemberLive): boolean {
-  return m.status === "running" || m.status === "connecting" || runsOfBot(m.botId).length > 0;
+  return m.status === "running" || m.status === "connecting" || runsOfActor(spaceActorId(m)).length > 0;
 }
 
 function updateInspectScrollable() {
@@ -462,7 +464,7 @@ function inspectDispatchDuration(runId?: string): string {
 
 const inspectMentionKey = computed(() =>
   activeSpaceMembersLive.value
-    .map((m) => m.botName.trim())
+    .map((m) => spaceActorName(m).trim())
     .filter(Boolean)
     .sort()
     .join("\u0000"),
@@ -477,8 +479,8 @@ provide(spaceMarkdownKey, {
       return { kind: "you", name };
     }
     const member =
-      activeSpaceMembersLive.value.find((m) => m.botName === name) ??
-      activeSpaceMembersLive.value.find((m) => m.botName.toLowerCase() === name.toLowerCase());
+      activeSpaceMembersLive.value.find((m) => spaceActorName(m) === name) ??
+      activeSpaceMembersLive.value.find((m) => spaceActorName(m).toLowerCase() === name.toLowerCase());
     if (!member) return null;
 
     let task: string | undefined;
@@ -489,9 +491,9 @@ provide(spaceMarkdownKey, {
         for (let i = ownerRun.segments.length - 1; i >= 0; i--) {
           const seg = ownerRun.segments[i];
           if (seg.kind !== "dispatch") continue;
-          const entry = seg.dispatches.find(
-            (d) => d.botId === member.botId || d.botName === member.botName,
-          );
+          const entry =
+            seg.dispatches.find((d) => spaceActorId(d) === spaceActorId(member)) ??
+            seg.dispatches.find((d) => !member.workerId && d.botId === member.botId);
           if (entry) {
             task = entry.task;
             state = inspectDispatchState(entry.runId);
@@ -506,8 +508,8 @@ provide(spaceMarkdownKey, {
 
     return {
       kind: "member",
-      name: member.botName,
-      botId: member.botId,
+      name: spaceActorName(member),
+      botId: spaceActorId(member),
       avatar: avatarOf(member.botId),
       description: botById(member.botId)?.description,
       task,
@@ -788,7 +790,7 @@ async function onStopAll() {
 
         <div
           v-for="m in workerMembers"
-          :key="m.botId"
+          :key="spaceActorId(m)"
           class="group/card flex items-start gap-2.5 px-2 py-2 rounded-[10px] border border-solid transition-colors duration-130"
           :class="[
             canStop(m)
@@ -817,7 +819,7 @@ async function onStopAll() {
 
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-1.5 min-w-0">
-              <span class="text-[12.5px] fw-580 text-ink truncate">{{ m.botName }}</span>
+              <span class="text-[12.5px] fw-580 text-ink truncate">{{ spaceActorName(m) }}</span>
               <span class="px-1 h-[15px] rounded-[4px] bg-hover text-ink-3 text-[9.5px] fw-560 inline-flex items-center flex-none">
                 BOT
               </span>
@@ -861,13 +863,13 @@ async function onStopAll() {
             </Tooltip>
             <Tooltip
               v-if="canStop(m)"
-              :title="`停止 ${m.botName}${(m.queued ?? 0) > 0 ? '（含排队任务）' : ''}`"
+              :title="`停止 ${spaceActorName(m)}${(m.queued ?? 0) > 0 ? '（含排队任务）' : ''}`"
               :mouse-enter-delay="0.35"
             >
               <SpaceStopButton
-                :label="`停止 ${m.botName}`"
+                :label="`停止 ${spaceActorName(m)}`"
                 :cancelling="Boolean(m.cancelling)"
-                @stop="onStopBot(m.botId, m.botName)"
+                @stop="onStopBot(spaceActorId(m), spaceActorName(m))"
               />
             </Tooltip>
           </div>
@@ -920,7 +922,7 @@ async function onStopAll() {
             </div>
             <div class="min-w-0">
               <div class="flex items-center gap-1.5">
-                <span class="text-[14px] fw-600 text-ink truncate">{{ inspectDisplay.botName }}</span>
+                <span class="text-[14px] fw-600 text-ink truncate">{{ spaceActorName(inspectDisplay) }}</span>
                 <span
                   v-if="inspectDisplay.isLead"
                   class="px-1.5 h-[16px] rounded-[4px] bg-warn-soft text-warn text-[9.5px] fw-600 inline-flex items-center flex-none"
@@ -965,7 +967,7 @@ async function onStopAll() {
               variant="pill"
               :label="inspectDisplay.cancelling ? '强制停止' : '停止'"
               :cancelling="Boolean(inspectDisplay.cancelling)"
-              @stop="onStopBot(inspectDisplay.botId, inspectDisplay.botName)"
+              @stop="onStopBot(spaceActorId(inspectDisplay), spaceActorName(inspectDisplay))"
             />
             <button
               type="button"
@@ -981,7 +983,7 @@ async function onStopAll() {
         <!-- Chat-Style Scrollable History of All Turns for this Bot -->
         <MessageScroller
           ref="inspectScroller"
-          :key="`${space.id}:${sessionId}:${inspectDisplay.botId}`"
+          :key="`${space.id}:${sessionId}:${spaceActorId(inspectDisplay)}`"
           :follow="inspectFollowing"
           class="flex-1 min-h-0"
           :busy="inspectStreaming"
@@ -1090,7 +1092,7 @@ async function onStopAll() {
 
                     <template #header>
                       <div class="flex items-center gap-1.5 flex-wrap min-h-8 leading-none">
-                        <span class="text-[12.5px] fw-580 text-ink-2">{{ inspectDisplay.botName }}</span>
+                        <span class="text-[12.5px] fw-580 text-ink-2">{{ spaceActorName(inspectDisplay) }}</span>
                         <span class="text-[11px] font-mono text-ink-3">{{ timeOnlyText(turn.run.startedAt) }}</span>
                         <span v-if="!turn.run.end" class="inline-flex items-center gap-1 text-[11px] text-ok fw-530">
                           <span class="w-[5px] h-[5px] rounded-full bg-ok animate-[xc-pulse_1.2s_ease-in-out_infinite]" />
@@ -1126,7 +1128,7 @@ async function onStopAll() {
                             :resolve-duration="inspectDispatchDuration"
                             :has-reply="(id) => Boolean(inspectDispatchRun(id))"
                             :can-jump="false"
-                            @inspect="(botId) => (inspectBotId = botId)"
+                            @inspect="(actorId) => (inspectBotId = actorId)"
                           />
                           <div
                             v-else-if="block.kind === 'notice'"
