@@ -127,6 +127,11 @@ func (a *API) UpgradeAgents(ctx context.Context, opts AgentUpdateOptions) (*Agen
 	})
 	if report != nil && report.Summary.Updated > 0 {
 		a.h.refreshEnv()
+		for _, r := range report.Results {
+			if r.Status == auStatusUpdated {
+				a.h.invalidateAgentProbes(r.ID)
+			}
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -153,6 +158,7 @@ func (a *API) InstallAgent(ctx context.Context, agentID string, channel AgentUpd
 		return nil, err
 	}
 	a.h.refreshEnv()
+	a.h.invalidateAgentProbes(agentID)
 	// Re-inspect with refreshed environment so newly added shims/binaries are reflected accurately.
 	// Cap verification so an unreachable npm registry cannot leave the install stuck at 90%.
 	verifyCtx, vCancel := context.WithTimeout(runCtx, 20*time.Second)
@@ -197,6 +203,7 @@ func (a *API) UninstallAgent(ctx context.Context, agentID string) (*AgentUpdateR
 		return nil, err
 	}
 	a.h.refreshEnv()
+	a.h.invalidateAgentProbes(agentID)
 	verifyCtx, vCancel := context.WithTimeout(runCtx, 20*time.Second)
 	defer vCancel()
 	if report, ierr := auInspectAll(verifyCtx, a.h.environ(), AgentUpdateOptions{Only: []string{agentID}}); ierr == nil && len(report.Results) > 0 {
@@ -748,6 +755,9 @@ func (a *API) SaveSettings(s Settings) (Settings, error) {
 	}
 	if len(changedAgents) > 0 {
 		h.refreshEnvIfLoaded()
+		for id := range changedAgents {
+			h.invalidateAgentProbes(id)
+		}
 		h.recycleAgentSessions(changedAgents)
 	}
 	if h.remote != nil {
