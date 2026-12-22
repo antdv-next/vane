@@ -397,3 +397,227 @@ func TestRefreshDropsRemovedSessionRuntimeState(t *testing.T) {
 		t.Fatalf("sessions on disk = %+v, want only %s", sessions, initial[0].ID)
 	}
 }
+
+func writeConversationIndex(t *testing.T, dir string, metas []*Meta) {
+	t.Helper()
+	raw, err := json.Marshal(metas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "index.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readConversationIndex(t *testing.T, dir string) []*Meta {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, "index.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var metas []*Meta
+	if err := json.Unmarshal(raw, &metas); err != nil {
+		t.Fatal(err)
+	}
+	return metas
+}
+
+func TestRefreshPicksUpExternalConversations(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	dir := h.opts.DataDir
+
+	writeConversationIndex(t, dir, []*Meta{
+		{ID: "c-ext", Title: "外部对话", AgentID: "claude-code", AgentName: "Claude Code", Cwd: "/tmp/chat", CreatedAt: 1, UpdatedAt: 2},
+		{ID: "bot-ext-conv", Title: "外部 Bot 会话", AgentID: "codex", AgentName: "Codex", Cwd: "/tmp/bot", BotID: "bot-lead", BotName: "架构师", CreatedAt: 2, UpdatedAt: 3},
+	})
+	transcript := []Event{{"type": "user_message", "blocks": []any{map[string]any{"type": "text", "text": "你好"}}}}
+	raw, err := json.Marshal(transcript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "conversations", "c-ext.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var pushes []Push
+	h.opts.Push = func(p Push) { pushes = append(pushes, p) }
+
+	boot, err := api.Refresh()
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	got := map[string]Meta{}
+	for _, m := range boot.Conversations {
+		got[m.ID] = m
+	}
+	if got["c-ext"].Title != "外部对话" || got["bot-ext-conv"].BotID != "bot-lead" {
+		t.Fatalf("Refresh did not load external conversations: %+v", boot.Conversations)
+	}
+	conv, err := api.Open("c-ext")
+	if err != nil {
+		t.Fatalf("Open external conversation: %v", err)
+	}
+	if len(conv.Events) != 1 || conv.Events[0]["type"] != "user_message" {
+		t.Fatalf("external transcript not loaded: %+v", conv.Events)
+	}
+	pushed := map[string]bool{}
+	for _, p := range pushes {
+		if p.Kind == "meta" {
+			pushed[p.ConversationID] = true
+		}
+	}
+	if !pushed["c-ext"] || !pushed["bot-ext-conv"] {
+		t.Fatalf("expected meta pushes for external conversations, got %+v", pushes)
+	}
+}
+
+func TestRefreshUpdatesExternalConversation(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	dir := h.opts.DataDir
+	h.store.create(Meta{ID: "c1", Title: "旧标题", AgentID: "claude-code", AgentName: "Claude Code", Cwd: "/old", CreatedAt: 1, UpdatedAt: 2})
+	h.store.flush()
+
+	metas := readConversationIndex(t, dir)
+	if len(metas) != 1 {
+		t.Fatalf("index = %+v", metas)
+	}
+	metas[0].Title = "新标题"
+	metas[0].Cwd = "/new"
+	metas[0].Pinned = true
+	metas[0].UpdatedAt = 99
+	writeConversationIndex(t, dir, metas)
+
+	var sawMeta bool
+	h.opts.Push = func(p Push) {
+		if p.Kind == "meta" && p.ConversationID == "c1" && p.Meta != nil && p.Meta.Title == "新标题" {
+			sawMeta = true
+		}
+	}
+	boot, err := api.Refresh()
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	m, ok := h.store.meta("c1")
+	if !ok || m.Title != "新标题" || m.Cwd != "/new" || !m.Pinned || m.UpdatedAt != 99 {
+		t.Fatalf("external conversation update not applied: %+v ok=%v", m, ok)
+	}
+	if len(boot.Conversations) != 1 || boot.Conversations[0].Title != "新标题" {
+		t.Fatalf("bootstrap did not include updated conversation: %+v", boot.Conversations)
+	}
+	if !sawMeta {
+		t.Fatal("expected meta push for updated conversation")
+	}
+}
+
+func TestRefreshRemovesDeletedConversation(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	dir := h.opts.DataDir
+	h.store.create(Meta{ID: "keep", Title: "保留", AgentID: "claude-code", CreatedAt: 1, UpdatedAt: 2})
+	h.store.create(Meta{ID: "gone", Title: "删除", AgentID: "claude-code", CreatedAt: 1, UpdatedAt: 3})
+	h.store.append("gone", Event{"type": "user_message"}, Event{"type": "turn_end"})
+	h.store.flush()
+	if _, err := api.Open("gone"); err != nil {
+		t.Fatal(err)
+	}
+	transcriptPath := filepath.Join(dir, "conversations", "gone.json")
+	if _, err := os.Stat(transcriptPath); err != nil {
+		t.Fatal(err)
+	}
+
+	metas := readConversationIndex(t, dir)
+	kept := metas[:0]
+	for _, m := range metas {
+		if m.ID != "gone" {
+			kept = append(kept, m)
+		}
+	}
+	writeConversationIndex(t, dir, kept)
+
+	var removed string
+	h.opts.Push = func(p Push) {
+		if p.Kind == "removed" {
+			removed = p.ConversationID
+		}
+	}
+	boot, err := api.Refresh()
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if _, ok := h.store.meta("gone"); ok {
+		t.Fatal("removed conversation still exists in memory")
+	}
+	if removed != "gone" {
+		t.Fatalf("removed push = %q, want gone", removed)
+	}
+	for _, m := range boot.Conversations {
+		if m.ID == "gone" {
+			t.Fatalf("removed conversation still in bootstrap: %+v", boot.Conversations)
+		}
+	}
+	if _, err := os.Stat(transcriptPath); err != nil {
+		t.Fatalf("refresh deleted the conversation transcript: %v", err)
+	}
+}
+
+func TestRefreshRejectsMalformedConversationIndex(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	dir := h.opts.DataDir
+	h.store.create(Meta{ID: "keep", Title: "保留", AgentID: "claude-code", CreatedAt: 1, UpdatedAt: 2})
+	h.store.flush()
+	indexPath := filepath.Join(dir, "index.json")
+	bad := []byte("{not-json")
+	if err := os.WriteFile(indexPath, bad, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := api.Refresh(); err == nil {
+		t.Fatal("Refresh accepted malformed index.json")
+	}
+	if _, ok := h.store.meta("keep"); !ok {
+		t.Fatal("in-memory conversation was dropped after malformed refresh")
+	}
+	got, err := os.ReadFile(indexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(bad) {
+		t.Fatalf("malformed index.json was overwritten: %q", got)
+	}
+}
+
+func TestRefreshReloadsCachedConversationTranscript(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	dir := h.opts.DataDir
+	h.store.create(Meta{ID: "c1", Title: "会话", AgentID: "claude-code", CreatedAt: 1, UpdatedAt: 2})
+	h.store.append("c1", Event{"type": "user_message", "text": "before"}, Event{"type": "turn_end"})
+	h.store.flush()
+	conv, err := api.Open("c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(conv.Events) != 2 || conv.Events[0]["text"] != "before" {
+		t.Fatalf("initial transcript = %+v", conv.Events)
+	}
+
+	external := []Event{
+		{"type": "user_message", "text": "external"},
+		{"type": "turn_end"},
+	}
+	raw, err := json.Marshal(external)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "conversations", "c1.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.Refresh(); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	conv, err = api.Open("c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(conv.Events) != 2 || conv.Events[0]["text"] != "external" {
+		t.Fatalf("transcript cache was not reloaded from disk: %+v", conv.Events)
+	}
+}

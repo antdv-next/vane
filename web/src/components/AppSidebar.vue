@@ -114,6 +114,11 @@ const deleteBusy = ref(false);
 const showArchived = ref(false);
 const showArchivedBots = ref(false);
 const refreshing = ref(false);
+const refreshTooltip = computed(() => {
+  if (store.navMode === "bot") return "刷新 Bot 会话";
+  if (store.navMode === "space") return "刷新协作空间";
+  return "刷新工作目录与会话";
+});
 
 async function onRefreshList() {
   if (refreshing.value) return;
@@ -2641,7 +2646,7 @@ watch(
           </Button>
         </Tooltip>
 
-        <Tooltip title="刷新（重新读取 Bot 与协作空间）" :mouse-enter-delay="0.3">
+        <Tooltip :title="refreshTooltip" :mouse-enter-delay="0.3">
           <Button
             type="text"
             class="xc-conv-tb"
@@ -2931,7 +2936,7 @@ watch(
           </Button>
         </Tooltip>
 
-        <Tooltip title="刷新（重新读取 Bot 与协作空间）" :mouse-enter-delay="0.3">
+        <Tooltip :title="refreshTooltip" :mouse-enter-delay="0.3">
           <Button
             type="text"
             class="xc-conv-tb"
@@ -3090,7 +3095,7 @@ watch(
           </Button>
         </Tooltip>
 
-        <Tooltip title="刷新（重新读取 Bot 与协作空间）" :mouse-enter-delay="0.3">
+        <Tooltip :title="refreshTooltip" :mouse-enter-delay="0.3">
           <Button
             type="text"
             class="xc-conv-tb"

@@ -1259,7 +1259,7 @@ async function reload(fetchBoot: () => Promise<Bootstrap> = api.bootstrap) {
   else store.activeSpaceId = null;
 }
 
-/** Re-reads settings/Bots and spaces from disk on the host and refreshes the store. */
+/** Re-reads settings/Bots, conversation records, and spaces from disk on the host and refreshes the store. */
 export async function refreshHost() {
   await reload(() => api.refresh());
 }

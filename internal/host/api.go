@@ -83,8 +83,9 @@ func (a *API) Bootstrap() Bootstrap {
 	}
 }
 
-// Refresh re-reads settings/Bots and collaboration spaces from disk so changes
-// made by an agent or another host process show up without restarting.
+// Refresh re-reads settings/Bots, conversation records, and collaboration
+// spaces from disk so changes made by an agent or another host process show up
+// without restarting.
 func (a *API) Refresh() (Bootstrap, error) {
 	h := a.h
 	loaded, found, err := readSettingsFile(h.opts.DataDir)
@@ -95,6 +96,9 @@ func (a *API) Refresh() (Bootstrap, error) {
 		if _, err := a.SaveSettings(loaded); err != nil {
 			return Bootstrap{}, err
 		}
+	}
+	if err := h.reloadConversationsFromDisk(); err != nil {
+		return Bootstrap{}, err
 	}
 	if err := h.reloadSpacesFromDisk(); err != nil {
 		return Bootstrap{}, err

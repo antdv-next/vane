@@ -184,6 +184,102 @@ func (s *store) meta(id string) (Meta, bool) {
 	return *m, true
 }
 
+type conversationReloadResult struct {
+	added   []string
+	updated []string
+	removed []string
+}
+
+func persistedMetaSnapshot(m Meta) Meta {
+	m.Status = ""
+	m.Pending = 0
+	return m
+}
+
+// reloadFromDisk reconciles the in-memory conversation index with index.json
+// and drops clean transcript caches so subsequent reads pick up external edits.
+func (s *store) reloadFromDisk() (conversationReloadResult, error) {
+	var res conversationReloadResult
+	s.flushMu.Lock()
+	defer s.flushMu.Unlock()
+
+	indexPath := s.path(indexKey)
+	b, err := os.ReadFile(indexPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return res, nil
+	}
+	if err != nil {
+		return res, err
+	}
+	var list []*Meta
+	if err := json.Unmarshal(b, &list); err != nil {
+		return res, fmt.Errorf("解析 index.json 失败：%w", err)
+	}
+	diskMetas := make(map[string]*Meta, len(list))
+	for _, m := range list {
+		if m == nil || m.ID == "" {
+			continue
+		}
+		if _, dup := diskMetas[m.ID]; dup {
+			continue
+		}
+		cp := *m
+		cp.Status = "idle"
+		cp.Pending = 0
+		diskMetas[cp.ID] = &cp
+	}
+
+	s.mu.Lock()
+	for id, dm := range diskMetas {
+		if s.ephemeral[id] || s.gone[id] {
+			continue
+		}
+		prev, exists := s.metas[id]
+		if !exists {
+			s.metas[id] = dm
+			res.added = append(res.added, id)
+			continue
+		}
+		if persistedMetaSnapshot(*prev) != persistedMetaSnapshot(*dm) {
+			dm.Status, dm.Pending = prev.Status, prev.Pending
+			s.metas[id] = dm
+			res.updated = append(res.updated, id)
+		}
+	}
+	for id := range s.metas {
+		if s.ephemeral[id] {
+			continue
+		}
+		if _, ok := diskMetas[id]; ok {
+			continue
+		}
+		if s.dirty[id] || s.streaming[id] || s.flushing[id] {
+			continue
+		}
+		delete(s.metas, id)
+		delete(s.events, id)
+		delete(s.streams, id)
+		delete(s.streaming, id)
+		delete(s.revisions, id)
+		delete(s.dirty, id)
+		s.dropEventOrderLocked(id)
+		res.removed = append(res.removed, id)
+	}
+	for id := range s.events {
+		if s.ephemeral[id] || s.dirty[id] || s.streaming[id] || s.flushing[id] {
+			continue
+		}
+		delete(s.events, id)
+		delete(s.streams, id)
+		s.dropEventOrderLocked(id)
+	}
+	s.mu.Unlock()
+	sort.Strings(res.added)
+	sort.Strings(res.updated)
+	sort.Strings(res.removed)
+	return res, nil
+}
+
 // update changes a conversation's metadata under the lock and returns the result.
 func (s *store) update(id string, fn func(m *Meta)) (Meta, bool) {
 	s.mu.Lock()

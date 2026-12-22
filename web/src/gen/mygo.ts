@@ -1644,8 +1644,9 @@ export const Host = {
    */
   readTransferArchive: bind<[string, number, number], TransferChunk>("Host.ReadTransferArchive", (token: string, offset: number, maxBytes: number) => [token, offset, maxBytes]),
   /**
-   * Refresh re-reads settings/Bots and collaboration spaces from disk so changes
-   * made by an agent or another host process show up without restarting.
+   * Refresh re-reads settings/Bots, conversation records, and collaboration
+   * spaces from disk so changes made by an agent or another host process show up
+   * without restarting.
    */
   refresh: bind<[], Bootstrap>("Host.Refresh", () => []),
   /**

@@ -2011,6 +2011,57 @@ func (h *Host) syncAutoAllowForConversation(id string) {
 	cancel()
 }
 
+func (h *Host) reloadConversationsFromDisk() error {
+	if h.store == nil {
+		return nil
+	}
+	h.store.flush()
+	res, err := h.store.reloadFromDisk()
+	if err != nil {
+		return err
+	}
+	for _, id := range res.removed {
+		h.dropConversationRuntime(id)
+	}
+	for _, id := range res.added {
+		if m, ok := h.store.meta(id); ok {
+			h.pushMeta(m)
+		}
+	}
+	for _, id := range res.updated {
+		if m, ok := h.store.meta(id); ok {
+			h.pushMeta(m)
+		}
+	}
+	return nil
+}
+
+func (h *Host) dropConversationRuntime(id string) {
+	h.liveMu.Lock()
+	_, wasLive := h.lives[id]
+	delete(h.lives, id)
+	h.liveMu.Unlock()
+	if wasLive {
+		if sc, err := h.sidecar(); err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = sc.call(ctx, "close", map[string]any{"key": id}, nil)
+			cancel()
+		}
+	}
+	h.releaseBotRun(id)
+	if h.scheduler != nil {
+		h.scheduler.onSessionClosed(id, "对话已删除")
+	}
+	children := h.btwChildren(id)
+	h.btwForget(id)
+	h.opts.Push(Push{Kind: "removed", ConversationID: id})
+	for _, child := range children {
+		if m, ok := h.store.meta(child); ok && m.Ephemeral {
+			h.remove(child)
+		}
+	}
+}
+
 func (h *Host) remove(id string) {
 	h.liveMu.Lock()
 	_, wasLive := h.lives[id]
