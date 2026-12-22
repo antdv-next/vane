@@ -17,7 +17,7 @@ x-chat v2：Go（mygo）+ Vue + antdv-next 的桌面 agent 工作台，agent 全
 
 ## 数据
 
-- `~/.config/x-chat/settings.json`、`index.json`、`conversations/<id>.json`（原子写，400ms 合并）。
+- `~/.config/Vane/settings.json`、`index.json`、`conversations/<id>.json`（原子写，400ms 合并）。
 - 落盘前会折叠流式噪声：相邻 delta 合并、tool_call_update 折进 tool_call、plan 覆盖、权限结果标记到请求上（见 `store.go` 的 `compact`）。
 
 ## 检查

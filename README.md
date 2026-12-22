@@ -136,9 +136,9 @@ flowchart LR
 
 | Platform | Default Data Directory |
 | --- | --- |
-| **macOS** | `~/Library/Application Support/x-chat` |
-| **Linux** | `~/.config/x-chat` |
-| **Windows** | `%AppData%\x-chat` |
+| **macOS** | `~/Library/Application Support/Vane` |
+| **Linux** | `~/.config/Vane` |
+| **Windows** | `%AppData%\Vane` |
 
 Set `X_CHAT_DATA` to override the data directory. In `serve` mode, `X_CHAT_TOKEN` sets the access token unless `-token` or `-no-auth` overrides it.
 
