@@ -114,6 +114,77 @@ func TestFanOutBeyondTheLimitQueues(t *testing.T) {
 	}
 }
 
+func TestFanOutFromIdleMainRespectsRoleAndSessionLimits(t *testing.T) {
+	t.Run("role limit", func(t *testing.T) {
+		f := newSpawnFixture(t, SpaceInput{MaxRoleWorkers: 2})
+		f.dispatch(t, `[{"to":"前端","task":"A"},{"to":"前端","task":"B"},{"to":"前端","task":"C"}]`)
+		f.waitCall(t, "prompt", "bot-fe")
+		f.waitCall(t, "prompt", "bot-fe~2")
+		waitUntil(t, "third task queued on main", func() bool { return len(snapshotMember(f.h, f.sp, "bot-fe").queue) == 1 })
+		if got := f.workers(); len(got) != 1 || got[0] != "bot-fe~2" {
+			t.Fatalf("role limit exceeded when main started idle: %v", got)
+		}
+		if !f.hasNotice("改为排队执行") {
+			t.Error("expected overflow notice")
+		}
+	})
+
+	t.Run("session limit", func(t *testing.T) {
+		f := newSpawnFixture(t, SpaceInput{MaxRoleWorkers: 3, MaxSessionWorkers: 2})
+		f.dispatch(t, `[{"to":"前端","task":"A"},{"to":"前端","task":"B"},{"to":"测试","task":"Q"}]`)
+		f.waitCall(t, "prompt", "bot-fe")
+		f.waitCall(t, "prompt", "bot-qa")
+		waitUntil(t, "overflow queued on main", func() bool { return len(snapshotMember(f.h, f.sp, "bot-fe").queue) == 1 })
+		if got := f.workers(); len(got) != 0 {
+			t.Fatalf("session limit exceeded when multiple roles started idle: %v", got)
+		}
+		if !f.hasNotice("改为排队执行") {
+			t.Error("expected session-limit overflow notice")
+		}
+	})
+}
+
+func TestCloseSpaceWorkerAbortedByWorkKeepsWorktreeAndResumeID(t *testing.T) {
+	f := newSpawnFixture(t, SpaceInput{Cwd: initTestSpaceGitRepo(t)})
+	if err := f.send("@前端 任务", "spawn", ""); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(time.Minute); snapshotMember(f.h, f.sp, "bot-fe~2").activeRun == "" && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	wtPath := f.h.spaces.memberState(f.sp.ID, f.sid, "bot-fe~2").WorktreePath
+	if wtPath == "" || !isDir(wtPath) {
+		t.Fatalf("expected clean worktree for bot-fe~2, got %q", wtPath)
+	}
+	f.endTurn("bot-fe~2", "done")
+
+	calls, respond := lifecycleSidecar(t, f.h, map[string]bool{"close": true})
+	f.calls = calls
+	done := make(chan error, 1)
+	go func() { done <- f.closeWorker("bot-fe~2") }()
+	closing := lifecycleCall(t, calls, "close", f.key("bot-fe~2"))
+
+	if err := f.send("@前端 #2 继续", "queue", ""); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "arriving task waiting", func() bool {
+		f.h.spaceMu.Lock()
+		defer f.h.spaceMu.Unlock()
+		return f.h.spaceRuntimes[spaceRunKey(f.sp.ID, f.sid)].sessions["bot-fe~2"].starting
+	})
+	respond(closing)
+	if err := <-done; err == nil {
+		t.Fatal("expected closeSpaceWorker to abort when new work arrived")
+	}
+	open := f.waitCall(t, "open", "bot-fe~2")
+	if !strings.Contains(open, `"resumeId":"my-project-session"`) {
+		t.Fatalf("aborted close must preserve AcpSessionID for resume: %s", open)
+	}
+	if !isDir(wtPath) {
+		t.Fatalf("aborted close must preserve worktree %q", wtPath)
+	}
+}
+
 func TestIdleWorkerIsRecycledAndResumes(t *testing.T) {
 	f := newSpawnFixture(t, SpaceInput{})
 	f.spawnIdle(t, "bot-fe~2")

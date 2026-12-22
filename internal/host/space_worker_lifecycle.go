@@ -159,14 +159,36 @@ func (h *Host) closeSpaceWorker(ctx context.Context, spaceID, sessionID, workerI
 	defer resume()
 
 	h.closeSpaceWorkerAgent(spaceID, sessionID, workerID)
-	kept := h.dropCleanSpaceWorktree(ctx, spaceID, sessionID, workerID)
+
+	hasPendingWork := func(rt *spaceRuntime) bool {
+		if rt.pendingWakes[workerID] != nil || spaceWorkerActive(sess) || len(sess.pending) > 0 {
+			return true
+		}
+		for _, pd := range rt.pendingDispatches {
+			for _, e := range pd.entries {
+				if e.actorID() == workerID {
+					return true
+				}
+			}
+		}
+		return false
+	}
 
 	h.spaceMu.Lock()
 	sess.acpSessionID = ""
 	if sess.status == "ready" {
 		sess.status = "idle"
 	}
-	if spaceWorkerActive(sess) {
+	if hasPendingWork(rt) {
+		h.spaceMu.Unlock()
+		return fmt.Errorf("@%s 刚收到新任务，未关闭", name)
+	}
+	h.spaceMu.Unlock()
+
+	kept := h.dropCleanSpaceWorktree(ctx, spaceID, sessionID, workerID)
+
+	h.spaceMu.Lock()
+	if hasPendingWork(rt) {
 		h.spaceMu.Unlock()
 		return fmt.Errorf("@%s 刚收到新任务，未关闭", name)
 	}

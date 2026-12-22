@@ -342,7 +342,12 @@ watch(
     store.spaceSpawnRequest = null;
     if (req.sessionId !== sessionId.value) return;
     const tag = `@${req.botName}`;
-    if (!tokenizeDraft(draft.value).some((s) => s.type === "tag" && s.props?.label === tag)) insertMentionName(req.botName);
+    const hasRoleMention = tokenizeDraft(draft.value).some((s) => {
+      if (s.type !== "tag") return false;
+      const label = String(s.props?.label ?? "");
+      return label === tag || label.startsWith(`${tag} #`);
+    });
+    if (!hasRoleMention) insertMentionName(req.botName);
     spawnRequested.value = true;
     sendStrategy.value = "spawn";
   },

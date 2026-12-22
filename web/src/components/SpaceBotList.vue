@@ -841,6 +841,9 @@ async function onStopAll() {
                 </span>
               </template>
             </div>
+            <div v-if="leadMember.task" class="mt-1 text-[11px] leading-[15px] text-ink-2 truncate" :title="leadMember.task">
+              {{ leadMember.task }}
+            </div>
           </div>
 
           <div class="flex items-center gap-1 flex-none mt-0.5">
