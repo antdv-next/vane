@@ -663,6 +663,7 @@ func (h *Host) startSpaceSweeper() {
 				for _, k := range keys {
 					spaceID, sessionID := splitSpaceRunKey(k)
 					h.sweepSpaceRuntimeNow(spaceID, sessionID)
+					h.recycleIdleSpaceWorkers(spaceID, sessionID, now())
 				}
 			}
 		}

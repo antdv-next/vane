@@ -214,6 +214,8 @@ export const api = {
     call<void>("ReleaseSpaceClaim", id, sessionId, claimId),
   cancelSpaceSession: (id: string, sessionId: string) => call<void>("CancelSpaceSession", id, sessionId),
   cancelSpaceBot: (id: string, sessionId: string, botId: string) => call<void>("CancelSpaceBot", id, sessionId, botId),
+  closeSpaceWorker: (id: string, sessionId: string, workerId: string) =>
+    call<void>("CloseSpaceWorker", id, sessionId, workerId),
   respondSpace: (id: string, sessionId: string, botId: string, requestId: string, optionId: string) =>
     call<void>("RespondSpace", id, sessionId, botId, requestId, optionId),
   newSpaceSession: (id: string, name?: string) => call<SpaceSession>("NewSpaceSession", id, name ?? ""),

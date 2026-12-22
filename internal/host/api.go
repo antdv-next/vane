@@ -1149,6 +1149,12 @@ func (a *API) CancelSpaceWorker(ctx context.Context, id, sessionID, workerID str
 	return a.h.cancelSpaceWorker(context.WithoutCancel(ctx), id, sessionID, workerID)
 }
 
+// CloseSpaceWorker removes an idle parallel instance ("<botId>~<slot>") from one
+// space session. Its worktree is removed too unless it holds unmerged work.
+func (a *API) CloseSpaceWorker(ctx context.Context, id, sessionID, workerID string) error {
+	return a.h.closeSpaceWorker(context.WithoutCancel(ctx), id, sessionID, workerID)
+}
+
 // RespondSpace answers a permission request raised by a specific bot inside one
 // space session.
 func (a *API) RespondSpace(ctx context.Context, id, sessionID, botID, requestID, optionID string) error {

@@ -209,6 +209,10 @@ export interface SpaceMemberLive {
   cancelling?: boolean;
   worktreePath?: string;
   worktreeBranch?: string;
+  /** One-line preview of the running task. */
+  task?: string;
+  /** Idle parallel instance whose agent was shut down; it resumes with the next task. */
+  sleeping?: boolean;
 }
 
 export interface SpaceWorkerWorktree {

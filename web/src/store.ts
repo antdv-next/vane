@@ -38,6 +38,7 @@ import {
   normalizeLogoColor,
   type LogoColorValue,
 } from "./logoColor";
+import { numberedSpaceBots, spaceActorLabel } from "./spaceInstances";
 import { SpaceTranscriptSession } from "./spaceTranscript";
 import { resolveTerminalConfig } from "./terminalConfig";
 import {
@@ -143,8 +144,13 @@ export const store = reactive({
   activeSpaceSessionId: null as string | null,
   spaceDialogOpen: false,
   spaceDialogEditId: null as string | null,
-  /** Bot ID whose execution detail modal is open in SpaceBotList (shared so SpaceView can trigger it). */
+  /**
+   * Instance id (spaceActorId) or allSpaceInstancesId() whose execution detail
+   * modal is open in SpaceBotList (shared so SpaceView can trigger it).
+   */
   spaceInspectBotId: null as string | null,
+  /** Set by the member panel to have the composer address a new parallel instance of a member. */
+  spaceSpawnRequest: null as { sessionId: string; botName: string } | null,
   /** Bot ID currently inspected in the right-side BotWorkspacePanel. */
   botPanelBotId: null as string | null,
   /** When true, BotWorkspacePanel shows the Bot picker list before entering a specific Bot. */
@@ -776,6 +782,14 @@ export const activeSpaceMembersLive = computed<SpaceMemberLive[]>(() => {
   }
   return out;
 });
+/** Members of the active session to number as "#1" / "#2", see spaceInstances.ts. */
+export const activeSpaceNumberedBots = computed(() =>
+  numberedSpaceBots(
+    activeSpaceMembersLive.value,
+    activeSpaceTranscriptState.value?.index ?? [],
+    (activeSpaceTranscript.value?.items ?? []).filter((it) => it.kind === "bot_run"),
+  ),
+);
 export const activeWorkspaceCwd = computed(() => {
   if (store.navMode === "space") {
     const sp = activeSpace.value;
@@ -1390,6 +1404,7 @@ function resetHostStateForSwitch() {
   store.spaceDialogOpen = false;
   store.spaceDialogEditId = null;
   store.spaceInspectBotId = null;
+  store.spaceSpawnRequest = null;
   store.botPanelBotId = null;
   store.botPanelPicker = false;
   store.turnOutcome = {};
@@ -2361,6 +2376,7 @@ function syncSpacePendingPermissions(spaceId: string, sessionId: string, members
   const sessName = sp?.sessions?.find((s) => s.id === sessionId)?.name;
   const title = sp ? (sessName ? `${sp.name} · ${sessName}` : sp.name) : "协作空间";
   const next: PendingPermission[] = [];
+  const numbered = numberedSpaceBots(members);
   for (const member of members) {
     for (const ev of member.pendingRequests ?? []) {
       if (ev.type !== "permission_request" || !ev.requestId) continue;
@@ -2370,7 +2386,7 @@ function syncSpacePendingPermissions(spaceId: string, sessionId: string, members
         sessionId,
         botId: member.botId,
         workerId: member.workerId,
-        botName: spaceActorName(member),
+        botName: spaceActorLabel(member, numbered),
         title,
         agentId: member.agentId,
         agentName: member.agentName,
@@ -2478,7 +2494,7 @@ export function openSpaceDialog(editId: string | null = null) {
   store.spaceDialogOpen = true;
 }
 
-/** Takes an instance id (spaceActorId), like everything stored in spaceInspectBotId. */
+/** Takes an instance id (spaceActorId). */
 export function openSpaceBotInspect(actorId: string) {
   store.spaceInspectBotId = actorId;
 }
@@ -2759,6 +2775,8 @@ export const cancelSpaceSession = (spaceId: string, sessionId: string) =>
   api.cancelSpaceSession(spaceId, sessionId);
 export const cancelSpaceBot = (spaceId: string, sessionId: string, botId: string) =>
   api.cancelSpaceBot(spaceId, sessionId, botId);
+export const closeSpaceWorker = (spaceId: string, sessionId: string, workerId: string) =>
+  api.closeSpaceWorker(spaceId, sessionId, workerId);
 export const respondSpace = (spaceId: string, sessionId: string, botId: string, requestId: string, optionId: string) =>
   api.respondSpace(spaceId, sessionId, botId, requestId, optionId);
 

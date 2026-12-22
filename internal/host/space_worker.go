@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -316,13 +317,28 @@ func (s *spaceStore) workerIDs(spaceID, sessionID, roleID string) []string {
 		return nil
 	}
 	var out []string
-	for actorID := range s.loadStatesLocked(spaceRunKey(spaceID, sessionID)) {
-		if role, slot := splitSpaceWorkerID(actorID); slot > 1 && role == roleID {
+	for actorID, ms := range s.loadStatesLocked(spaceRunKey(spaceID, sessionID)) {
+		if role, slot := splitSpaceWorkerID(actorID); slot > 1 && role == roleID && !ms.Closed {
 			out = append(out, actorID)
 		}
 	}
 	sortSpaceWorkerIDs(out)
 	return out
+}
+
+// lastWorkerSlot is the highest slot on record for a bot, closed instances included.
+func (s *spaceStore) lastWorkerSlot(spaceID, sessionID, roleID string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	last := 1
+	if s.hasSessionLocked(spaceID, sessionID) {
+		for actorID := range s.loadStatesLocked(spaceRunKey(spaceID, sessionID)) {
+			if role, slot := splitSpaceWorkerID(actorID); role == roleID {
+				last = max(last, slot)
+			}
+		}
+	}
+	return last
 }
 
 func sortSpaceWorkerIDs(ids []string) {
@@ -380,11 +396,24 @@ func spaceWorkerActive(sess *spaceMemberSession) bool {
 // checkSpaceSpawnLocked reports why one more instance of each role in roleIDs
 // cannot be started. Idle instances do not count towards the limits.
 func (h *Host) checkSpaceSpawnLocked(sp Space, rt *spaceRuntime, roleIDs ...string) error {
+	return h.checkSpaceSpawnWithPendingLocked(sp, rt, nil, roleIDs...)
+}
+
+// checkSpaceSpawnWithPendingLocked is checkSpaceSpawnLocked plus pendingActors:
+// non-spawn instances from the same dispatch batch that are about to start and
+// therefore also occupy concurrency slots.
+func (h *Host) checkSpaceSpawnWithPendingLocked(sp Space, rt *spaceRuntime, pendingActors map[string]bool, roleIDs ...string) error {
 	leaderID := spaceLeaderTargetID(sp)
 	active := map[string]int{}
 	total := 0
 	for actorID, sess := range rt.sessions {
 		if roleID := spaceRoleID(actorID); roleID != leaderID && spaceWorkerActive(sess) {
+			active[roleID]++
+			total++
+		}
+	}
+	for actorID := range pendingActors {
+		if roleID := spaceRoleID(actorID); roleID != leaderID && !spaceWorkerActive(rt.sessions[actorID]) {
 			active[roleID]++
 			total++
 		}
@@ -432,10 +461,14 @@ func (h *Host) checkSpaceSpawn(sp Space, sessionID string, actorIDs []string) er
 // was never used in this session. The caller must follow up with
 // startReservedSpaceWorker, until which the instance counts as active.
 func (h *Host) reserveSpaceWorkerLocked(sp Space, rt *spaceRuntime, sessionID, roleID string) (string, error) {
-	if err := h.checkSpaceSpawnLocked(sp, rt, roleID); err != nil {
+	return h.reserveSpaceWorkerWithPendingLocked(sp, rt, sessionID, roleID, nil)
+}
+
+func (h *Host) reserveSpaceWorkerWithPendingLocked(sp Space, rt *spaceRuntime, sessionID, roleID string, pendingActors map[string]bool) (string, error) {
+	if err := h.checkSpaceSpawnWithPendingLocked(sp, rt, pendingActors, roleID); err != nil {
 		return "", err
 	}
-	last := max(rt.workerSlots[roleID], 1)
+	last := max(rt.workerSlots[roleID], h.spaces.lastWorkerSlot(sp.ID, sessionID, roleID))
 	for _, id := range h.spaceWorkerIDsLocked(rt, sp.ID, sessionID, roleID) {
 		_, slot := splitSpaceWorkerID(id)
 		last = max(last, slot)
@@ -566,12 +599,20 @@ func (h *Host) spawnSpaceQueuedTask(_ context.Context, spaceID, sessionID, actor
 // when it was the Leader's idea they queue on the main instance instead.
 func (h *Host) reserveSpaceDispatchWorkersLocked(sp Space, rt *spaceRuntime, sessionID string, entries []SpaceDispatchEntry) (rejected map[string]error, fallbacks []string) {
 	rejected = map[string]error{}
+	// Count non-spawn targets in the same batch that are still idle right now,
+	// so fan-out cannot exceed per-role or per-session limits.
+	pendingActors := map[string]bool{}
+	for _, e := range entries {
+		if e.Strategy != spaceStrategySpawn {
+			pendingActors[e.actorID()] = true
+		}
+	}
 	for i := range entries {
 		e := &entries[i]
 		if e.Strategy != spaceStrategySpawn {
 			continue
 		}
-		workerID, err := h.reserveSpaceWorkerLocked(sp, rt, sessionID, e.BotID)
+		workerID, err := h.reserveSpaceWorkerWithPendingLocked(sp, rt, sessionID, e.BotID, pendingActors)
 		switch {
 		case err == nil:
 			e.WorkerID = workerID
@@ -580,7 +621,10 @@ func (h *Host) reserveSpaceDispatchWorkersLocked(sp Space, rt *spaceRuntime, ses
 			rejected[e.RunID] = err
 		default:
 			e.Strategy = ""
-			fallbacks = append(fallbacks, fmt.Sprintf("%s；本次派发改为排队执行", err.Error()))
+			pendingActors[e.actorID()] = true
+			if text := fmt.Sprintf("%s；超出的任务改为排队执行", err.Error()); !slices.Contains(fallbacks, text) {
+				fallbacks = append(fallbacks, text)
+			}
 		}
 	}
 	return rejected, fallbacks
@@ -702,6 +746,8 @@ func (h *Host) newSpaceDispatchEntry(it spaceDispatchItem, locked string) SpaceD
 		Task:     it.Task,
 		Strategy: it.Strategy,
 		Handoff:  it.Handoff,
+
+		sequential: it.Sequential,
 	}
 	if locked != "" {
 		e.Strategy = locked

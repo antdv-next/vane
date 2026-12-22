@@ -1369,6 +1369,11 @@ type spaceMemberSession struct {
 	// lastAgentEventAt tracks the member's most recent stream output, so the
 	// empty-turn retry can tell a dropped prompt from a late one in flight.
 	lastAgentEventAt int64
+	// lastActiveAt is when the member last started or finished a run.
+	lastActiveAt int64
+	// suspending is open while the agent of an idle parallel instance is being
+	// shut down; new work for the instance waits for it to close.
+	suspending chan struct{}
 	// autoRetryUsed caps the empty-end_turn retry at one attempt; cleared as
 	// soon as a run produces real output again.
 	autoRetryUsed bool
@@ -2717,6 +2722,19 @@ func (h *Host) healSpaceTranscript(spaceID, sessionID string) {
 	}
 }
 
+func spaceRunTaskPreview(run *spaceRun) string {
+	switch run.source {
+	case "callback":
+		return "汇总成员的执行结果"
+	case "summarize":
+		return "整理群共享记忆"
+	}
+	if task := oneLine(run.task, 80); task != "" {
+		return task
+	}
+	return spaceAttachmentFallbackPreview(run.extraBlocks)
+}
+
 // botDisplayName names a bot, or one of its parallel instances ("前端 #2").
 func (h *Host) botDisplayName(botID string) string {
 	roleID, slot := splitSpaceWorkerID(botID)
@@ -2795,16 +2813,20 @@ func (h *Host) spaceMembersLive(sp Space, sessionID string) []SpaceMemberLive {
 				}
 				if sess.activeRun != nil {
 					item.ActiveRunID = sess.activeRun.runID
+					item.Task = spaceRunTaskPreview(sess.activeRun)
 				}
 				if sess.cancelRequestedAt > 0 {
 					item.Cancelling = true
 				}
 			}
 		}
-		if ms := h.spaces.memberState(sp.ID, sessionID, sessionBotID); ms.WorktreePath != "" {
+		ms := h.spaces.memberState(sp.ID, sessionID, sessionBotID)
+		if ms.WorktreePath != "" {
 			item.WorktreePath = ms.WorktreePath
 			item.WorktreeBranch = ms.WorktreeBranch
 		}
+		_, slot := splitSpaceWorkerID(sessionBotID)
+		item.Sleeping = slot > 1 && item.Status == "idle" && ms.AcpSessionID != ""
 	}
 
 	if mode == "agent" && sp.LeaderAgentID != "" {
@@ -3286,6 +3308,8 @@ type spaceDispatchItem struct {
 	Strategy string // "" (queue) | "interrupt" | "spawn"
 	Handoff  string
 	Task     string
+	// Sequential is set when the Leader explicitly wrote strategy "queue".
+	Sequential bool
 }
 
 func (it spaceDispatchItem) actorID() string { return spaceActorID(it.To, it.WorkerID) }
@@ -3727,6 +3751,8 @@ func parseSpaceDispatches(text string, sp Space, bots []Bot) ([]spaceDispatchIte
 				Task:     task,
 				Strategy: normalizeDispatchStrategy(looseJSONText(it.Strategy)),
 				Handoff:  looseJSONText(it.Handoff),
+
+				Sequential: strings.EqualFold(looseJSONText(it.Strategy), spaceStrategyQueue),
 			}
 			// A spawned task always gets a new instance.
 			if workerHint != "" && item.Strategy != spaceStrategySpawn {
@@ -3964,7 +3990,8 @@ func spaceRulesText(sp Space, sf SpaceFiles, bf BotFiles, isLead, isDedicatedLea
 			b.WriteString("- 派发协议：需要多任务并行或需要成员完成后回传汇总时，在回复**最末尾**附一个派发块（之后不要再输出任何文字），系统会唤醒对应成员执行并在完成后回传给你：\n")
 			b.WriteString("<dispatch>\n[{\"to\": \"<成员名称或botId>\", \"task\": \"清晰具体的子任务说明，带必要的上下文与验收标准\"}]\n</dispatch>\n")
 			b.WriteString("- `to` 必须逐字使用花名册中的成员名称或 botId，JSON 必须合法；无前后依赖的独立子任务才放在同一个派发块里并行。\n")
-			b.WriteString("- 派发项的可选字段：`strategy` 取 `queue`（默认，排在该成员当前任务之后）、`interrupt`（打断该成员当前回合，立即执行）或 `spawn`（新开该成员的并行实例，拥有全新上下文，不影响它正在做的事）；`workerId` 指定继续使用某个已有的并行实例；`handoff` 写交接背景（已有结论、相关文件、约束），新开并行实例时务必填写。用户为消息选定策略时，以用户的选择为准。\n")
+			b.WriteString("- 同一个派发块里给同一成员的多项任务，会自动分给它的多个并行实例同时执行，全部完成后统一回传给你汇总；有先后依赖或会改动相同文件的任务，请合并成一项，或把每一项的 `strategy` 写成 `queue` 让它依次执行。\n")
+			b.WriteString("- 派发项的可选字段：`strategy` 取 `queue`（排在该成员当前任务之后依次执行，单项任务默认如此）、`interrupt`（打断该成员当前回合，立即执行）或 `spawn`（新开该成员的并行实例，拥有全新上下文，不影响它正在做的事）；`workerId` 指定继续使用某个已有的并行实例；`handoff` 写交接背景（已有结论、相关文件、约束），新开并行实例时务必填写。用户为消息选定策略时，以用户的选择为准。\n")
 			b.WriteString("- 需要单个成员接手时，调用 `space_wake` 工具（目标用花名册中的 botId）；多任务并行仍用 `<dispatch>`。正文里的 `@名字` 只用于展示，不会唤醒任何人。\n")
 		}
 		if hasBoundProject {
@@ -4363,6 +4390,7 @@ func (h *Host) connectSpaceSessionWithWorktree(ctx context.Context, sp Space, se
 	h.spaces.setMemberState(sp.ID, sessionID, bot.ID, func(ms *SpaceMemberState) {
 		ms.AcpSessionID = openRes.AcpSessionID
 		ms.SessionCwd = sessionCwd
+		ms.Closed = false // a task that raced with closing brings the instance back
 	})
 	mVal, mLabel := extractModelFromConfigOptions(openRes.ConfigOptions, bot.ModelValue)
 	tVal, tLabel := extractThoughtFromConfigOptions(openRes.ConfigOptions, bot.ThoughtValue)
@@ -4834,6 +4862,7 @@ func (h *Host) runSpaceInvoke(ctx context.Context, inv *spaceInvoke, releasePend
 	// instead of dropping it, so user messages, dispatches and callbacks all
 	// survive an ongoing turn.
 	h.spaceMu.Lock()
+	h.waitSpaceWorkerResumedLocked(runKey, botID)
 	rt := h.spaceRuntimeLocked(runKey)
 	if rt == nil || rt.closing {
 		h.spaceMu.Unlock()
@@ -4935,6 +4964,7 @@ func (h *Host) runSpaceInvoke(ctx context.Context, inv *spaceInvoke, releasePend
 		sess.connectCancel = openCancel
 	}
 	sess.starting = false
+	sess.lastActiveAt = now()
 	claimedSession = true
 	h.spaceMu.Unlock()
 	defer openCancel()
@@ -5050,7 +5080,13 @@ func (h *Host) runSpaceInvoke(ctx context.Context, inv *spaceInvoke, releasePend
 	if slot > 1 && freshSession {
 		// A new parallel instance knows nothing yet: one bounded hand-off replaces
 		// the usual digest of recent messages.
-		recent := extractRecentSpaceDigestLimited(allEvents, afterSeq, digestBeforeSeq, digestLimit, bot.ID, 400)
+		excludeID := bot.ID
+		if ms.LastSeenSeq > 0 {
+			// It worked before but its agent could not resume: its own replies are
+			// all it has left to pick up from.
+			excludeID = ""
+		}
+		recent := extractRecentSpaceDigestLimited(allEvents, afterSeq, digestBeforeSeq, digestLimit, excludeID, 400)
 		handoffNote = buildSpaceContextHandoff(bot, inv.handoff, recent, h.spaceInstanceOverview(sp, sessionID, bot.ID))
 	} else {
 		digest = extractRecentSpaceDigestForBot(allEvents, afterSeq, digestBeforeSeq, digestLimit, bot.ID)
@@ -5433,6 +5469,7 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 				sess.status = "ready"
 			}
 			sess.cancelRequestedAt = 0
+			sess.lastActiveAt = now()
 			sess.pending = map[string]bool{}
 			sess.pendingReqs = nil
 			if run != nil && run.textBuf.Len() > 0 {
@@ -5730,6 +5767,9 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 		entries := make([]SpaceDispatchEntry, 0, len(dispatches))
 		for _, d := range dispatches {
 			entries = append(entries, h.newSpaceDispatchEntry(d, lockedStrategy))
+		}
+		if lockedStrategy == "" {
+			h.fanOutSpaceDispatch(spaceID, sessionID, entries)
 		}
 
 		if sp.ApproveDispatch {
@@ -6116,6 +6156,15 @@ func (h *Host) completeBatchWorker(spaceID, sessionID, batchID, runID, output, e
 
 func (h *Host) spaceSessionClosed(spaceID, sessionID, botID, reason string) {
 	runKey := spaceRunKey(spaceID, sessionID)
+	h.spaceMu.Lock()
+	if rt := h.spaceRuntimes[runKey]; rt != nil {
+		if sess := rt.sessions[botID]; sess != nil && sess.suspending != nil {
+			// Shut down on purpose while idle; work that arrives now must survive.
+			h.spaceMu.Unlock()
+			return
+		}
+	}
+	h.spaceMu.Unlock()
 	msg := "成员会话中断了"
 	if reason != "" {
 		msg += "：" + reason
