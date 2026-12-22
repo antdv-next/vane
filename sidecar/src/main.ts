@@ -1864,6 +1864,24 @@ export function configOptionValue(options: unknown[] | undefined, configId: stri
 }
 
 /**
+ * Some agents (Qoder) apply a model switch but return the config options from
+ * before the switch when the model request identity changes, skipping the
+ * config_option_update that would rebuild the model's thought-level choices.
+ * Retrying the request once then returns the refreshed option list.
+ */
+export function isStaleConfigResponse(
+  options: unknown[] | undefined,
+  configId: string,
+  value: unknown,
+  before: string,
+): boolean {
+  if (!options?.length) return false;
+  const want = value == null ? "" : String(value);
+  if (want === "" || want === before) return false;
+  return configOptionValue(options, configId) !== want;
+}
+
+/**
  * Some agents (notably oh-my-pi) apply a config option, push config_option_update,
  * and only then reject the set_config_option RPC. The request is effectively
  * satisfied, so reporting an error would leave the UI showing a model the host
@@ -2391,6 +2409,7 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
         ? { sessionId: live.session.id, configId, type: "boolean" as const, value }
         : { sessionId: live.session.id, configId, value: String(value) };
     const before = configOptionValue(live.lastConfigOptions, configId) ?? "";
+    const want = value == null ? "" : String(value);
     let configOptions: unknown[] = [];
     try {
       const response = await live.session.setConfigOption(request);
@@ -2399,6 +2418,26 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
       const applied = await appliedConfigOptions(live, configId, value, before);
       if (!applied) throw error;
       configOptions = applied;
+    }
+    if (isStaleConfigResponse(configOptions, configId, value, before)) {
+      const latest = live.lastConfigOptions;
+      if (latest && configOptionValue(latest, configId) === want) {
+        configOptions = latest;
+      } else {
+        // The first request succeeded but returned pre-switch options. Send it
+        // once more so the agent rebuilds its config option list; keep the
+        // original success if the retry is rejected (e.g. already-applied).
+        try {
+          const retry = await live.session.setConfigOption(request);
+          if (Array.isArray(retry.configOptions) && retry.configOptions.length) configOptions = retry.configOptions;
+        } catch {
+          /* first call already succeeded */
+        }
+        if (isStaleConfigResponse(configOptions, configId, value, before)) {
+          const settled = await appliedConfigOptions(live, configId, value, before, 120);
+          if (settled) configOptions = settled;
+        }
+      }
     }
     // An empty list means the agent omitted configOptions from its response;
     // pushing it would clear every option in the host's live state.
