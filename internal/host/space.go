@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -386,10 +387,7 @@ func (s *spaceStore) update(id string, fn func(sp *Space)) (Space, bool) {
 	return cp, true
 }
 
-func (s *spaceStore) remove(id string) {
-	s.flushMu.Lock()
-	defer s.flushMu.Unlock()
-	s.mu.Lock()
+func (s *spaceStore) dropSpaceLocked(id string) []*spaceSessionRepository {
 	delete(s.spaces, id)
 	delete(s.sessions, id)
 	spaceID := id + "/"
@@ -427,6 +425,33 @@ func (s *spaceStore) remove(id string) {
 			delete(s.dirty, key)
 		}
 	}
+	return repos
+}
+
+func (s *spaceStore) dropSessionLocked(spaceID, sessionID string) *spaceSessionRepository {
+	runKey := spaceRunKey(spaceID, sessionID)
+	delete(s.events, runKey)
+	s.dropEventOrderLocked(runKey)
+	delete(s.streams, runKey)
+	delete(s.seqs, runKey)
+	delete(s.states, runKey)
+	delete(s.migrating, runKey)
+	delete(s.migrationRetry, runKey)
+	delete(s.dirty, "ev:"+runKey)
+	delete(s.dirty, "st:"+runKey)
+	repo := s.repos[runKey]
+	if repo != nil {
+		delete(s.repos, runKey)
+		s.dropRepoOrderLocked(runKey)
+	}
+	return repo
+}
+
+func (s *spaceStore) remove(id string) {
+	s.flushMu.Lock()
+	defer s.flushMu.Unlock()
+	s.mu.Lock()
+	repos := s.dropSpaceLocked(id)
 	s.gone[id] = true
 	s.markDirtyLocked("\x00index")
 	s.schedule()
@@ -435,6 +460,186 @@ func (s *spaceStore) remove(id string) {
 		_ = repo.close()
 	}
 	_ = os.RemoveAll(s.spaceDir(id))
+}
+
+type spaceReloadResult struct {
+	added           []string
+	updated         []string
+	removed         []string
+	removedSessions []spaceSessionRef
+}
+
+type spaceSessionRef struct {
+	spaceID   string
+	sessionID string
+}
+
+func normalizeActiveSessionID(current string, sessions []*SpaceSession) string {
+	if current == "" {
+		if len(sessions) > 0 {
+			return sessions[0].ID
+		}
+		return ""
+	}
+	for _, sess := range sessions {
+		if sess != nil && sess.ID == current {
+			return current
+		}
+	}
+	var next *SpaceSession
+	for _, sess := range sessions {
+		if sess == nil || sess.Archived {
+			continue
+		}
+		if next == nil || sess.UpdatedAt > next.UpdatedAt {
+			next = sess
+		}
+	}
+	if next != nil {
+		return next.ID
+	}
+	return ""
+}
+
+func persistedSpaceSnapshot(sp Space) Space {
+	sp.Dir = ""
+	sp.WorkspaceDir = ""
+	sp.Status = ""
+	sp.RunningBotIDs = nil
+	sp.Pending = 0
+	sp.Sessions = nil
+	return sp
+}
+
+// reloadFromDisk reconciles the in-memory space index with spaces_index.json
+// and each space's sessions.json. It is used after an agent or another host
+// process edits the data directory while this host is running.
+func (s *spaceStore) reloadFromDisk() (spaceReloadResult, error) {
+	var res spaceReloadResult
+	s.flushMu.Lock()
+	defer s.flushMu.Unlock()
+
+	indexPath := filepath.Join(s.dir, "spaces_index.json")
+	b, err := os.ReadFile(indexPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return res, nil
+	}
+	if err != nil {
+		return res, err
+	}
+	var list []*Space
+	if err := json.Unmarshal(b, &list); err != nil {
+		return res, fmt.Errorf("解析 spaces_index.json 失败：%w", err)
+	}
+	type diskSpace struct {
+		sp          *Space
+		sessions    []*SpaceSession
+		hasSessions bool
+	}
+	var diskSpaces []diskSpace
+	seenDisk := map[string]bool{}
+	for _, sp := range list {
+		if sp == nil || sp.ID == "" || seenDisk[sp.ID] {
+			continue
+		}
+		seenDisk[sp.ID] = true
+		sp.Dir = filepath.Join(s.dir, "spaces", sp.ID)
+		sp.WorkspaceDir = ""
+		sp.Status = "idle"
+		sp.RunningBotIDs = nil
+		sp.Pending = 0
+		sp.Sessions = nil
+		if sp.MemberBotIDs == nil {
+			sp.MemberBotIDs = []string{}
+		}
+		ssPath := s.sessionsPath(sp.ID)
+		var sessions []*SpaceSession
+		hasSessions := false
+		if sb, serr := os.ReadFile(ssPath); serr == nil {
+			var parsed []*SpaceSession
+			if jerr := json.Unmarshal(sb, &parsed); jerr != nil {
+				return res, fmt.Errorf("解析协作空间会话失败：%w", jerr)
+			}
+			kept := make([]*SpaceSession, 0, len(parsed))
+			for _, x := range parsed {
+				if x != nil && x.ID != "" {
+					kept = append(kept, x)
+				}
+			}
+			sessions = kept
+			hasSessions = true
+		} else if !errors.Is(serr, os.ErrNotExist) {
+			return res, serr
+		}
+		diskSpaces = append(diskSpaces, diskSpace{sp: sp, sessions: sessions, hasSessions: hasSessions})
+	}
+
+	s.mu.Lock()
+	var removedRepos []*spaceSessionRepository
+	seen := make(map[string]bool, len(diskSpaces))
+	for _, ds := range diskSpaces {
+		sp := ds.sp
+		seen[sp.ID] = true
+		prev, exists := s.spaces[sp.ID]
+		sessionsChanged := false
+		metaChanged := false
+		if ds.hasSessions {
+			newSessionIDs := make(map[string]bool, len(ds.sessions))
+			for _, sess := range ds.sessions {
+				newSessionIDs[sess.ID] = true
+			}
+			if exists {
+				for _, old := range s.sessions[sp.ID] {
+					if old == nil || newSessionIDs[old.ID] {
+						continue
+					}
+					if repo := s.dropSessionLocked(sp.ID, old.ID); repo != nil {
+						removedRepos = append(removedRepos, repo)
+					}
+					res.removedSessions = append(res.removedSessions, spaceSessionRef{spaceID: sp.ID, sessionID: old.ID})
+				}
+			}
+			sessionsChanged = !reflect.DeepEqual(s.sessions[sp.ID], ds.sessions)
+			s.sessions[sp.ID] = ds.sessions
+			if nextActive := normalizeActiveSessionID(sp.ActiveSessionID, ds.sessions); nextActive != sp.ActiveSessionID {
+				sp.ActiveSessionID = nextActive
+				metaChanged = true
+			}
+			if metaChanged {
+				s.markDirtyLocked("\x00index")
+				s.schedule()
+			}
+		}
+		if exists {
+			if sessionsChanged || metaChanged || !reflect.DeepEqual(persistedSpaceSnapshot(*prev), persistedSpaceSnapshot(*sp)) {
+				res.updated = append(res.updated, sp.ID)
+			}
+		} else {
+			res.added = append(res.added, sp.ID)
+		}
+		s.spaces[sp.ID] = sp
+	}
+	for id := range s.spaces {
+		if seen[id] {
+			continue
+		}
+		removedRepos = append(removedRepos, s.dropSpaceLocked(id)...)
+		res.removed = append(res.removed, id)
+	}
+	for _, ds := range diskSpaces {
+		if ds.hasSessions {
+			continue
+		}
+		if _, ok := s.sessions[ds.sp.ID]; ok {
+			continue
+		}
+		s.loadSessionsLocked(ds.sp.ID)
+	}
+	s.mu.Unlock()
+	for _, repo := range removedRepos {
+		_ = repo.close()
+	}
+	return res, nil
 }
 
 func (s *spaceStore) touchEventLocked(runKey string) {
@@ -2132,6 +2337,88 @@ func (h *Host) deleteSpace(id string) error {
 	h.spaces.remove(id)
 	h.opts.Push(Push{Kind: "space_removed", SpaceID: id})
 	return nil
+}
+
+// reloadSpacesFromDisk picks up space definitions added, changed, or removed
+// by an external process and notifies connected clients.
+func (h *Host) reloadSpacesFromDisk() error {
+	if h.spaces == nil {
+		return nil
+	}
+	h.spaces.flush()
+	res, err := h.spaces.reloadFromDisk()
+	if err != nil {
+		return err
+	}
+	for _, id := range res.removed {
+		h.closeSpaceRuntimeAll(id)
+		h.opts.Push(Push{Kind: "space_removed", SpaceID: id})
+	}
+	for _, ref := range res.removedSessions {
+		h.closeSpaceSessionRuntime(ref.spaceID, ref.sessionID)
+	}
+	if len(res.added) == 0 && len(res.updated) == 0 && len(res.removedSessions) == 0 {
+		return nil
+	}
+	h.syncAllSpaceRosters()
+	for _, id := range append(append([]string{}, res.added...), res.updated...) {
+		if sp, ok := h.spaces.get(id); ok {
+			h.pushSpaceMeta(sp)
+		}
+	}
+	for _, ref := range res.removedSessions {
+		h.opts.Push(Push{Kind: "space_session_removed", SpaceID: ref.spaceID, SessionID: ref.sessionID})
+	}
+	return nil
+}
+
+func (h *Host) closeSpaceSessionRuntime(spaceID, sessionID string) {
+	runKey := spaceRunKey(spaceID, sessionID)
+	h.spaceMu.Lock()
+	rt := h.spaceRuntimes[runKey]
+	if rt == nil {
+		h.spaceMu.Unlock()
+		return
+	}
+	rt.closing = true
+	rt.cancelGen++
+	rt.batches = map[string]*spaceDispatchBatch{}
+	rt.pendingDispatches = map[string]*spacePendingDispatch{}
+	var bots []string
+	var cancels []context.CancelFunc
+	for botID, sess := range rt.sessions {
+		bots = append(bots, botID)
+		if sess == nil {
+			continue
+		}
+		sess.queue = nil
+		if sess.connectCancel != nil {
+			cancels = append(cancels, sess.connectCancel)
+		}
+	}
+	h.spaceMu.Unlock()
+
+	if rt.cancelCalls != nil {
+		rt.cancelCalls()
+	}
+	for _, cancel := range cancels {
+		cancel()
+	}
+	rt.calls.Wait()
+	if len(bots) > 0 {
+		if sc, err := h.sidecar(); err == nil {
+			for _, botID := range bots {
+				ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+				_ = sc.call(ctx, "close", map[string]any{"key": spaceSessionKey(spaceID, sessionID, botID)}, nil)
+				cancel()
+			}
+		}
+	}
+	h.spaceMu.Lock()
+	if h.spaceRuntimes[runKey] == rt {
+		delete(h.spaceRuntimes, runKey)
+	}
+	h.spaceMu.Unlock()
 }
 
 // closeSpaceRuntimeAll closes every member session of every session in a space

@@ -83,6 +83,25 @@ func (a *API) Bootstrap() Bootstrap {
 	}
 }
 
+// Refresh re-reads settings/Bots and collaboration spaces from disk so changes
+// made by an agent or another host process show up without restarting.
+func (a *API) Refresh() (Bootstrap, error) {
+	h := a.h
+	loaded, found, err := readSettingsFile(h.opts.DataDir)
+	if err != nil {
+		return Bootstrap{}, err
+	}
+	if found {
+		if _, err := a.SaveSettings(loaded); err != nil {
+			return Bootstrap{}, err
+		}
+	}
+	if err := h.reloadSpacesFromDisk(); err != nil {
+		return Bootstrap{}, err
+	}
+	return a.Bootstrap(), nil
+}
+
 // Agents probes the agents again (after the user installed one, say).
 func (a *API) Agents() []AgentInfo { return a.h.agents() }
 

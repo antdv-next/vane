@@ -98,6 +98,8 @@ async function call<T>(method: string, ...args: unknown[]): Promise<T> {
 
 export const api = {
   bootstrap: () => call<Bootstrap>("Bootstrap"),
+  /** Re-reads settings/Bots and collaboration spaces from disk on the host. */
+  refresh: () => call<Bootstrap>("Refresh"),
   replayPushes: (afterSeq: number, pushEpoch = "") => call<PushReplayResult>("ReplayPushes", afterSeq, pushEpoch),
   agents: () => call<AgentInfo[]>("Agents"),
   inspectAgentUpdates: (opts: AgentUpdateOptions = {}) => call<AgentUpdateReport>("InspectAgentUpdates", opts),

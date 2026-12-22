@@ -914,8 +914,8 @@ func normalizeSendKey(raw string) string {
 	}
 }
 
-func loadSettings(dir string) Settings {
-	s := Settings{
+func defaultSettings() Settings {
+	return Settings{
 		Theme:           "system",
 		ThemeBackground: "acrylic",
 		FileViewerMode:  "docked",
@@ -929,9 +929,9 @@ func loadSettings(dir string) Settings {
 		ChatModels:      map[string]ChatModelPref{},
 		Bots:            []Bot{},
 	}
-	if b, err := os.ReadFile(filepath.Join(dir, "settings.json")); err == nil {
-		_ = json.Unmarshal(b, &s)
-	}
+}
+
+func normalizeLoadedSettings(s Settings) Settings {
 	if s.Agents == nil {
 		s.Agents = map[string]AgentOverride{}
 	}
@@ -958,6 +958,31 @@ func loadSettings(dir string) Settings {
 	s.SendKey = normalizeSendKey(s.SendKey)
 	s.Terminal = normalizeTerminalSettings(s.Terminal)
 	return s
+}
+
+func loadSettings(dir string) Settings {
+	s := defaultSettings()
+	if b, err := os.ReadFile(filepath.Join(dir, "settings.json")); err == nil {
+		_ = json.Unmarshal(b, &s)
+	}
+	return normalizeLoadedSettings(s)
+}
+
+// readSettingsFile strictly parses settings.json for an explicit refresh. A
+// missing file is reported as absent instead of resetting settings to defaults.
+func readSettingsFile(dir string) (Settings, bool, error) {
+	b, err := os.ReadFile(filepath.Join(dir, "settings.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return Settings{}, false, nil
+	}
+	if err != nil {
+		return Settings{}, false, err
+	}
+	s := defaultSettings()
+	if err := json.Unmarshal(b, &s); err != nil {
+		return Settings{}, false, fmt.Errorf("解析 settings.json 失败：%w", err)
+	}
+	return normalizeLoadedSettings(s), true, nil
 }
 
 func normalizeLogoColor(raw string) string {
