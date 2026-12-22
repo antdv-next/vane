@@ -965,6 +965,14 @@ export interface SpaceResumeResult {
   resetRequired?: boolean;
 }
 
+/** SpaceSendOptions carries the per-message options of SendSpaceWithOptions. */
+export interface SpaceSendOptions {
+  /** Strategy is "queue" (default) or "interrupt". */
+  strategy?: string;
+  /** IdempotencyKey deduplicates retried calls when non-empty. */
+  idempotencyKey?: string;
+}
+
 /**
  * SpaceSession is one collaboration thread inside a space: its own transcript
  * and fresh member agent contexts, while the space's members / SOUL / MEMORY
@@ -1441,7 +1449,10 @@ export const Host = {
    * fails with a cancellation error. Pass an empty agentID to cancel a batch upgrade.
    */
   cancelAgentInstall: bind<[string], void>("Host.CancelAgentInstall", (agentID: string) => [agentID]),
-  /** CancelSpaceBot stops a single running bot inside one space session. */
+  /**
+   * CancelSpaceBot stops a single running bot inside one space session and drops
+   * its queued tasks.
+   */
   cancelSpaceBot: bind<[string, string, string], void>("Host.CancelSpaceBot", (id: string, sessionID: string, botID: string) => [id, sessionID, botID]),
   /** CancelSpaceQueuedTask removes a single pending invoke from a member's queue. */
   cancelSpaceQueuedTask: bind<[string, string, string, string], void>("Host.CancelSpaceQueuedTask", (id: string, sessionID: string, botID: string, runID: string) => [id, sessionID, botID, runID]),
@@ -1450,6 +1461,11 @@ export const Host = {
    * its pending Lead callbacks.
    */
   cancelSpaceSession: bind<[string, string], void>("Host.CancelSpaceSession", (id: string, sessionID: string) => [id, sessionID]),
+  /**
+   * CancelSpaceWorker stops only the current turn of one member and keeps its
+   * queue, unlike CancelSpaceBot which also drops the queued tasks.
+   */
+  cancelSpaceWorker: bind<[string, string, string], void>("Host.CancelSpaceWorker", (id: string, sessionID: string, workerID: string) => [id, sessionID, workerID]),
   cancelTransferJob: bind<[string], void>("Host.CancelTransferJob", (id: string) => [id]),
   /**
    * CheckUpdates opens the app's update window; the check itself runs in the
@@ -1560,9 +1576,9 @@ export const Host = {
   /** Interrupt explicitly cancels a running conversation turn and runs blocks next. */
   interrupt: bind<[string, Record<string, unknown>[], string], void>("Host.Interrupt", (id: string, blocks: Record<string, unknown>[], idempotencyKey: string) => [id, blocks, idempotencyKey]),
   /**
-   * InterruptSpace aborts the current orchestration, running bots, pending
-   * dispatches and queued tasks in one space session, then immediately sends the
-   * user's steering message as a high-priority override.
+   * InterruptSpace is SendSpaceWithOptions with the "interrupt" strategy. Other
+   * members, existing queues and pending dispatches are left untouched; use
+   * CancelSpaceSession to stop everything.
    */
   interruptSpace: bind<[string, string, Record<string, unknown>[], string], void>("Host.InterruptSpace", (id: string, sessionID: string, blocks: Record<string, unknown>[], idempotencyKey: string) => [id, sessionID, blocks, idempotencyKey]),
   /**
@@ -1734,6 +1750,13 @@ export const Host = {
    * non-empty, duplicate/retried calls with the same key are deduplicated.
    */
   sendSpace: bind<[string, string, Record<string, unknown>[], string], void>("Host.SendSpace", (id: string, sessionID: string, blocks: Record<string, unknown>[], idempotencyKey: string) => [id, sessionID, blocks, idempotencyKey]),
+  /**
+   * SendSpaceWithOptions sends a user message with an explicit strategy: "queue"
+   * (default) runs it after the target's current work, "interrupt" cancels only
+   * the target's current turn and runs it next. The target is every @-mentioned
+   * member, or the Leader when nobody is mentioned.
+   */
+  sendSpaceWithOptions: bind<[string, string, Record<string, unknown>[], SpaceSendOptions], void>("Host.SendSpaceWithOptions", (id: string, sessionID: string, blocks: Record<string, unknown>[], opts: SpaceSendOptions) => [id, sessionID, blocks, opts]),
   /** SetConfig changes a session config option, such as the model. */
   setConfig: bind<[string, string, unknown], void>("Host.SetConfig", (id: string, configID: string, value: unknown) => [id, configID, value]),
   /** SetMode switches the session mode (e.g. plan mode). */

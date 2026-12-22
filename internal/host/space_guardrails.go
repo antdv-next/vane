@@ -124,15 +124,16 @@ func (h *Host) spaceArbitrationHint(runKey, botID string, triggerSeq int64) stri
 	return fmt.Sprintf("【多成员仲裁】本条消息同时提到了多位成员（主回复者：%s）；请仅从你的专业角度补充增量信息，避免逐字重复主回复者内容。", h.botDisplayName(primaryID))
 }
 
-// coalesceSpaceQueueLocked merges duplicate or bursty pending wakes for the
-// same busy member into a single pending rerun instead of stacking duplicates.
+// coalesceSpaceQueueLocked merges bursty pending space_wake handoffs for the
+// same busy member into a single pending rerun instead of stacking them. Only
+// handoffs merge: a message the user queued always keeps its own entry.
 // Returns (coalesced, queueLen).
 func coalesceSpaceQueueLocked(sess *spaceMemberSession, inv *spaceInvoke) (bool, int) {
 	if sess == nil || inv == nil || len(sess.queue) == 0 {
 		return false, 0
 	}
 	// Batch worker tasks carry distinct runIDs that must settle their batch individually.
-	if inv.batchID != "" {
+	if inv.batchID != "" || inv.source != "handoff" {
 		return false, len(sess.queue)
 	}
 	for _, existing := range sess.queue {
@@ -145,12 +146,7 @@ func coalesceSpaceQueueLocked(sess *spaceMemberSession, inv *spaceInvoke) (bool,
 			continue
 		}
 		// Coalesce consecutive handoffs into a single pending rerun.
-		if inv.source == "handoff" && existing.source == "handoff" {
-			mergeSpaceInvokeInto(existing, inv)
-			return true, len(sess.queue)
-		}
-		// Exact duplicate triggerSeq for same mention/lead source -> coalesce.
-		if inv.triggerSeq > 0 && existing.triggerSeq == inv.triggerSeq && existing.source == inv.source {
+		if existing.source == "handoff" {
 			mergeSpaceInvokeInto(existing, inv)
 			return true, len(sess.queue)
 		}

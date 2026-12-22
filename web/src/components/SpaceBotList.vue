@@ -36,6 +36,7 @@ import {
 } from "../transcript";
 import type { SpaceMemberLive } from "../types";
 import BotAvatar from "./BotAvatar.vue";
+import SpaceStopButton from "./SpaceStopButton.vue";
 import PlanCard from "./PlanCard.vue";
 import ProviderIcon from "./ProviderIcon.vue";
 import SpaceDispatchBar from "./SpaceDispatchBar.vue";
@@ -47,6 +48,7 @@ const sessionId = computed(() => store.activeSpaceSessionId);
 const leadMember = computed(() => activeSpaceMembersLive.value.find((m) => m.isLead) ?? null);
 const workerMembers = computed(() => activeSpaceMembersLive.value.filter((m) => !m.isLead));
 const totalCount = computed(() => activeSpaceMembersLive.value.length);
+const anyCancelling = computed(() => activeSpaceMembersLive.value.some((m) => Boolean(m.cancelling)));
 const runningCount = computed(
   () => activeSpaceMembersLive.value.filter((m) => m.status === "running" || m.status === "connecting").length,
 );
@@ -675,15 +677,13 @@ async function onStopAll() {
         <span class="text-[11px] font-mono text-ink-3 px-1.5 py-[1px] rounded-full bg-hover">{{ totalCount }}</span>
       </div>
       <span class="flex-1" />
-      <button
+      <SpaceStopButton
         v-if="runningCount > 0"
-        type="button"
-        class="inline-flex items-center gap-1 h-[24px] px-2 rounded-[7px] border border-solid border-err/30 bg-err-soft text-err text-[11px] fw-560 cursor-pointer transition-opacity hover:opacity-85"
-        @click="onStopAll"
-      >
-        <Icon icon="lucide:square" :width="9" :height="9" />
-        <span>停止全部 ({{ runningCount }})</span>
-      </button>
+        variant="pill"
+        :label="anyCancelling ? '强制停止' : `停止全部 (${runningCount})`"
+        :cancelling="anyCancelling"
+        @stop="onStopAll"
+      />
     </div>
 
     <!-- Grouped Member List -->
@@ -770,13 +770,11 @@ async function onStopAll() {
               :title="`停止 ${leadMember.botName}${(leadMember.queued ?? 0) > 0 ? '（含排队任务）' : ''}`"
               :mouse-enter-delay="0.35"
             >
-              <button
-                type="button"
-                class="inline-grid place-items-center w-[24px] h-[24px] rounded-[7px] border-0 p-0 bg-err-soft text-err cursor-pointer flex-none transition-colors hover:bg-err hover:text-white"
-                @click.stop="onStopBot(leadMember.botId, leadMember.botName)"
-              >
-                <Icon icon="lucide:square" :width="9" :height="9" />
-              </button>
+              <SpaceStopButton
+                :label="`停止 ${leadMember.botName}`"
+                :cancelling="Boolean(leadMember.cancelling)"
+                @stop="onStopBot(leadMember.botId, leadMember.botName)"
+              />
             </Tooltip>
           </div>
         </div>
@@ -866,13 +864,11 @@ async function onStopAll() {
               :title="`停止 ${m.botName}${(m.queued ?? 0) > 0 ? '（含排队任务）' : ''}`"
               :mouse-enter-delay="0.35"
             >
-              <button
-                type="button"
-                class="inline-grid place-items-center w-[24px] h-[24px] rounded-[7px] border-0 p-0 bg-err-soft text-err cursor-pointer flex-none transition-colors hover:bg-err hover:text-white"
-                @click.stop="onStopBot(m.botId, m.botName)"
-              >
-                <Icon icon="lucide:square" :width="9" :height="9" />
-              </button>
+              <SpaceStopButton
+                :label="`停止 ${m.botName}`"
+                :cancelling="Boolean(m.cancelling)"
+                @stop="onStopBot(m.botId, m.botName)"
+              />
             </Tooltip>
           </div>
         </div>
@@ -964,15 +960,13 @@ async function onStopAll() {
           </div>
 
           <div class="flex items-center gap-1.5 flex-none">
-            <button
+            <SpaceStopButton
               v-if="canStop(inspectDisplay)"
-              type="button"
-              class="inline-flex items-center gap-1 h-[26px] px-2.5 rounded-[7px] border border-solid border-err/30 bg-err-soft text-err text-[11.5px] fw-560 cursor-pointer transition-opacity hover:opacity-85"
-              @click="onStopBot(inspectDisplay.botId, inspectDisplay.botName)"
-            >
-              <Icon icon="lucide:square" :width="9" :height="9" />
-              <span>停止</span>
-            </button>
+              variant="pill"
+              :label="inspectDisplay.cancelling ? '强制停止' : '停止'"
+              :cancelling="Boolean(inspectDisplay.cancelling)"
+              @stop="onStopBot(inspectDisplay.botId, inspectDisplay.botName)"
+            />
             <button
               type="button"
               class="inline-grid place-items-center w-7 h-7 border-0 p-0 rounded-[7px] bg-transparent text-ink-3 cursor-pointer transition-colors hover:bg-hover hover:text-ink"

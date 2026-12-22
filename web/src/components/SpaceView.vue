@@ -37,7 +37,7 @@ import {
   deleteSpace,
   ensureSpaceItem,
   hasTrafficLights,
-  interruptSpace,
+  interruptSpaceQueuedTask,
   isMac,
   loadSpaceOlder,
   openSpaceBotInspect,
@@ -47,6 +47,7 @@ import {
   respondSpace,
   selectSpace,
   sendSpace,
+  sendSpaceWithStrategy,
   setSpaceCwd,
   steerSpaceQueuedTask,
   store,
@@ -62,7 +63,7 @@ import {
   type Segment,
   type SpaceItem,
 } from "../transcript";
-import type { Block, PermissionOption, SpaceIndexItem, SpaceMemberLive, SpaceMention } from "../types";
+import type { Block, PermissionOption, SpaceIndexItem, SpaceMemberLive, SpaceMention, SpaceSendStrategy } from "../types";
 import { useDelayedFlag } from "../useDelayedFlag";
 import AttachmentDeck from "./AttachmentDeck.vue";
 import BotAvatar from "./BotAvatar.vue";
@@ -72,6 +73,7 @@ import SpaceAvatarStack, { type SpaceStackAvatar } from "./SpaceAvatarStack.vue"
 import SpaceCollapsibleText from "./SpaceCollapsibleText.vue";
 import SpaceDispatchBar from "./SpaceDispatchBar.vue";
 import SpaceMessageRail from "./SpaceMessageRail.vue";
+import SpaceStopButton from "./SpaceStopButton.vue";
 import SpaceTranscriptScroller from "./SpaceTranscriptScroller.vue";
 import TextBlock from "./TextBlock.vue";
 import ToolTimeline from "./ToolTimeline.vue";
@@ -135,6 +137,8 @@ const runningMembers = computed(() =>
   membersLive.value.filter((m) => m.status === "running" || m.status === "connecting"),
 );
 const anyCancelling = computed(() => runningMembers.value.some((m) => Boolean(m.cancelling)));
+const isMemberCancelling = (botId: string) =>
+  runningMembers.value.some((m) => m.botId === botId && Boolean(m.cancelling));
 const anyRunning = computed(() => runningMembers.value.length > 0 || Boolean(transcriptState.value?.openRuns.length));
 const hasActiveWork = computed(
   () => anyRunning.value || queuedTasks.value.length > 0 || pendingDispatches.value.length > 0,
@@ -270,6 +274,30 @@ const senderRef = ref<SenderRef | null>(null);
 const senderAutoSize = { minRows: 1, maxRows: 10 };
 const senderSubmitType = computed(() => senderSubmitTypeFor(store.settings?.sendKey));
 const sendKeyHint = computed(() => sendKeyShortcutLabel(store.settings?.sendKey, isMac.value));
+// Applies to the next message only, so an interrupt is always a deliberate pick.
+const sendStrategy = ref<SpaceSendStrategy>("queue");
+const strategyMenuOpen = ref(false);
+const strategyMenu = computed(() => ({
+  selectable: true,
+  selectedKeys: [sendStrategy.value],
+  items: [
+    { key: "queue", label: "排队：等目标完成当前任务后执行" },
+    { key: "interrupt", label: "打断目标：只停止目标当前任务，立即执行" },
+  ],
+  onClick: ({ key }: { key: string | number }) => {
+    sendStrategy.value = key === "interrupt" ? "interrupt" : "queue";
+    strategyMenuOpen.value = false;
+  },
+}));
+watch(hasActiveWork, (active) => {
+  if (!active) sendStrategy.value = "queue";
+});
+const sendTooltip = computed(() => {
+  if (!hasActiveWork.value || !hasDraftContent.value) return `发送 (${sendKeyHint.value})`;
+  return sendStrategy.value === "interrupt"
+    ? `只打断 @ 的成员（未 @ 时为超管）的当前任务并立即执行，其他成员与已有排队不受影响 (${sendKeyHint.value})`
+    : `不打断当前执行，排队发送 (${sendKeyHint.value})`;
+});
 const senderPlaceholder = "发消息，@ 提及成员";
 const composing = ref(false);
 let lastCompositionEndAt = 0;
@@ -1021,13 +1049,24 @@ async function onSteerQueued(botId: string, runId: string) {
   if (!sessionId.value) return;
   try {
     await steerSpaceQueuedTask(space.value.id, sessionId.value, botId, runId);
-    message.success("已打断当前任务，准备立即执行该排队项");
+    message.success("已置顶，将在当前回合结束后优先执行");
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e));
   }
 }
 
-async function doSend(msgFromSender?: string, interrupt = false) {
+async function onInterruptQueued(botId: string, runId: string) {
+  if (!sessionId.value) return;
+  try {
+    await interruptSpaceQueuedTask(space.value.id, sessionId.value, botId, runId);
+    message.success("已打断该成员的当前任务，准备执行此项");
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  }
+}
+
+async function doSend(msgFromSender?: string) {
+  const interrupt = hasActiveWork.value && sendStrategy.value === "interrupt";
   if (interrupt && interrupting.value) return;
   const raw =
     typeof msgFromSender === "string"
@@ -1050,10 +1089,11 @@ async function doSend(msgFromSender?: string, interrupt = false) {
   if (interrupt) interrupting.value = true;
   try {
     if (interrupt) {
-      await interruptSpace(space.value.id, store.activeSpaceSessionId ?? "", blocks);
+      await sendSpaceWithStrategy(space.value.id, store.activeSpaceSessionId ?? "", blocks, "interrupt");
     } else {
       await sendSpace(space.value.id, store.activeSpaceSessionId ?? "", blocks);
     }
+    sendStrategy.value = "queue";
   } catch (e) {
     // Restore draft if sending fails
     if (text) draft.value = text;
@@ -1066,17 +1106,12 @@ async function doSend(msgFromSender?: string, interrupt = false) {
 
 function onSenderSubmit(msgFromSender?: string) {
   if (mentionOpen.value) return;
-  void doSend(msgFromSender, false);
+  void doSend(msgFromSender);
 }
 
 function onSendClick() {
   mentionOpen.value = false;
-  void doSend(undefined, false);
-}
-
-function onInterruptSendClick() {
-  mentionOpen.value = false;
-  void doSend(undefined, true);
+  void doSend();
 }
 
 async function addFiles(fileList: FileList | File[] | null) {
@@ -2406,17 +2441,18 @@ async function confirmDelete() {
                         @了你
                       </span>
                       <span class="text-[11px] font-mono text-ink-3">{{ timeOnlyText(item.startedAt) }}</span>
-                      <span v-if="isRunStreaming(item)" class="inline-flex items-center gap-1.5 ml-0.5 text-[11px] text-ok fw-530">
+                      <span
+                        v-if="isRunStreaming(item)"
+                        class="inline-flex items-center gap-1 h-[21px] pl-2 pr-[1px] ml-0.5 rounded-full border border-solid border-line bg-surface text-[11px] text-ok fw-530"
+                      >
                         <span class="w-[5px] h-[5px] rounded-full bg-ok animate-[xc-pulse_1.2s_ease-in-out_infinite]" />
                         <span>执行中</span>
-                        <button
-                          type="button"
-                          class="inline-flex items-center gap-1 h-[19px] px-1.5 rounded-[5px] border-0 bg-err-soft text-err text-[10.5px] fw-560 cursor-pointer hover:bg-err hover:text-white"
-                          @click="onStopBot(item.botId, item.botName)"
-                        >
-                          <Icon icon="lucide:square" :width="8" :height="8" />
-                          <span>停止</span>
-                        </button>
+                        <SpaceStopButton
+                          variant="inline"
+                          :label="isMemberCancelling(item.botId) ? '强制停止' : '停止'"
+                          :cancelling="isMemberCancelling(item.botId)"
+                          @stop="onStopBot(item.botId, item.botName)"
+                        />
                       </span>
                     </div>
                   </template>
@@ -2899,14 +2935,24 @@ async function confirmDelete() {
                   </span>
                   <span class="flex-1 min-w-0 text-[12px] text-ink-2 truncate" :title="qt.preview">{{ qt.preview }}</span>
                   <div class="inline-flex items-center gap-[2px] flex-none">
-                    <Tooltip title="打断该成员当前任务，立即执行此项" :mouse-enter-delay="0.25">
+                    <Tooltip title="置顶：不打断，下一轮先执行此项" :mouse-enter-delay="0.25">
                       <button
                         type="button"
                         class="w-[22px] h-[22px] border-0 p-0 rounded-[6px] bg-transparent text-ink-2 inline-grid place-items-center cursor-pointer transition-colors duration-140 hover:bg-ink-solid hover:text-ink-inv"
-                        aria-label="插队"
+                        aria-label="置顶"
                         @click.stop="onSteerQueued(qt.botId, qt.runId)"
                       >
-                        <Icon icon="lucide:corner-down-left" :width="12.5" :height="12.5" />
+                        <Icon icon="lucide:arrow-up-to-line" :width="12.5" :height="12.5" />
+                      </button>
+                    </Tooltip>
+                    <Tooltip title="立即打断该成员的当前任务，执行此项" :mouse-enter-delay="0.25">
+                      <button
+                        type="button"
+                        class="w-[22px] h-[22px] border-0 p-0 rounded-[6px] bg-transparent text-ink-2 inline-grid place-items-center cursor-pointer transition-colors duration-140 hover:bg-ink-solid hover:text-ink-inv"
+                        aria-label="立即打断执行"
+                        @click.stop="onInterruptQueued(qt.botId, qt.runId)"
+                      >
+                        <Icon icon="lucide:zap" :width="12.5" :height="12.5" />
                       </button>
                     </Tooltip>
                     <Tooltip title="取消此排队任务" :mouse-enter-delay="0.25">
@@ -2985,80 +3031,63 @@ async function confirmDelete() {
                   <span class="flex-1" />
 
                   <div class="inline-flex items-center gap-[6px] flex-none">
-                    <!-- Persistent Stop / Force-Kill Button whenever anything is running or queued -->
+                    <!-- Stop everything: fixed-size, independent from the send strategy -->
                     <Tooltip
                       v-if="anyRunning || queuedTasks.length > 0"
                       :title="anyCancelling ? '仍在停止中，再次点击将强制终止卡住的会话' : '停止全部正在运行与排队的成员（再次点击可强停）'"
                       :mouse-enter-delay="0.25"
                     >
-                      <button
-                        type="button"
-                        class="h-[30px] rounded-full border border-solid inline-flex items-center justify-center gap-1.5 cursor-pointer flex-none transition-all duration-140 ease-xc hover:scale-[1.03] active:scale-[0.97]"
-                        :class="
-                          anyCancelling
-                            ? 'px-2.5 border-err/45 bg-err-soft text-err text-[11.5px] fw-560'
-                            : hasDraftContent
-                              ? 'px-2.5 border-line-strong bg-hover text-ink text-[11.5px] fw-540 hover:bg-err-soft hover:border-err/35 hover:text-err'
-                              : 'w-[30px] p-0 border-transparent bg-ink-solid text-ink-inv'
-                        "
-                        :aria-label="anyCancelling ? '强制停止' : '停止全部'"
-                        @click="onStopAll"
-                      >
-                        <span
-                          class="w-[8.5px] h-[8.5px] rounded-[2px] flex-none"
-                          :class="anyCancelling ? 'bg-err' : hasDraftContent ? 'bg-current' : 'bg-ink-inv'"
-                        />
-                        <span v-if="anyCancelling">强制停止</span>
-                        <span v-else-if="hasDraftContent">停止</span>
-                      </button>
+                      <SpaceStopButton
+                        variant="round"
+                        :label="anyCancelling ? '强制停止' : '停止全部'"
+                        :running="anyRunning"
+                        :cancelling="anyCancelling"
+                        @stop="onStopAll"
+                      />
                     </Tooltip>
 
-                    <!-- Steer / Interrupt-and-Send when active work exists and user typed a correction -->
-                    <Tooltip
-                      v-if="hasActiveWork && hasDraftContent"
-                      title="立即打断当前所有错误执行、派发与排队，马上按你的最新指示处理"
-                      :mouse-enter-delay="0.25"
-                    >
-                      <button
-                        type="button"
-                        class="h-[30px] px-3 rounded-full border-0 bg-ink-solid text-ink-inv text-[12px] fw-560 inline-flex items-center gap-1.5 cursor-pointer flex-none transition-all duration-140 ease-xc hover:opacity-90 active:scale-[0.97] disabled:opacity-50"
-                        :disabled="interrupting"
-                        @click="onInterruptSendClick"
-                      >
-                        <Icon icon="lucide:zap" :width="13" :height="13" class="flex-none" />
-                        <span>{{ interrupting ? "打断中…" : "打断并发送" }}</span>
-                      </button>
-                    </Tooltip>
-
-                    <!-- Queue Send (when busy) or Normal Send (when idle) -->
-                    <Tooltip
+                    <!-- Send, with the strategy picker attached while the target may be busy -->
+                    <div
                       v-if="!anyRunning || hasDraftContent"
-                      :title="
-                        hasActiveWork && hasDraftContent
-                          ? `不打断当前执行，排队发送 (${sendKeyHint})`
-                          : `发送 (${sendKeyHint})`
-                      "
-                      :mouse-enter-delay="0.3"
+                      class="inline-flex items-center h-[30px] rounded-full overflow-hidden flex-none"
+                      :class="hasDraftContent ? 'bg-ink-solid text-ink-inv' : 'bg-hover text-ink-3 opacity-65'"
                     >
-                      <button
-                        type="button"
-                        class="h-[30px] rounded-full border border-solid inline-flex items-center justify-center gap-1 cursor-pointer flex-none transition-all duration-140 ease-xc hover:not-disabled:scale-[1.03] active:not-disabled:scale-[0.97] disabled:bg-hover disabled:text-ink-3 disabled:border-transparent disabled:cursor-not-allowed disabled:opacity-65"
-                        :class="
-                          hasActiveWork && hasDraftContent
-                            ? 'px-2.5 border-line-strong bg-modal text-ink-2 text-[11.5px] fw-540 hover:bg-hover hover:text-ink'
-                            : 'w-[30px] p-0 border-transparent bg-ink-solid text-ink-inv'
-                        "
-                        :aria-label="hasActiveWork && hasDraftContent ? '排队发送' : '发送'"
-                        :disabled="!hasDraftContent"
-                        @click="onSendClick"
+                      <Tooltip :title="sendTooltip" :mouse-enter-delay="0.3">
+                        <button
+                          type="button"
+                          class="h-full border-0 bg-transparent text-inherit inline-flex items-center justify-center gap-1.5 cursor-pointer text-[12px] fw-560 transition-opacity duration-140 hover:not-disabled:opacity-85 disabled:cursor-not-allowed"
+                          :class="hasActiveWork && hasDraftContent ? 'pl-3 pr-2' : 'w-[30px] p-0'"
+                          :aria-label="hasActiveWork && hasDraftContent ? (sendStrategy === 'interrupt' ? '打断目标并发送' : '排队发送') : '发送'"
+                          :disabled="!hasDraftContent || interrupting"
+                          @click="onSendClick"
+                        >
+                          <template v-if="hasActiveWork && hasDraftContent">
+                            <Icon :icon="sendStrategy === 'interrupt' ? 'lucide:zap' : 'lucide:list-plus'" :width="13" :height="13" class="flex-none" />
+                            <span>{{ interrupting ? "打断中…" : sendStrategy === "interrupt" ? "打断目标" : "排队" }}</span>
+                          </template>
+                          <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="w-[14px] h-[14px]">
+                            <line x1="12" y1="19" x2="12" y2="5" />
+                            <polyline points="5 12 12 5 19 12" />
+                          </svg>
+                        </button>
+                      </Tooltip>
+                      <Dropdown
+                        v-if="hasActiveWork && hasDraftContent"
+                        v-model:open="strategyMenuOpen"
+                        :menu="strategyMenu"
+                        :trigger="['click']"
+                        placement="topRight"
                       >
-                        <span v-if="hasActiveWork && hasDraftContent">排队</span>
-                        <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="w-[14px] h-[14px]">
-                          <line x1="12" y1="19" x2="12" y2="5" />
-                          <polyline points="5 12 12 5 19 12" />
-                        </svg>
-                      </button>
-                    </Tooltip>
+                        <button
+                          type="button"
+                          class="h-full w-[24px] p-0 pr-1 border-0 bg-transparent text-inherit inline-grid place-items-center cursor-pointer opacity-75 transition-opacity duration-140 hover:opacity-100"
+                          aria-label="选择发送策略"
+                          :disabled="interrupting"
+                        >
+                          <Icon icon="lucide:chevron-up" :width="12" :height="12" />
+                        </button>
+                      </Dropdown>
+                    </div>
                   </div>
                 </div>
               </template>

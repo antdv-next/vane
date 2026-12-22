@@ -71,6 +71,7 @@ import type {
   SpacePendingDispatch,
   SpaceQueuedTask,
   TerminalSettings,
+  SpaceSendStrategy,
 } from "./types";
 
 export type NavMode = "chat" | "bot" | "space";
@@ -2718,9 +2719,18 @@ export async function steerSpace(spaceId: string, sessionId: string, blocks: Blo
   return api.steerSpace(spaceId, sessionId, blocks, idempotencyKey || newIdempotencyKey("ssteer"));
 }
 
-export async function interruptSpace(spaceId: string, sessionId: string, blocks: Block[], idempotencyKey?: string) {
+export async function sendSpaceWithStrategy(
+  spaceId: string,
+  sessionId: string,
+  blocks: Block[],
+  strategy: SpaceSendStrategy,
+  idempotencyKey?: string,
+) {
   store.spaceDrafts[sessionId] = "";
-  await api.interruptSpace(spaceId, sessionId, blocks, idempotencyKey || newIdempotencyKey("sint"));
+  await api.sendSpaceWithOptions(spaceId, sessionId, blocks, {
+    strategy,
+    idempotencyKey: idempotencyKey || newIdempotencyKey(strategy === "interrupt" ? "sint" : "smsg"),
+  });
 }
 
 export const approveSpaceDispatch = (spaceId: string, sessionId: string, dispatchId: string, runIds: string[] = []) =>

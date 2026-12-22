@@ -68,6 +68,7 @@ import type {
   WorkspaceSearchResult,
   WorktreeInfo,
   WorktreeStatus,
+  SpaceSendStrategy,
 } from "./types";
 
 export const inApp = isMyGo();
@@ -171,6 +172,12 @@ export const api = {
     call<SpaceArtifact>("GetSpaceArtifact", id, sessionId, artifactId),
   sendSpace: (id: string, sessionId: string, blocks: Block[], idempotencyKey = "") =>
     call<void>("SendSpace", id, sessionId, blocks, idempotencyKey),
+  sendSpaceWithOptions: (
+    id: string,
+    sessionId: string,
+    blocks: Block[],
+    opts: { strategy?: SpaceSendStrategy; idempotencyKey?: string },
+  ) => call<void>("SendSpaceWithOptions", id, sessionId, blocks, opts),
   steerSpace: (id: string, sessionId: string, blocks: Block[], idempotencyKey = "") =>
     call<SteerResult>("SteerSpace", id, sessionId, blocks, idempotencyKey),
   interruptSpace: (id: string, sessionId: string, blocks: Block[], idempotencyKey = "") =>
