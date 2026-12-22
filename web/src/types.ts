@@ -890,6 +890,12 @@ export interface AgentUpdateProgress {
 export interface WorkspaceNode {
   title: string;
   path: string;
+  /** Whether this node is a directory even when its children are not loaded yet. */
+  isDir?: boolean;
+  /** Directory children were not scanned; fetch them on expand. */
+  truncated?: boolean;
+  /** Non-interactive hint row (e.g. omitted entries in a very large directory). */
+  notice?: boolean;
   gitStatus?: "M" | "A" | "R" | "U";
   children?: WorkspaceNode[];
 }

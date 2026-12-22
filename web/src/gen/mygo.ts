@@ -1325,6 +1325,11 @@ export interface WorkspaceFileInfo {
 export interface WorkspaceNode {
   title: string;
   path: string;
+  isDir?: boolean;
+  /** directory children were not scanned; load on expand */
+  truncated?: boolean;
+  /** non-interactive hint row (e.g. omitted entries) */
+  notice?: boolean;
   /** M | A | R | U */
   gitStatus?: string;
   children?: WorkspaceNode[];
@@ -1802,6 +1807,8 @@ export const Host = {
   workspaceDelete: bind<[string, string], void>("Host.WorkspaceDelete", (cwd: string, relPath: string) => [cwd, relPath]),
   /** WorkspaceFileInfo returns metadata and a streaming HTTP URL for a workspace file. */
   workspaceFileInfo: bind<[string, string], WorkspaceFileInfo>("Host.WorkspaceFileInfo", (cwd: string, relPath: string) => [cwd, relPath]),
+  /** WorkspaceListDir returns the immediate children of relPath inside cwd for lazy tree expansion. */
+  workspaceListDir: bind<[string, string], WorkspaceNode[]>("Host.WorkspaceListDir", (cwd: string, relPath: string) => [cwd, relPath]),
   /** WorkspaceReadFile returns the UTF-8 text content of a file inside cwd. */
   workspaceReadFile: bind<[string, string], string>("Host.WorkspaceReadFile", (cwd: string, relPath: string) => [cwd, relPath]),
   workspaceRename: bind<[string, string, string], void>("Host.WorkspaceRename", (cwd: string, oldRelPath: string, newRelPath: string) => [cwd, oldRelPath, newRelPath]),

@@ -1321,6 +1321,11 @@ func (a *API) WorkspaceTree(cwd string) ([]WorkspaceNode, error) {
 	return listWorkspaceTree(cwd)
 }
 
+// WorkspaceListDir returns the immediate children of relPath inside cwd for lazy tree expansion.
+func (a *API) WorkspaceListDir(cwd, relPath string) ([]WorkspaceNode, error) {
+	return listWorkspaceDir(cwd, relPath)
+}
+
 // WorkspaceReadFile returns the UTF-8 text content of a file inside cwd.
 func (a *API) WorkspaceReadFile(cwd, relPath string) (string, error) {
 	return readWorkspaceFile(cwd, relPath)

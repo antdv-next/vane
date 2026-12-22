@@ -229,6 +229,8 @@ export const api = {
   notify: (conversationId: string, title: string, subtitle: string, body: string, sound: boolean) =>
     call<void>("Notify", conversationId, title, subtitle, body, sound),
   workspaceTree: (cwd: string) => call<WorkspaceNode[]>("WorkspaceTree", cwd),
+  workspaceListDir: (cwd: string, relPath: string) =>
+    call<WorkspaceNode[]>("WorkspaceListDir", cwd, relPath),
   workspaceReadFile: (cwd: string, relPath: string) => call<string>("WorkspaceReadFile", cwd, relPath),
   workspaceWriteFile: (cwd: string, relPath: string, content: string) =>
     call<void>("WorkspaceWriteFile", cwd, relPath, content),

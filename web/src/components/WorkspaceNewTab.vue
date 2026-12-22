@@ -34,9 +34,10 @@ interface FlatFile {
 
 function flattenFiles(nodes: WorkspaceNode[], parent = "", out: FlatFile[] = []): FlatFile[] {
   for (const n of nodes) {
+    if (n.notice) continue;
     const rel = parent ? `${parent}/${n.path}` : n.path;
-    if (Array.isArray(n.children)) {
-      flattenFiles(n.children, rel, out);
+    if (n.isDir === true || Array.isArray(n.children)) {
+      if (Array.isArray(n.children)) flattenFiles(n.children, rel, out);
     } else {
       out.push({
         relPath: rel,
