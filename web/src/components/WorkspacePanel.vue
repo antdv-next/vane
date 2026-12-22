@@ -589,40 +589,52 @@ const effectiveExpandedKeys = computed<string[]>(() => {
   return expandedKeys.value;
 });
 
-const loadingDirs = new Set<string>();
+const loadingDirs = new Map<string, Promise<void>>();
 
-async function loadDirChildren(relPath: string) {
-  if (!relPath || !filesCwd.value || loadingDirs.has(relPath)) return;
-  const node = findWorkspaceNode(relPath);
-  if (!node || !nodeIsDir(node) || !node.truncated) return;
+function loadDirChildren(relPath: string): Promise<void> {
   const targetCwd = filesCwd.value;
-  loadingDirs.add(relPath);
-  try {
-    const children = await api.workspaceListDir(targetCwd, relPath);
-    if (filesCwd.value !== targetCwd) return;
-    const current = findWorkspaceNode(relPath);
-    if (!current) return;
-    current.children = children;
-    current.truncated = false;
-  } catch (e) {
-    if (filesCwd.value === targetCwd) {
-      message.error(e instanceof Error ? e.message : String(e));
+  if (!relPath || !targetCwd) return Promise.resolve();
+  const key = `${targetCwd}\0${relPath}`;
+  const pending = loadingDirs.get(key);
+  if (pending) return pending;
+  const node = findWorkspaceNode(relPath);
+  if (!node || !nodeIsDir(node) || !node.truncated) return Promise.resolve();
+  const task = Promise.resolve().then(async () => {
+    try {
+      const children = await api.workspaceListDir(targetCwd, relPath);
+      if (filesCwd.value !== targetCwd) return;
+      const current = findWorkspaceNode(relPath);
+      if (!current) return;
+      current.children = children;
+      current.truncated = false;
+    } catch (e) {
+      if (filesCwd.value === targetCwd) {
+        message.error(e instanceof Error ? e.message : String(e));
+      }
+    } finally {
+      loadingDirs.delete(key);
     }
-  } finally {
-    loadingDirs.delete(relPath);
+  });
+  loadingDirs.set(key, task);
+  return task;
+}
+
+async function loadExpandedTruncatedDirs() {
+  const cwd = filesCwd.value;
+  if (!cwd) return;
+  const keys = [...expandedKeys.value].sort((a, b) => a.split("/").length - b.split("/").length);
+  for (const key of keys) {
+    if (filesCwd.value !== cwd) return;
+    if (!expandedKeys.value.includes(key)) continue;
+    const node = findWorkspaceNode(key);
+    if (node && nodeIsDir(node) && node.truncated) await loadDirChildren(key);
   }
 }
 
 function onTreeExpand(keys: (string | number)[]) {
   if (filterText.value.trim()) return;
-  const prev = new Set(expandedKeys.value);
-  const next = keys.map(String);
-  expandedKeys.value = next;
-  for (const key of next) {
-    if (prev.has(key)) continue;
-    const node = findWorkspaceNode(key);
-    if (node && nodeIsDir(node) && node.truncated) void loadDirChildren(key);
-  }
+  expandedKeys.value = keys.map(String);
+  void loadExpandedTruncatedDirs();
 }
 
 function onTreeNodeClick(_e: MouseEvent, node: { key?: string | number; isLeaf?: boolean }) {
@@ -652,10 +664,7 @@ async function loadTree() {
     const nodes = await api.workspaceTree(targetCwd);
     if (filesCwd.value !== targetCwd) return;
     tree.value = metaScope ? nodes.filter((n) => !SPACE_META_HIDDEN.has(n.title)) : nodes;
-    for (const key of expandedKeys.value) {
-      const node = findWorkspaceNode(key);
-      if (node && nodeIsDir(node) && node.truncated) void loadDirChildren(key);
-    }
+    void loadExpandedTruncatedDirs();
   } catch (e) {
     if (filesCwd.value !== targetCwd) return;
     treeError.value = e instanceof Error ? e.message : String(e);
