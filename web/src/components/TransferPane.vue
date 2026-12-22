@@ -17,7 +17,7 @@ import {
   WarningOutlined,
 } from "@antdv-next/icons";
 import { Button, Checkbox, Input, Modal, Spin, message } from "antdv-next";
-import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { api, inApp } from "../api";
 import { isRemoteActive } from "../remote/hosts";
 import { select, store } from "../store";
@@ -81,6 +81,7 @@ const externalSessions = ref<ExternalSessionSummary[]>([]);
 const externalLoading = ref(false);
 const externalError = ref("");
 
+const initializing = ref(true);
 const loading = ref(false);
 const loadError = ref("");
 const query = ref("");
@@ -997,11 +998,13 @@ watch([importStage, exportStage, importMode, direction], async () => {
   observeViewport();
 });
 
+watch(viewport, observeViewport);
+
 onMounted(async () => {
   window.addEventListener("keydown", onGlobalKeydown);
   try {
-    features.value = await api.transferFeatures();
-    const jobs = await api.listTransferJobs();
+    const [feat, jobs] = await Promise.all([api.transferFeatures(), api.listTransferJobs()]);
+    features.value = feat;
     const latestImport = jobs.find((job) => job.kind === "import");
     const latestExport = jobs.find((job) => job.kind === "export");
     importJob.value = latestImport ?? null;
@@ -1009,14 +1012,13 @@ onMounted(async () => {
     if (latestImport?.status === "running") importStage.value = "job";
     if (latestExport?.status === "running") exportStage.value = "job";
     await Promise.all([loadExternalSessions(), loadCandidates()]);
-    await nextTick();
-    observeViewport();
   } catch (e) {
-    loadError.value = errorText(e);
+    const msg = errorText(e);
+    if (!externalError.value) externalError.value = msg;
+    if (!loadError.value) loadError.value = msg;
+  } finally {
+    initializing.value = false;
   }
-});
-
-onUpdated(async () => {
   await nextTick();
   observeViewport();
 });
@@ -1080,7 +1082,7 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="inline-flex items-center gap-1 border-0 bg-transparent text-ink-2 cursor-pointer text-[11.5px] px-2 py-1 rounded-[6px] flex-none hover:bg-hover hover:text-ink disabled:opacity-45"
-        :disabled="direction === 'import' ? externalLoading : loading"
+        :disabled="initializing || (direction === 'import' ? externalLoading : loading)"
         @click="direction === 'import' ? loadExternalSessions() : loadCandidates()"
       >
         <ReloadOutlined :spin="direction === 'import' ? externalLoading : loading" />
@@ -1736,7 +1738,7 @@ onBeforeUnmount(() => {
           <!-- Virtualized session list -->
           <div class="flex-1 min-h-0 relative">
             <div
-              v-if="(direction === 'import' && importMode === 'agent' && externalLoading && !externalSessions.length) || (direction === 'export' && loading && !candidates.length)"
+              v-if="initializing || (direction === 'import' && importMode === 'agent' && externalLoading && !externalSessions.length) || (direction === 'export' && loading && !candidates.length)"
               class="absolute inset-0 grid place-items-center text-ink-3 text-[12px] gap-2 content-center justify-items-center"
             >
               <Spin size="small" />
