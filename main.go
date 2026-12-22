@@ -125,7 +125,54 @@ func dataDirs() (data, cache string) {
 	if err != nil {
 		c = os.TempDir()
 	}
-	return filepath.Join(cfg, "x-chat"), filepath.Join(c, "x-chat")
+	data = filepath.Join(cfg, "Vane")
+	cache = filepath.Join(c, "Vane")
+	migrateLegacyDir(filepath.Join(cfg, "x-chat"), data, "settings.json", "index.json", "conversations")
+	migrateLegacyDir(filepath.Join(c, "x-chat"), cache, "sidecar", "acp-bridges")
+	return data, cache
+}
+
+// migrateLegacyDir moves entries left in the pre-rename x-chat directory into
+// Vane's directory. It is a no-op once the destination already holds any of
+// markers, so a stale source directory can never be merged twice.
+func migrateLegacyDir(legacy, current string, markers ...string) {
+	if legacy == "" || legacy == current {
+		return
+	}
+	entries, err := os.ReadDir(legacy)
+	if err != nil || len(entries) == 0 {
+		return
+	}
+	for _, marker := range markers {
+		if _, err := os.Stat(filepath.Join(current, marker)); err == nil {
+			return
+		}
+	}
+	if err := os.MkdirAll(current, 0o755); err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == "x-chat.lock" || name == "vane.lock" {
+			continue
+		}
+		dst := filepath.Join(current, name)
+		if _, err := os.Lstat(dst); err == nil {
+			continue
+		}
+		if err := os.Rename(filepath.Join(legacy, name), dst); err != nil {
+			log.Printf("Vane: 迁移旧数据 %s 失败: %v", name, err)
+		}
+	}
+	// Drop the old lock file so an emptied x-chat directory disappears.
+	if rest, err := os.ReadDir(legacy); err == nil {
+		for _, entry := range rest {
+			if entry.Name() == "x-chat.lock" || entry.Name() == "vane.lock" {
+				_ = os.Remove(filepath.Join(legacy, entry.Name()))
+			}
+		}
+	}
+	_ = os.Remove(legacy)
 }
 
 func main() {

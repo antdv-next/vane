@@ -14,7 +14,7 @@ func Lock(dir string) (release func(), ok bool, err error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, false, err
 	}
-	path := filepath.Join(dir, "x-chat.lock")
+	path := filepath.Join(dir, "vane.lock")
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
 		return nil, false, err
@@ -41,7 +41,7 @@ func Lock(dir string) (release func(), ok bool, err error) {
 
 // Holder returns the pid recorded in dir's lock file, 0 when unknown.
 func Holder(dir string) int {
-	b, err := os.ReadFile(filepath.Join(dir, "x-chat.lock"))
+	b, err := os.ReadFile(filepath.Join(dir, "vane.lock"))
 	if err != nil {
 		return 0
 	}

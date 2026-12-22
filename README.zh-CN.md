@@ -134,9 +134,9 @@ flowchart LR
 
 | 操作系统 | 默认数据目录 |
 | --- | --- |
-| **macOS** | `~/Library/Application Support/x-chat` |
-| **Linux** | `~/.config/x-chat` |
-| **Windows** | `%AppData%\x-chat` |
+| **macOS** | `~/Library/Application Support/Vane` |
+| **Linux** | `~/.config/Vane` |
+| **Windows** | `%AppData%\Vane` |
 
 可用 `X_CHAT_DATA` 指定其他数据目录；在 `serve` 模式下可用 `X_CHAT_TOKEN` 设置访问令牌，`-token` 和 `-no-auth` 优先。
 
