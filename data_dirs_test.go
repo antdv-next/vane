@@ -11,8 +11,6 @@ import (
 	"github.com/antdv-next/x-chat/internal/host"
 )
 
-var dataMarkers = []string{"settings.json", "index.json", "conversations"}
-
 func mustWriteFile(t *testing.T, path, data string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -122,6 +120,7 @@ func TestMigrateLegacyDirSkipsStaleLegacyWhenDestinationInUse(t *testing.T) {
 	mustWriteFile(t, filepath.Join(legacy, "settings.json"), `{"theme":"dark"}`)
 	mustWriteFile(t, filepath.Join(legacy, "extra.json"), `{}`)
 	mustWriteFile(t, filepath.Join(current, "settings.json"), `{"theme":"light"}`)
+	mustWriteFile(t, filepath.Join(current, "conversations", "c1.json"), `{}`)
 
 	if err := migrateLegacyDir(legacy, current, dataMarkers); err != nil {
 		t.Fatalf("migrateLegacyDir: %v", err)
@@ -274,5 +273,83 @@ func TestMigrateLegacyPairIgnoresCacheFailure(t *testing.T) {
 	}
 	if !markerExists(cache, migrationDoneMarker) {
 		t.Fatal("cache completion marker missing after retry")
+	}
+}
+
+func TestMigrateLegacyDirReplacesHostSkeleton(t *testing.T) {
+	root := t.TempDir()
+	legacy := filepath.Join(root, "x-chat")
+	current := filepath.Join(root, "Vane")
+	mustWriteFile(t, filepath.Join(legacy, "settings.json"), `{"theme":"light"}`)
+	mustWriteFile(t, filepath.Join(legacy, "index.json"), `{"conversations":[]}`)
+	mustWriteFile(t, filepath.Join(legacy, "conversations", "c1.json"), `{}`)
+
+	// Fresh host startup (for example during `mygo generate`) creates this skeleton.
+	mustWriteFile(t, filepath.Join(current, "settings.json"), `{"theme":"system"}`)
+	mustWriteFile(t, filepath.Join(current, "remote.json"), `{"fresh":true}`)
+	for _, dir := range []string{"conversations", "journal", "schedule_runs", "spaces"} {
+		if err := os.MkdirAll(filepath.Join(current, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := migrateLegacyDir(legacy, current, dataMarkers); err != nil {
+		t.Fatalf("migrateLegacyDir: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(current, "settings.json")); err != nil || string(b) != `{"theme":"light"}` {
+		t.Fatalf("legacy settings not migrated over skeleton: %q %v", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(current, "remote.json")); err != nil || string(b) != `{"fresh":true}` {
+		t.Fatalf("legacy remote.json not migrated over skeleton: %q %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(current, "conversations", "c1.json")); err != nil {
+		t.Fatalf("legacy conversations not migrated: %v", err)
+	}
+	if !markerExists(current, migrationDoneMarker) {
+		t.Fatal("completion marker missing")
+	}
+}
+
+func TestMigrateLegacyPairRecoversAfterSkeletonMarker(t *testing.T) {
+	root := t.TempDir()
+	legacyData := filepath.Join(root, "x-chat")
+	data := filepath.Join(root, "Vane")
+	legacyCache := filepath.Join(root, "cache", "x-chat")
+	cache := filepath.Join(root, "cache", "Vane")
+	mustWriteFile(t, filepath.Join(legacyData, "settings.json"), `{"theme":"light"}`)
+	mustWriteFile(t, filepath.Join(legacyData, "conversations", "c1.json"), `{}`)
+	mustWriteFile(t, filepath.Join(legacyData, "index.json"), `{"conversations":[]}`)
+
+	mustWriteFile(t, filepath.Join(data, "settings.json"), `{"theme":"system"}`)
+	if err := os.MkdirAll(filepath.Join(data, "conversations"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustWriteFile(t, filepath.Join(data, migrationDoneMarker), "1\n")
+
+	if err := migrateLegacyPair(legacyData, data, legacyCache, cache); err != nil {
+		t.Fatalf("migrateLegacyPair: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(data, "settings.json")); err != nil || string(b) != `{"theme":"light"}` {
+		t.Fatalf("legacy settings not recovered: %q %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(data, "conversations", "c1.json")); err != nil {
+		t.Fatalf("legacy conversations not recovered: %v", err)
+	}
+	if !markerExists(data, migrationDoneMarker) {
+		t.Fatal("completion marker missing")
+	}
+}
+
+func TestDesktopDataDirsIsolatesGenerate(t *testing.T) {
+	t.Setenv("MYGO_GENERATE", "1")
+	data, cache, cleanup := desktopDataDirs()
+	realData, realCache := dataDirs()
+	if data == realData || cache == realCache {
+		t.Fatalf("generate must use isolated dirs, got %q %q", data, cache)
+	}
+	mustWriteFile(t, filepath.Join(data, "settings.json"), `{}`)
+	cleanup()
+	if _, err := os.Stat(data); !os.IsNotExist(err) {
+		t.Fatalf("temp data dir not cleaned up: %v", err)
 	}
 }

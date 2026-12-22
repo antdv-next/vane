@@ -224,6 +224,11 @@ const (
 	migrationInProgressMarker = ".x-chat-migration-in-progress"
 )
 
+// dataMarkers are the paths that indicate real user data in a data directory.
+// Empty directories and settings.json are deliberately excluded: host startup
+// (including `mygo generate`) creates those as an empty skeleton.
+var dataMarkers = []string{"index.json", "conversations", "bots", "spaces_index.json", "spaces"}
+
 // migrateLegacyData moves pre-rename x-chat data and cache into Vane's
 // directories before the host opens them. It skips `mygo generate`, which only
 // runs the app to write bindings and must not touch the user's data.
@@ -240,6 +245,14 @@ func migrateLegacyData(data, cache string) error {
 
 func migrateLegacyPair(legacyData, data, legacyCache, cache string) error {
 	dataPending := dirExists(legacyData) && !markerExists(data, migrationDoneMarker)
+	if !dataPending && dirExists(legacyData) && markerExists(data, migrationDoneMarker) &&
+		hasAnyMarker(legacyData, dataMarkers) && !hasAnyMarker(data, dataMarkers) {
+		// A pre-migration run (e.g. `mygo generate`) created an empty Vane
+		// skeleton and the next start recorded completion without moving the
+		// legacy data. Retry while legacy still holds real data and Vane has none.
+		_ = os.Remove(filepath.Join(data, migrationDoneMarker))
+		dataPending = true
+	}
 	cachePending := dirExists(legacyCache) && !markerExists(cache, migrationDoneMarker)
 	if !dataPending && !cachePending {
 		return nil
@@ -267,7 +280,7 @@ func migrateLegacyPair(legacyData, data, legacyCache, cache string) error {
 	defer releaseLock()
 
 	if dataPending {
-		if err := migrateLegacyDir(legacyData, data, []string{"settings.json", "index.json", "conversations"}, "worktrees"); err != nil {
+		if err := migrateLegacyDir(legacyData, data, dataMarkers, "worktrees"); err != nil {
 			return fmt.Errorf("迁移旧数据目录失败：%w", err)
 		}
 	}
@@ -347,6 +360,9 @@ func migrateLegacyDir(legacy, current string, markers []string, keep ...string) 
 		// so later starts do not retry it.
 		return writeMigrationMarker(current, migrationDoneMarker)
 	}
+	// Fresh destination (possibly an empty host-created skeleton or a resumed
+	// migration): conflicting skeleton entries are replaced by the legacy ones.
+	replaceExisting := inProgress || !hasAnyMarker(current, markers)
 	// Fast path: with nothing to keep behind, move the whole directory in one
 	// atomic step.
 	if !inProgress && !keepPresent && !dirExists(current) {
@@ -368,7 +384,12 @@ func migrateLegacyDir(legacy, current string, markers []string, keep ...string) 
 		src := filepath.Join(legacy, name)
 		dst := filepath.Join(current, name)
 		if _, err := os.Lstat(dst); err == nil {
-			continue
+			if !replaceExisting {
+				continue
+			}
+			if err := os.RemoveAll(dst); err != nil {
+				return fmt.Errorf("清理目标 %s 失败：%w", name, err)
+			}
 		}
 		if err := renamePath(src, dst); err != nil {
 			return fmt.Errorf("移动 %s 失败：%w", name, err)
@@ -400,7 +421,16 @@ func writeMigrationMarker(dir, name string) error {
 
 func hasAnyMarker(dir string, markers []string) bool {
 	for _, marker := range markers {
-		if markerExists(dir, marker) {
+		path := filepath.Join(dir, marker)
+		info, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		if !info.IsDir() {
+			return true
+		}
+		entries, err := os.ReadDir(path)
+		if err == nil && len(entries) > 0 {
 			return true
 		}
 	}
@@ -461,11 +491,29 @@ func windowBackgroundColor(h *host.Host) string {
 	}
 }
 
+// desktopDataDirs returns the real data and cache directories, except during
+// `mygo generate`: that run only writes bindings and must not create an empty
+// data skeleton that would make the next launch skip legacy migration.
+func desktopDataDirs() (data, cache string, cleanup func()) {
+	if os.Getenv("MYGO_GENERATE") == "" {
+		data, cache = dataDirs()
+		return data, cache, func() {}
+	}
+	root, err := os.MkdirTemp("", "vane-generate-")
+	if err != nil {
+		log.Printf("Vane: 创建 generate 临时目录失败: %v", err)
+		data, cache = dataDirs()
+		return data, cache, func() {}
+	}
+	return filepath.Join(root, "data"), filepath.Join(root, "cache"), func() { _ = os.RemoveAll(root) }
+}
+
 func desktop() {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return // another x-chat has the window (and the data directory)
 	}
-	data, cache := dataDirs()
+	data, cache, cleanupData := desktopDataDirs()
+	defer cleanupData()
 	if err := migrateLegacyData(data, cache); err != nil {
 		log.Printf("Vane: %v", err)
 		mygo.App.WhenReady(func() {
