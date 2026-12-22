@@ -676,6 +676,7 @@ func (a *API) SaveSettings(s Settings) (Settings, error) {
 	s.HiddenProjects = normalizeRecentDirs(s.HiddenProjects)
 	s.ProjectOrder = normalizeProjectOrder(s.ProjectOrder)
 	s.SendKey = normalizeSendKey(s.SendKey)
+	s.LogoColor = normalizeLogoColor(s.LogoColor)
 	if s.ProjectSort != "manual" {
 		s.ProjectSort = "recent"
 	}

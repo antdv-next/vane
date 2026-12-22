@@ -468,6 +468,7 @@ export interface TerminalSettings {
 export interface Settings {
   theme: "system" | "light" | "dark";
   themeBackground?: "acrylic" | "solid";
+  logoColor?: string;
   fileViewerMode?: "docked" | "floating";
   chatWidth?: number;
   sendKey: SendKeyMode;

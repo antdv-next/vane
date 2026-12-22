@@ -947,6 +947,7 @@ func loadSettings(dir string) Settings {
 	if s.ThemeBackground == "" {
 		s.ThemeBackground = "acrylic"
 	}
+	s.LogoColor = normalizeLogoColor(s.LogoColor)
 	if s.FileViewerMode != "floating" {
 		s.FileViewerMode = "docked"
 	}
@@ -957,6 +958,21 @@ func loadSettings(dir string) Settings {
 	s.SendKey = normalizeSendKey(s.SendKey)
 	s.Terminal = normalizeTerminalSettings(s.Terminal)
 	return s
+}
+
+func normalizeLogoColor(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "#ffffff":
+		return ""
+	case "#60a5fa":
+		return "#60a5fa"
+	case "#34d399":
+		return "#34d399"
+	case "#fb7185":
+		return "#fb7185"
+	default:
+		return ""
+	}
 }
 
 func stripOuterQuotes(s string) string {
