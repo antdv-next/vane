@@ -292,6 +292,10 @@ const strategyMenu = computed(() => ({
 watch(hasActiveWork, (active) => {
   if (!active) sendStrategy.value = "queue";
 });
+watch([() => space.value.id, sessionId], () => {
+  sendStrategy.value = "queue";
+  strategyMenuOpen.value = false;
+});
 const sendTooltip = computed(() => {
   if (!hasActiveWork.value || !hasDraftContent.value) return `发送 (${sendKeyHint.value})`;
   return sendStrategy.value === "interrupt"

@@ -4416,12 +4416,13 @@ func (h *Host) sendSpaceMessageWithOptions(ctx context.Context, spaceID, session
 	// Routing: explicit @ mentions go directly to mentioned actors; otherwise default to Leader Agent.
 	// One user message owns one wake chain, shared by every actor it starts.
 	chainID := "chain-" + newID()
-	source := "lead"
-	switch {
-	case interrupt:
+	defaultSource := "lead"
+	if len(mentions) > 0 {
+		defaultSource = "mention"
+	}
+	source := defaultSource
+	if interrupt {
 		source = "interrupt"
-	case len(mentions) > 0:
-		source = "mention"
 	}
 	h.spaceMu.Lock()
 	rt := h.spaceRuntimeLocked(runKey)
@@ -4458,7 +4459,7 @@ func (h *Host) sendSpaceMessageWithOptions(ctx context.Context, spaceID, session
 				extraBlocks: extraBlocks,
 				chainID:     chainID,
 				triggerSeq:  msgSeq,
-			})
+			}, defaultSource)
 			if err != nil {
 				return err
 			}
@@ -6430,8 +6431,9 @@ func (h *Host) interruptSpaceQueuedTask(ctx context.Context, spaceID, sessionID,
 				rest = append(rest, inv)
 			}
 			if target != nil {
-				// Move target to the very front of this member's queue and adopt current cancelGen.
-				target.expectedCancelGen = currentSpaceCancelGen
+				// Move target to the very front of this member's queue and bind it to
+				// the current generation so a later "stop all" drops it even if popped.
+				target.expectedCancelGen = rt.cancelGen
 				sess.queue = append([]*spaceInvoke{target}, rest...)
 				c = markSpaceWorkerCancelLocked(sess)
 			}

@@ -147,7 +147,10 @@ func TestSpaceInterruptStartsIdleTarget(t *testing.T) {
 	if err := api.InterruptSpace(context.Background(), sp.ID, sp.ActiveSessionID, textBlocks("@前端 开始"), ""); err != nil {
 		t.Fatal(err)
 	}
-	lifecycleCall(t, calls, "prompt", spaceSessionKey(sp.ID, sp.ActiveSessionID, "bot-fe"))
+	prompt := lifecycleCall(t, calls, "prompt", spaceSessionKey(sp.ID, sp.ActiveSessionID, "bot-fe"))
+	if strings.Contains(string(prompt.Params), "用户打断了你当前这一轮") {
+		t.Fatalf("idle target must not receive an interrupt preamble: %s", prompt.Params)
+	}
 }
 
 // An interrupted dispatch worker still owes its batch a result.
@@ -257,6 +260,50 @@ func TestCancelSpaceWorkerKeepsQueue(t *testing.T) {
 	if !strings.Contains(string(prompt.Params), "下一项") {
 		t.Fatalf("expected the queued task to run next: %s", prompt.Params)
 	}
+}
+
+func TestCancelSpaceWorkerSecondClickForceStopsConnecting(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	sp := lifecycleSpace(t, api, false)
+	sid := sp.ActiveSessionID
+	runKey := spaceRunKey(sp.ID, sid)
+
+	cancelCalls := 0
+	h.spaceMu.Lock()
+	rt := h.spaceRuntimeLocked(runKey)
+	rt.sessions["bot-fe"] = &spaceMemberSession{
+		botID:         "bot-fe",
+		status:        "connecting",
+		connecting:    make(chan struct{}),
+		connectCancel: func() { cancelCalls++ },
+		pending:       map[string]bool{},
+		queue:         []*spaceInvoke{queuedInvoke(sp, "bot-fe", "q-1", "mention", "下一项")},
+	}
+	h.spaceMu.Unlock()
+
+	if err := api.CancelSpaceWorker(context.Background(), sp.ID, sid, "bot-fe"); err != nil {
+		t.Fatal(err)
+	}
+	if cancelCalls != 1 {
+		t.Fatalf("expected first cancel to invoke connectCancel, got %d", cancelCalls)
+	}
+	if got := snapshotMember(h, sp, "bot-fe"); !got.cancelling || len(got.queue) != 1 {
+		t.Fatalf("expected connecting member marked cancelling with queue preserved: %+v", got)
+	}
+
+	// Second click while still connecting must force-terminate and release the slot.
+	if err := api.CancelSpaceWorker(context.Background(), sp.ID, sid, "bot-fe"); err != nil {
+		t.Fatal(err)
+	}
+	if cancelCalls != 2 {
+		t.Fatalf("expected second cancel to invoke connectCancel during force-terminate, got %d", cancelCalls)
+	}
+	waitUntil(t, "connecting session released", func() bool {
+		h.spaceMu.Lock()
+		defer h.spaceMu.Unlock()
+		sess := rt.sessions["bot-fe"]
+		return sess == nil || (sess.connecting == nil && sess.cancelRequestedAt == 0)
+	})
 }
 
 func TestSendSpaceQueueKeepsUserMessagesSeparate(t *testing.T) {

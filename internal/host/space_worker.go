@@ -89,9 +89,10 @@ func (h *Host) cancelSpaceWorkerTurn(ctx context.Context, spaceID, sessionID, bo
 }
 
 // interruptSpaceWorkerWith puts inv at the head of its member's queue and
-// cancels only that member's current turn; an idle member starts it right away.
-// It reports whether a turn was actually interrupted.
-func (h *Host) interruptSpaceWorkerWith(ctx context.Context, inv *spaceInvoke) (bool, error) {
+// cancels only that member's current turn; an idle member starts it right away
+// with idleSource (when non-empty) so its prompt does not claim a running turn
+// was interrupted. It reports whether a turn was actually interrupted.
+func (h *Host) interruptSpaceWorkerWith(ctx context.Context, inv *spaceInvoke, idleSource string) (bool, error) {
 	h.spaceMu.Lock()
 	rt := h.spaceRuntimeLocked(spaceRunKey(inv.spaceID, inv.sessionID))
 	if rt == nil || rt.closing {
@@ -103,11 +104,14 @@ func (h *Host) interruptSpaceWorkerWith(ctx context.Context, inv *spaceInvoke) (
 		sess = &spaceMemberSession{botID: inv.botID, status: "idle", pending: map[string]bool{}}
 		rt.sessions[inv.botID] = sess
 	}
+	c := markSpaceWorkerCancelLocked(sess)
+	if !c.busy && idleSource != "" {
+		inv.source = idleSource
+	}
 	// Bound to this generation: "stop all" must also drop an interrupt that has
 	// been popped from the queue but not started yet.
 	inv.expectedCancelGen = rt.cancelGen
 	sess.queue = append([]*spaceInvoke{inv}, sess.queue...)
-	c := markSpaceWorkerCancelLocked(sess)
 	h.spaceMu.Unlock()
 
 	h.persistSpaceRuntime(inv.spaceID, inv.sessionID)
@@ -141,7 +145,7 @@ func (h *Host) cancelSpaceWorker(ctx context.Context, spaceID, sessionID, worker
 	}
 	h.spaceMu.Unlock()
 	h.pushSpaceLive(spaceID, sessionID)
-	if c.alreadyAsked && c.runID != "" {
+	if c.alreadyAsked {
 		h.forceTerminateSpaceMemberRun(spaceID, sessionID, workerID, c.runID, "已强制停止")
 		return nil
 	}
