@@ -1341,6 +1341,7 @@ func (h *Host) invalidateAgentProbes(agentID string) {
 	for key := range h.probeFlights {
 		if key.agentID == agentID {
 			keys[key] = true
+			delete(h.probeFlights, key)
 		}
 	}
 	for key := range keys {

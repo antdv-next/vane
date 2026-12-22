@@ -191,6 +191,9 @@ function isRowActive(r: ModelRow) {
 
 function ensureModelsFor(agentId: string) {
   if (props.locked || !agentId || agentId === "all" || agentId === "fav") return;
+  if (props.switchDisabled && agentId !== props.modelValue) return;
+  const agent = agents.value.find((a) => a.id === agentId);
+  if (!agent?.available) return;
   if (!optionForAgent(agentId)) {
     void probeModels(agentId, props.cwd ?? "");
   }

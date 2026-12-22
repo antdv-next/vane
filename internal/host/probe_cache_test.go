@@ -197,3 +197,103 @@ func TestProbeAgentInvalidationSkipsStaleFlightCacheWrite(t *testing.T) {
 		t.Fatalf("calls after second invalidation = %d, want 3", got)
 	}
 }
+
+func TestProbeAgentInvalidationDoesNotJoinStaleFlight(t *testing.T) {
+	var calls atomic.Int32
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	released := false
+	releaseFlight := func() {
+		if released {
+			return
+		}
+		released = true
+		close(release)
+	}
+	defer releaseFlight()
+
+	h, _, _ := newFakeSidecarHost(t, false, func(_ *Host, method string, _ map[string]any) any {
+		if method != "probe" {
+			return map[string]any{}
+		}
+		n := calls.Add(1)
+		if n == 1 {
+			close(entered)
+			<-release
+		}
+		return map[string]any{
+			"configOptions": []any{map[string]any{"id": "model", "currentValue": fmt.Sprintf("m%d", n)}},
+		}
+	})
+
+	type probeResult struct {
+		opts []any
+		err  error
+	}
+	firstDone := make(chan probeResult, 1)
+	go func() {
+		opts, err := h.probeAgent(context.Background(), "codex", "", false)
+		firstDone <- probeResult{opts, err}
+	}()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("first probe did not reach sidecar")
+	}
+
+	h.probeMu.Lock()
+	var oldKey probeCacheKey
+	var oldFlight *probeFlight
+	for key, flight := range h.probeFlights {
+		if key.agentID == "codex" {
+			oldKey = key
+			oldFlight = flight
+		}
+	}
+	h.probeMu.Unlock()
+	if oldFlight == nil {
+		t.Fatal("first probe flight was not recorded")
+	}
+
+	h.invalidateAgentProbes("codex")
+	secondDone := make(chan probeResult, 1)
+	go func() {
+		opts, err := h.probeAgent(context.Background(), "codex", "", false)
+		secondDone <- probeResult{opts, err}
+	}()
+
+	deadline := time.Now().Add(time.Second)
+	fresh := false
+	for time.Now().Before(deadline) {
+		h.probeMu.Lock()
+		current := h.probeFlights[oldKey]
+		h.probeMu.Unlock()
+		if current != nil && current != oldFlight {
+			fresh = true
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	releaseFlight()
+	if !fresh {
+		t.Fatal("probe after invalidation joined the stale in-flight probe")
+	}
+
+	first := <-firstDone
+	if first.err != nil {
+		t.Fatalf("first probe: %v", first.err)
+	}
+	if got := probeModelValue(t, first.opts); got != "m1" {
+		t.Fatalf("first value = %q, want m1", got)
+	}
+	second := <-secondDone
+	if second.err != nil {
+		t.Fatalf("second probe: %v", second.err)
+	}
+	if got := probeModelValue(t, second.opts); got != "m2" {
+		t.Fatalf("second value = %q, want m2", got)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("probe calls = %d, want 2", got)
+	}
+}
