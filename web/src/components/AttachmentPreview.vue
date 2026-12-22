@@ -54,9 +54,9 @@ function releaseObjectUrl() {
   objectUrl = "";
 }
 
-function makeObjectUrl(file: File): string {
+function makeObjectUrl(file: File, type?: string): string {
   releaseObjectUrl();
-  objectUrl = URL.createObjectURL(file);
+  objectUrl = URL.createObjectURL(type ? new Blob([file], { type }) : file);
   return objectUrl;
 }
 
@@ -102,7 +102,7 @@ watch(
       return;
     }
     if (mime === "application/pdf" || ext === "pdf") {
-      preview.value = { kind: "pdf", url: makeObjectUrl(file), name };
+      preview.value = { kind: "pdf", url: makeObjectUrl(file, "application/pdf"), name };
       return;
     }
     if (mime.startsWith("video/") || VIDEO_EXTS.has(ext)) {
