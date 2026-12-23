@@ -2798,10 +2798,87 @@ button.xc-trace-line:not([data-status="error"]):hover .xc-trace-chev {
     opacity: 1;
   }
 }
+@property --xc-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --xc-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+.xc-scroll-fade {
+  --xc-fade-start-size: 24px;
+  --xc-fade-end-size: 40px;
+  scroll-padding-block: var(--xc-fade-start-size) var(--xc-fade-end-size);
+  mask:
+    linear-gradient(black, black) no-clip subtract,
+    linear-gradient(to bottom, black 0%, rgb(0 0 0 / 0.55) 45%, transparent 100%) 0 0 / 100% var(--xc-fade-start) no-repeat no-clip,
+    linear-gradient(to bottom, transparent 0%, rgb(0 0 0 / 0.55) 55%, black 100%) 0 100% / 100% var(--xc-fade-end) no-repeat no-clip;
+}
+
+@supports (animation-timeline: scroll(self block)) {
+  .xc-scroll-fade {
+    animation-name: xc-scroll-fade-start, xc-scroll-fade-end;
+    animation-duration: auto, auto;
+    animation-timing-function: linear, linear;
+    animation-fill-mode: both, both;
+    animation-timeline: scroll(self block);
+    animation-range:
+      0 var(--xc-fade-start-size),
+      calc(100% - var(--xc-fade-end-size)) 100%;
+  }
+}
+
+@supports not (animation-timeline: scroll(self block)) {
+  .xc-scroll-fade {
+    transition:
+      --xc-fade-start 0.2s var(--ease),
+      --xc-fade-end 0.2s var(--ease);
+  }
+  .xc-scroll-fade.xc-scroll-more-start {
+    --xc-fade-start: var(--xc-fade-start-size);
+  }
+  .xc-scroll-fade.xc-scroll-more-end {
+    --xc-fade-end: var(--xc-fade-end-size);
+  }
+}
+
+@keyframes xc-scroll-fade-start {
+  to {
+    --xc-fade-start: var(--xc-fade-start-size);
+  }
+}
+
+@keyframes xc-scroll-fade-end {
+  from {
+    --xc-fade-end: var(--xc-fade-end-size);
+  }
+}
+
+.xc-scroll-fade-sentinel {
+  display: block;
+  flex: none;
+  min-inline-size: 1px;
+  min-block-size: 1px;
+  block-size: 1px;
+  pointer-events: none;
+}
+.xc-scroll-fade-sentinel-start {
+  margin-block-end: calc(-1px - var(--xc-scroll-fade-gap, 0px));
+}
+.xc-scroll-fade-sentinel-end {
+  margin-block-start: calc(-1px - var(--xc-scroll-fade-gap, 0px));
+}
+
 .xc-trace-body {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  --xc-scroll-fade-gap: 2px;
   margin-top: 2px;
   padding-left: 20px;
   max-height: min(52dvh, 440px);

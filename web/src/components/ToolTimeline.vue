@@ -5,6 +5,7 @@ import { message } from "antdv-next";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { api, inApp, spaceArtifactUrl } from "../api";
 import { activeMeta, activeSpace, openWorkspaceFile } from "../store";
+import { vScrollFade } from "../scrollFade";
 import { useThinkingPhrase } from "../thinkingPhrases";
 import type { Segment } from "../transcript";
 import type { SpaceToolDetail, ToolCall } from "../types";
@@ -549,7 +550,7 @@ watch([expandedKeys, allToolCalls, () => props.spaceId, () => props.sessionId], 
       </template>
 
       <!-- Single pure-thought turn: show the thought itself, no one-step trace -->
-      <div v-if="singleThought" class="max-h-[280px] overflow-y-auto break-words selectable">
+      <div v-if="singleThought" v-scroll-fade class="xc-scroll-fade max-h-[280px] overflow-y-auto break-words selectable">
         <TextBlock
           v-if="normalizeThought(singleThought.text)"
           :content="normalizeThought(singleThought.text)"
@@ -561,7 +562,8 @@ watch([expandedKeys, allToolCalls, () => props.spaceId, () => props.sessionId], 
       <template #detail="{ step }">
         <div
           v-if="step.item.kind === 'thought'"
-          class="max-h-[240px] overflow-y-auto break-words selectable"
+          v-scroll-fade
+          class="xc-scroll-fade max-h-[240px] overflow-y-auto break-words selectable"
         >
           <TextBlock
             v-if="normalizeThought(step.item.text)"

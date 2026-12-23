@@ -21,6 +21,7 @@ export interface TraceStep {
 import { Icon, addCollection, type IconifyJSON } from "@iconify/vue";
 import { computed, nextTick, ref, watch } from "vue";
 import rawLucide from "virtual:iconify-lucide";
+import { vScrollFade } from "../scrollFade";
 
 addCollection(rawLucide as unknown as IconifyJSON);
 
@@ -172,7 +173,7 @@ function onSummaryClick() {
       :class="{ 'collapse-grid-open': summaryOpen }"
     >
       <div class="overflow-hidden min-h-0">
-        <div ref="traceBodyRef" class="xc-trace-body">
+        <div ref="traceBodyRef" v-scroll-fade class="xc-trace-body xc-scroll-fade">
           <slot />
           <div v-for="step in props.steps" :key="step.id">
             <button
