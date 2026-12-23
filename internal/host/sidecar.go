@@ -31,6 +31,7 @@ type sidecarProc struct {
 
 	mu      sync.Mutex
 	pending map[int64]chan rpcResponse
+	closed  bool
 	dead    chan struct{}
 	err     error
 	// onCall answers sidecar-initiated requests (id + method). It must never
@@ -151,6 +152,38 @@ func startSidecar(node, script string, env []string, onNotify func(method string
 	}
 	ready := make(chan struct{})
 	var readyOnce sync.Once
+	type notifyMsg struct {
+		method string
+		params json.RawMessage
+	}
+	var notifyMu sync.Mutex
+	notifyCond := sync.NewCond(&notifyMu)
+	var notifyQueue []notifyMsg
+	notifyClosed := false
+	notifyDone := make(chan struct{})
+	// Dispatch notifications on a dedicated FIFO goroutine so an onNotify
+	// callback that issues an RPC back into the sidecar (e.g. a Leader turn
+	// finishing with an interrupting dispatch) can never self-deadlock the
+	// stdout frame reader.
+	go func() {
+		defer close(notifyDone)
+		for {
+			notifyMu.Lock()
+			for len(notifyQueue) == 0 && !notifyClosed {
+				notifyCond.Wait()
+			}
+			if len(notifyQueue) == 0 && notifyClosed {
+				notifyMu.Unlock()
+				return
+			}
+			batch := notifyQueue
+			notifyQueue = nil
+			notifyMu.Unlock()
+			for _, msg := range batch {
+				onNotify(msg.method, msg.params)
+			}
+		}
+	}()
 	go func() {
 		sc := bufio.NewScanner(stdout)
 		sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
@@ -180,7 +213,12 @@ func startSidecar(node, script string, env []string, onNotify func(method string
 				go p.answer(f.ID, f.Method, f.Params)
 				continue
 			}
-			onNotify(f.Method, f.Params)
+			if onNotify != nil {
+				notifyMu.Lock()
+				notifyQueue = append(notifyQueue, notifyMsg{method: f.Method, params: f.Params})
+				notifyMu.Unlock()
+				notifyCond.Signal()
+			}
 		}
 		scanErr := sc.Err()
 		if scanErr != nil {
@@ -189,6 +227,7 @@ func startSidecar(node, script string, env []string, onNotify func(method string
 		}
 		err := cmd.Wait()
 		p.mu.Lock()
+		p.closed = true
 		if scanErr != nil {
 			err = fmt.Errorf("sidecar stdout 读取失败: %w", scanErr)
 		} else if err == nil {
@@ -200,6 +239,11 @@ func startSidecar(node, script string, env []string, onNotify func(method string
 			delete(p.pending, id)
 		}
 		p.mu.Unlock()
+		notifyMu.Lock()
+		notifyClosed = true
+		notifyMu.Unlock()
+		notifyCond.Broadcast()
+		<-notifyDone
 		close(p.dead)
 	}()
 	select {
@@ -227,7 +271,7 @@ func (p *sidecarProc) call(ctx context.Context, method string, params any, out a
 	id := p.nextID.Add(1)
 	ch := make(chan rpcResponse, 1)
 	p.mu.Lock()
-	if !p.alive() {
+	if p.closed || !p.alive() {
 		p.mu.Unlock()
 		return &RPCError{Message: "sidecar 未运行", Code: "connection_closed"}
 	}

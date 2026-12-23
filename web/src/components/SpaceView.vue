@@ -55,6 +55,12 @@ import {
   store,
 } from "../store";
 import { spaceActorLabel } from "../spaceInstances";
+import {
+  isInternalQueuedTask,
+  isUserQueuedTask,
+  spaceQueuePreviewText,
+  spaceQueueSourceLabel,
+} from "../spaceQueue";
 import { spaceMarkdownKey, type SpaceDispatchRunState, type SpaceMentionInfo } from "../theme-keys";
 import { useThinkingPhrase } from "../thinkingPhrases";
 import {
@@ -136,6 +142,19 @@ const emptyStateAvatars = computed<SpaceStackAvatar[]>(() =>
 );
 const pendingDispatches = activeSpacePendingDispatches;
 const queuedTasks = activeSpaceQueuedTasks;
+const userQueuedTasks = computed(() => queuedTasks.value.filter(isUserQueuedTask));
+const expandedBubbleQueues = ref(new Set<string>());
+
+function internalQueuedTasksFor(actorId: string) {
+  return queuedTasks.value.filter((q) => spaceActorId(q) === actorId && isInternalQueuedTask(q));
+}
+
+function toggleBubbleQueue(runId: string) {
+  const next = new Set(expandedBubbleQueues.value);
+  if (next.has(runId)) next.delete(runId);
+  else next.add(runId);
+  expandedBubbleQueues.value = next;
+}
 
 const leadMember = computed(() => membersLive.value.find((m) => m.isLead) ?? membersLive.value[0] ?? null);
 // History reads are usually instant, so hold the loading card back briefly
@@ -190,20 +209,7 @@ function toggleDispatchEntry(dispatchId: string, runId: string, checked: boolean
 }
 
 function queueSourceLabel(source: string, dispatchedBy?: string): string {
-  switch (source) {
-    case "dispatch":
-      return dispatchedBy ? `${dispatchedBy} 派发` : "超管派发";
-    case "handoff":
-      return "任务移交";
-    case "interrupt":
-      return "紧急纠偏";
-    case "callback":
-      return "汇总回报";
-    case "summarize":
-      return "整理记忆";
-    default:
-      return "你的消息";
-  }
+  return spaceQueueSourceLabel(source, dispatchedBy);
 }
 const artifactImageUrls = ref<Record<string, string>>({});
 const artifactImagePending = new Set<string>();
@@ -858,7 +864,7 @@ const availableDeckCards = computed<SpaceDeckKind[]>(() => {
   const list: SpaceDeckKind[] = [];
   if (pendingPerms.value.length > 0) list.push("permission");
   if (pendingDispatches.value.length > 0) list.push("dispatch");
-  if (queuedTasks.value.length > 0) list.push("queue");
+  if (userQueuedTasks.value.length > 0) list.push("queue");
   if (attachedFiles.value.length > 0) list.push("files");
   return list;
 });
@@ -898,7 +904,7 @@ watch(
   },
 );
 watch(
-  () => queuedTasks.value.length,
+  () => userQueuedTasks.value.length,
   (len, prev) => {
     if (len > (prev ?? 0) && activeDeck.value !== "permission" && activeDeck.value !== "dispatch") {
       activeDeck.value = "queue";
@@ -2755,6 +2761,73 @@ async function confirmDelete() {
                         </button>
                       </div>
 
+                      <!-- Inline internal-queue cue on active run bubble (e.g. Leader callbacks waiting to summarize) -->
+                      <template
+                        v-for="pendingInternal in (isRunStreaming(item) && internalQueuedTasksFor(spaceActorId(item)).length > 0 ? [internalQueuedTasksFor(spaceActorId(item))] : [])"
+                        :key="'internal-queue'"
+                      >
+                        <div class="mt-1.5 mb-1 max-w-full rounded-[9px] border border-solid border-line bg-surface/70 px-2.5 py-1.5 text-[11.5px] text-ink-2">
+                          <div class="flex items-center gap-1.5 min-w-0">
+                            <Icon icon="lucide:clock" :width="12" :height="12" class="text-ink-3 flex-none" />
+                            <button
+                              type="button"
+                              class="flex-1 min-w-0 border-0 p-0 bg-transparent flex items-center gap-1.5 text-left cursor-pointer text-[11.5px] text-ink-2 hover:text-ink"
+                              @click="toggleBubbleQueue(item.id)"
+                            >
+                              <span class="fw-540 text-ink flex-none">
+                                另有 {{ pendingInternal.length }} 项待处理
+                              </span>
+                              <span class="truncate text-ink-3">
+                                · {{ spaceQueuePreviewText(pendingInternal[0]) }}
+                              </span>
+                              <Icon
+                                :icon="expandedBubbleQueues.has(item.id) ? 'lucide:chevron-up' : 'lucide:chevron-down'"
+                                :width="12"
+                                :height="12"
+                                class="text-ink-3 flex-none ml-auto"
+                              />
+                            </button>
+                            <Tooltip v-if="pendingInternal.length === 1 && !expandedBubbleQueues.has(item.id)" title="取消该待处理项" :mouse-enter-delay="0.25">
+                              <button
+                                type="button"
+                                class="w-[18px] h-[18px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer flex-none transition-colors hover:bg-err-soft hover:text-err"
+                                aria-label="取消待处理项"
+                                @click.stop="onCancelQueued(spaceActorId(pendingInternal[0]), pendingInternal[0].runId)"
+                              >
+                                <Icon icon="lucide:x" :width="11" :height="11" />
+                              </button>
+                            </Tooltip>
+                          </div>
+                          <div
+                            v-if="expandedBubbleQueues.has(item.id)"
+                            class="mt-1.5 pt-1.5 border-0 border-t border-solid border-line/70 flex flex-col gap-1"
+                          >
+                            <div
+                              v-for="qt in pendingInternal"
+                              :key="qt.runId"
+                              class="flex items-center gap-1.5 min-w-0 text-[11.5px]"
+                            >
+                              <span class="px-1 py-[0.5px] rounded-[4px] bg-hover text-ink-3 text-[10px] flex-none">
+                                {{ queueSourceLabel(qt.source, qt.dispatchedBy) }}
+                              </span>
+                              <span class="flex-1 min-w-0 truncate text-ink-2" :title="spaceQueuePreviewText(qt)">
+                                {{ spaceQueuePreviewText(qt) }}
+                              </span>
+                              <Tooltip title="取消此待处理项" :mouse-enter-delay="0.25">
+                                <button
+                                  type="button"
+                                  class="w-[18px] h-[18px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer flex-none transition-colors hover:bg-err-soft hover:text-err"
+                                  aria-label="取消"
+                                  @click.stop="onCancelQueued(spaceActorId(qt), qt.runId)"
+                                >
+                                  <Icon icon="lucide:x" :width="11" :height="11" />
+                                </button>
+                              </Tooltip>
+                            </div>
+                          </div>
+                        </div>
+                      </template>
+
                       <div
                         v-if="item.end && item.end.stopReason !== 'end_turn' && item.end.stopReason !== 'cancelled'"
                         class="notice flex items-center gap-[7px] text-[12.5px] mt-[6px] mb-[4px] text-err bg-err-soft rounded-[8px] px-[10px] py-[7px]"
@@ -2882,10 +2955,10 @@ async function confirmDelete() {
                 <span class="flex-1 min-w-0 text-left text-ink-2 truncate">{{ dispatchSummaryText }}</span>
                 <span class="text-[11px] text-ink-3 flex-none px-[6px] py-[1px] rounded-[5px] bg-hover transition-colors duration-140 group-hover/peek:text-ink group-hover/peek:bg-active">切换</span>
               </template>
-              <template v-else-if="kind === 'queue' && queuedTasks.length">
+              <template v-else-if="kind === 'queue' && userQueuedTasks.length">
                 <span class="w-[6px] h-[6px] rounded-full flex-none bg-ink-solid opacity-70" />
-                <span class="fw-560 text-ink flex-none">排队中 ({{ queuedTasks.length }})</span>
-                <span class="flex-1 min-w-0 text-left text-ink-2 truncate">@{{ actorLabel(queuedTasks[0]) }} · {{ queuedTasks[0].preview }}</span>
+                <span class="fw-560 text-ink flex-none">待发消息 ({{ userQueuedTasks.length }})</span>
+                <span class="flex-1 min-w-0 text-left text-ink-2 truncate">@{{ actorLabel(userQueuedTasks[0]) }} · {{ spaceQueuePreviewText(userQueuedTasks[0]) }}</span>
                 <span class="text-[11px] text-ink-3 flex-none px-[6px] py-[1px] rounded-[5px] bg-hover transition-colors duration-140 group-hover/peek:text-ink group-hover/peek:bg-active">切换</span>
               </template>
               <template v-else-if="kind === 'files' && attachedFiles.length">
@@ -3052,11 +3125,11 @@ async function confirmDelete() {
               </div>
             </div>
 
-            <!-- Active Front Card: Queued Tasks -->
-            <div v-else-if="effectiveDeck === 'queue' && queuedTasks.length" class="px-3 py-2">
+            <!-- Active Front Card: User Queued Messages -->
+            <div v-else-if="effectiveDeck === 'queue' && userQueuedTasks.length" class="px-3 py-2">
               <div class="w-full flex flex-col gap-1 max-h-[124px] overflow-y-auto">
                 <div
-                  v-for="(qt, qi) in queuedTasks"
+                  v-for="(qt, qi) in userQueuedTasks"
                   :key="`${spaceActorId(qt)}:${qt.runId}`"
                   class="flex items-center gap-2 min-h-[28px] py-[2px] pl-[6px] pr-1 rounded-[7px] transition-colors duration-140 ease-xc hover:bg-hover"
                 >
@@ -3066,7 +3139,7 @@ async function confirmDelete() {
                   <span class="text-[10.5px] leading-[16px] px-1.5 rounded-[4px] bg-hover text-ink-3 flex-none">
                     {{ queueSourceLabel(qt.source, qt.dispatchedBy) }}
                   </span>
-                  <span class="flex-1 min-w-0 text-[12px] text-ink-2 truncate" :title="qt.preview">{{ qt.preview }}</span>
+                  <span class="flex-1 min-w-0 text-[12px] text-ink-2 truncate" :title="spaceQueuePreviewText(qt)">{{ spaceQueuePreviewText(qt) }}</span>
                   <div class="inline-flex items-center gap-[2px] flex-none">
                     <Tooltip title="置顶：不打断，下一轮先执行此项" :mouse-enter-delay="0.25">
                       <button

@@ -1634,13 +1634,16 @@ func (h *Host) sendWithKey(ctx context.Context, id string, blocks []Block, idemp
 
 func (h *Host) finishTurn(id string, e Event) {
 	stopReason, _ := e["stopReason"].(string)
+	forced, _ := e["forced"].(bool)
 	h.liveMu.Lock()
 	l := h.lives[id]
 	var started int64
 	var nextSteer *pendingConversationSteer
 	if l != nil {
 		started = l.state.TurnStartedAt
-		if l.state.Status == "running" {
+		if forced && l.connecting == nil {
+			delete(h.lives, id)
+		} else if l.state.Status == "running" {
 			l.state.Status = "ready"
 		}
 		l.state.TurnStartedAt = 0
@@ -1658,7 +1661,12 @@ func (h *Host) finishTurn(id string, e Event) {
 		e["durationMs"] = now() - started
 	}
 	h.emit(id, e)
-	h.store.update(id, func(mm *Meta) { mm.UpdatedAt = now() })
+	h.store.update(id, func(mm *Meta) {
+		mm.UpdatedAt = now()
+		if forced {
+			mm.AcpSessionID = ""
+		}
+	})
 	h.pushLive(id)
 	h.onBotTurnFinished(id, e)
 	if nextSteer != nil {

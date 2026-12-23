@@ -15,13 +15,18 @@ import {
   activeSpace,
   activeSpaceMembersLive,
   activeSpaceNumberedBots,
+  activeSpaceQueuedTasks,
   activeSpaceTranscript,
   botById,
   cancelSpaceBot,
+  cancelSpaceQueuedTask,
   cancelSpaceSession,
   closeSpaceWorker,
+  interruptSpaceQueuedTask,
   openSpaceDialog,
   probeModels,
+  spawnSpaceQueuedTask,
+  steerSpaceQueuedTask,
   store,
 } from "../store";
 import {
@@ -33,6 +38,7 @@ import {
   spaceInstancesOf,
   type SpaceInstanceGroup,
 } from "../spaceInstances";
+import { spaceQueuePreviewText, spaceQueueSourceLabel } from "../spaceQueue";
 import { spaceMarkdownKey, type SpaceDispatchRunState, type SpaceMentionInfo } from "../theme-keys";
 import { useThinkingPhrase } from "../thinkingPhrases";
 import {
@@ -48,7 +54,7 @@ import {
   type SpaceActorRef,
   type SpaceItem,
 } from "../transcript";
-import type { SpaceMemberLive } from "../types";
+import type { SpaceMemberLive, SpaceQueuedTask } from "../types";
 import BotAvatar from "./BotAvatar.vue";
 import SpaceStopButton from "./SpaceStopButton.vue";
 import PlanCard from "./PlanCard.vue";
@@ -70,6 +76,66 @@ const anyCancelling = computed(() => activeSpaceMembersLive.value.some((m) => Bo
 const runningCount = computed(
   () => activeSpaceMembersLive.value.filter((m) => m.status === "running" || m.status === "connecting").length,
 );
+
+const expandedQueues = ref(new Set<string>());
+
+function queuedFor(m: SpaceMemberLive): SpaceQueuedTask[] {
+  const actorId = spaceActorId(m);
+  return activeSpaceQueuedTasks.value.filter((q) => spaceActorId(q) === actorId);
+}
+
+function visibleQueuedFor(m: SpaceMemberLive): SpaceQueuedTask[] {
+  const list = queuedFor(m);
+  if (list.length <= 2 || expandedQueues.value.has(spaceActorId(m))) return list;
+  return list.slice(0, 2);
+}
+
+function toggleQueueExpand(actorId: string) {
+  const next = new Set(expandedQueues.value);
+  if (next.has(actorId)) next.delete(actorId);
+  else next.add(actorId);
+  expandedQueues.value = next;
+}
+
+function isSystemQueueTask(qt: SpaceQueuedTask): boolean {
+  return qt.source === "callback" || qt.source === "summarize";
+}
+
+async function onCancelQueued(qt: SpaceQueuedTask) {
+  if (!space.value || !sessionId.value) return;
+  try {
+    await cancelSpaceQueuedTask(space.value.id, sessionId.value, spaceActorId(qt), qt.runId);
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  }
+}
+
+async function onSteerQueued(qt: SpaceQueuedTask) {
+  if (!space.value || !sessionId.value) return;
+  try {
+    await steerSpaceQueuedTask(space.value.id, sessionId.value, spaceActorId(qt), qt.runId);
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  }
+}
+
+async function onInterruptQueued(qt: SpaceQueuedTask) {
+  if (!space.value || !sessionId.value) return;
+  try {
+    await interruptSpaceQueuedTask(space.value.id, sessionId.value, spaceActorId(qt), qt.runId);
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  }
+}
+
+async function onSpawnQueued(qt: SpaceQueuedTask) {
+  if (!space.value || !sessionId.value) return;
+  try {
+    await spawnSpaceQueuedTask(space.value.id, sessionId.value, spaceActorId(qt), qt.runId);
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  }
+}
 
 // Floating chat-style execution detail modal: all runs of one instance in this
 // session, or of every instance of a member together.
@@ -844,6 +910,64 @@ async function onStopAll() {
             <div v-if="leadMember.task" class="mt-1 text-[11px] leading-[15px] text-ink-2 truncate" :title="leadMember.task">
               {{ leadMember.task }}
             </div>
+            <div
+              v-if="queuedFor(leadMember).length > 0"
+              class="mt-1.5 pt-1.5 border-0 border-t border-solid border-line/70 flex flex-col gap-1"
+              @click.stop
+            >
+              <div
+                v-for="qt in visibleQueuedFor(leadMember)"
+                :key="qt.runId"
+                class="group/qrow flex items-center gap-1.5 min-w-0 rounded-[6px] px-1.5 py-[3px] bg-hover/65 text-[11px] leading-[15px]"
+              >
+                <span class="px-1 py-[0.5px] rounded-[4px] bg-surface border border-solid border-line/80 text-ink-3 text-[9.5px] flex-none">
+                  {{ spaceQueueSourceLabel(qt.source, qt.dispatchedBy) }}
+                </span>
+                <span class="flex-1 min-w-0 truncate text-ink-2" :title="spaceQueuePreviewText(qt)">
+                  {{ spaceQueuePreviewText(qt) }}
+                </span>
+                <div class="inline-flex items-center gap-[1px] flex-none">
+                  <Tooltip v-if="queuedFor(leadMember).length > 1" title="置顶：下一轮优先执行" :mouse-enter-delay="0.25">
+                    <button
+                      type="button"
+                      class="w-[18px] h-[18px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors hover:bg-surface hover:text-ink"
+                      aria-label="置顶"
+                      @click="onSteerQueued(qt)"
+                    >
+                      <Icon icon="lucide:arrow-up-to-line" :width="11" :height="11" />
+                    </button>
+                  </Tooltip>
+                  <Tooltip v-if="!isSystemQueueTask(qt)" title="立即打断当前轮执行" :mouse-enter-delay="0.25">
+                    <button
+                      type="button"
+                      class="w-[18px] h-[18px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors hover:bg-surface hover:text-ink"
+                      aria-label="立即打断执行"
+                      @click="onInterruptQueued(qt)"
+                    >
+                      <Icon icon="lucide:zap" :width="11" :height="11" />
+                    </button>
+                  </Tooltip>
+                  <Tooltip title="取消此待处理项" :mouse-enter-delay="0.25">
+                    <button
+                      type="button"
+                      class="w-[18px] h-[18px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors hover:bg-err-soft hover:text-err"
+                      aria-label="取消"
+                      @click="onCancelQueued(qt)"
+                    >
+                      <Icon icon="lucide:x" :width="11" :height="11" />
+                    </button>
+                  </Tooltip>
+                </div>
+              </div>
+              <button
+                v-if="queuedFor(leadMember).length > 2"
+                type="button"
+                class="self-start border-0 bg-transparent px-1 py-0 text-[10.5px] text-ink-3 cursor-pointer hover:text-ink"
+                @click="toggleQueueExpand(spaceActorId(leadMember))"
+              >
+                {{ expandedQueues.has(spaceActorId(leadMember)) ? "收起待办" : `展开其余 ${queuedFor(leadMember).length - 2} 项` }}
+              </button>
+            </div>
           </div>
 
           <div class="flex items-center gap-1 flex-none mt-0.5">
@@ -959,6 +1083,74 @@ async function onStopAll() {
                   <Icon icon="lucide:git-branch" :width="10" :height="10" class="flex-none" />
                   <span class="truncate">{{ m.worktreeBranch }}</span>
                 </div>
+                <div
+                  v-if="queuedFor(m).length > 0"
+                  class="mt-1 flex flex-col gap-1"
+                  @click.stop
+                >
+                  <div
+                    v-for="qt in visibleQueuedFor(m)"
+                    :key="qt.runId"
+                    class="flex items-center gap-1.5 min-w-0 rounded-[6px] px-1.5 py-[2.5px] bg-hover/65 text-[10.5px] leading-[14px]"
+                  >
+                    <span class="px-1 py-[0.5px] rounded-[4px] bg-surface border border-solid border-line/80 text-ink-3 text-[9.5px] flex-none">
+                      {{ spaceQueueSourceLabel(qt.source, qt.dispatchedBy) }}
+                    </span>
+                    <span class="flex-1 min-w-0 truncate text-ink-2" :title="spaceQueuePreviewText(qt)">
+                      {{ spaceQueuePreviewText(qt) }}
+                    </span>
+                    <div class="inline-flex items-center gap-[1px] flex-none">
+                      <Tooltip v-if="queuedFor(m).length > 1" title="置顶：下一轮优先执行" :mouse-enter-delay="0.25">
+                        <button
+                          type="button"
+                          class="w-[17px] h-[17px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors hover:bg-surface hover:text-ink"
+                          aria-label="置顶"
+                          @click="onSteerQueued(qt)"
+                        >
+                          <Icon icon="lucide:arrow-up-to-line" :width="10.5" :height="10.5" />
+                        </button>
+                      </Tooltip>
+                      <Tooltip v-if="!isSystemQueueTask(qt)" title="立即打断当前任务执行" :mouse-enter-delay="0.25">
+                        <button
+                          type="button"
+                          class="w-[17px] h-[17px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors hover:bg-surface hover:text-ink"
+                          aria-label="立即打断执行"
+                          @click="onInterruptQueued(qt)"
+                        >
+                          <Icon icon="lucide:zap" :width="10.5" :height="10.5" />
+                        </button>
+                      </Tooltip>
+                      <Tooltip v-if="!isSystemQueueTask(qt)" title="新开并行实例执行" :mouse-enter-delay="0.25">
+                        <button
+                          type="button"
+                          class="w-[17px] h-[17px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors hover:bg-surface hover:text-ink"
+                          aria-label="新开并行执行"
+                          @click="onSpawnQueued(qt)"
+                        >
+                          <Icon icon="lucide:git-branch-plus" :width="10.5" :height="10.5" />
+                        </button>
+                      </Tooltip>
+                      <Tooltip title="取消此排队任务" :mouse-enter-delay="0.25">
+                        <button
+                          type="button"
+                          class="w-[17px] h-[17px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors hover:bg-err-soft hover:text-err"
+                          aria-label="取消"
+                          @click="onCancelQueued(qt)"
+                        >
+                          <Icon icon="lucide:x" :width="10.5" :height="10.5" />
+                        </button>
+                      </Tooltip>
+                    </div>
+                  </div>
+                  <button
+                    v-if="queuedFor(m).length > 2"
+                    type="button"
+                    class="self-start border-0 bg-transparent px-1 py-0 text-[10px] text-ink-3 cursor-pointer hover:text-ink"
+                    @click="toggleQueueExpand(spaceActorId(m))"
+                  >
+                    {{ expandedQueues.has(spaceActorId(m)) ? "收起待办" : `展开其余 ${queuedFor(m).length - 2} 项` }}
+                  </button>
+                </div>
               </div>
               <Tooltip
                 v-if="canStop(m)"
@@ -1064,6 +1256,74 @@ async function onStopAll() {
             >
               <Icon icon="lucide:git-branch" :width="10" :height="10" class="flex-none" />
               <span class="truncate">{{ m.worktreeBranch }}</span>
+            </div>
+            <div
+              v-if="queuedFor(m).length > 0"
+              class="mt-1.5 pt-1.5 border-0 border-t border-solid border-line/70 flex flex-col gap-1"
+              @click.stop
+            >
+              <div
+                v-for="qt in visibleQueuedFor(m)"
+                :key="qt.runId"
+                class="flex items-center gap-1.5 min-w-0 rounded-[6px] px-1.5 py-[3px] bg-hover/65 text-[11px] leading-[15px]"
+              >
+                <span class="px-1 py-[0.5px] rounded-[4px] bg-surface border border-solid border-line/80 text-ink-3 text-[9.5px] flex-none">
+                  {{ spaceQueueSourceLabel(qt.source, qt.dispatchedBy) }}
+                </span>
+                <span class="flex-1 min-w-0 truncate text-ink-2" :title="spaceQueuePreviewText(qt)">
+                  {{ spaceQueuePreviewText(qt) }}
+                </span>
+                <div class="inline-flex items-center gap-[1px] flex-none">
+                  <Tooltip v-if="queuedFor(m).length > 1" title="置顶：下一轮优先执行" :mouse-enter-delay="0.25">
+                    <button
+                      type="button"
+                      class="w-[18px] h-[18px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors hover:bg-surface hover:text-ink"
+                      aria-label="置顶"
+                      @click="onSteerQueued(qt)"
+                    >
+                      <Icon icon="lucide:arrow-up-to-line" :width="11" :height="11" />
+                    </button>
+                  </Tooltip>
+                  <Tooltip v-if="!isSystemQueueTask(qt)" title="立即打断当前任务执行" :mouse-enter-delay="0.25">
+                    <button
+                      type="button"
+                      class="w-[18px] h-[18px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors hover:bg-surface hover:text-ink"
+                      aria-label="立即打断执行"
+                      @click="onInterruptQueued(qt)"
+                    >
+                      <Icon icon="lucide:zap" :width="11" :height="11" />
+                    </button>
+                  </Tooltip>
+                  <Tooltip v-if="!isSystemQueueTask(qt)" title="新开并行实例执行" :mouse-enter-delay="0.25">
+                    <button
+                      type="button"
+                      class="w-[18px] h-[18px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors hover:bg-surface hover:text-ink"
+                      aria-label="新开并行执行"
+                      @click="onSpawnQueued(qt)"
+                    >
+                      <Icon icon="lucide:git-branch-plus" :width="11" :height="11" />
+                    </button>
+                  </Tooltip>
+                  <Tooltip title="取消此排队任务" :mouse-enter-delay="0.25">
+                    <button
+                      type="button"
+                      class="w-[18px] h-[18px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors hover:bg-err-soft hover:text-err"
+                      aria-label="取消"
+                      @click="onCancelQueued(qt)"
+                    >
+                      <Icon icon="lucide:x" :width="11" :height="11" />
+                    </button>
+                  </Tooltip>
+                </div>
+              </div>
+              <button
+                v-if="queuedFor(m).length > 2"
+                type="button"
+                class="self-start border-0 bg-transparent px-1 py-0 text-[10.5px] text-ink-3 cursor-pointer hover:text-ink"
+                @click="toggleQueueExpand(spaceActorId(m))"
+              >
+                {{ expandedQueues.has(spaceActorId(m)) ? "收起待办" : `展开其余 ${queuedFor(m).length - 2} 项` }}
+              </button>
             </div>
           </div>
 

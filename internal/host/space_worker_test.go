@@ -3,7 +3,10 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -347,5 +350,280 @@ func TestSendSpaceWithOptionsStrategy(t *testing.T) {
 	raw, _ := json.Marshal(spaceTestTranscript(t, api, detail))
 	if !strings.Contains(string(raw), `"strategy":"interrupt"`) {
 		t.Fatalf("strategy must be persisted on the user message: %s", raw)
+	}
+}
+
+// Regression test for the self-deadlock where a sidecar notification
+// (Leader turn_end with an interrupting <dispatch>) triggered sc.call("cancel")
+// synchronously on the stdout scanner goroutine, blocking every subsequent RPC
+// and notification forever.
+func TestSidecarNotifyCanCallRPCWithoutDeadlock(t *testing.T) {
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	script := filepath.Join(t.TempDir(), "fake-sidecar.mjs")
+	src := `import readline from "node:readline";
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\n");
+send({ method: "ready", params: {} });
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "trigger") {
+    send({ id: msg.id, result: { ok: true } });
+    send({ method: "events", params: { key: msg.params.leadKey, events: msg.params.events } });
+    return;
+  }
+  if (msg.method === "cancel") {
+    send({ id: msg.id, result: { ok: true } });
+    send({ method: "events", params: { key: msg.params.key, events: [{ type: "turn_end", stopReason: "cancelled" }] } });
+    return;
+  }
+  if (msg.method === "prompt") {
+    send({ id: msg.id, result: { accepted: true } });
+    send({ method: "prompt_seen", params: { key: msg.params.key } });
+    return;
+  }
+  if (msg.method === "shutdown") {
+    send({ id: msg.id, result: { ok: true } });
+    process.exit(0);
+  }
+  send({ id: msg.id, result: { ok: true } });
+});
+`
+	if err := os.WriteFile(script, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h, api := newTestSpaceHost(t)
+	sp := lifecycleSpace(t, api, false)
+	sid := sp.ActiveSessionID
+	promptSeen := make(chan string, 4)
+
+	sc, err := startSidecar(nodePath, script, os.Environ(), func(method string, params json.RawMessage) {
+		if method == "prompt_seen" {
+			var p struct {
+				Key string `json:"key"`
+			}
+			if json.Unmarshal(params, &p) == nil {
+				promptSeen <- p.Key
+			}
+			return
+		}
+		h.onNotify(method, params)
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sc.stop()
+	h.scMu.Lock()
+	h.sc = sc
+	h.scMu.Unlock()
+	t.Cleanup(func() {
+		h.scMu.Lock()
+		h.sc = nil
+		h.scMu.Unlock()
+	})
+
+	// Leader is running; frontend worker is busy with an existing run.
+	busySpaceMember(h, sp, "bot-lead", "run-lead", "")
+	h.spaceMu.Lock()
+	h.spaceRuntimes[spaceRunKey(sp.ID, sid)].sessions["bot-lead"].activeRun.isLead = true
+	h.spaceMu.Unlock()
+	busySpaceMember(h, sp, "bot-fe", "run-fe", "")
+
+	leadKey := spaceSessionKey(sp.ID, sid, "bot-lead")
+	feKey := spaceSessionKey(sp.ID, sid, "bot-fe")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := sc.call(ctx, "trigger", map[string]any{
+		"leadKey": leadKey,
+		"events": []Event{
+			{"type": "message_delta", "text": `<dispatch>[{"to":"前端","strategy":"interrupt","task":"新方向"}]</dispatch>`},
+			{"type": "turn_end", "stopReason": "end_turn"},
+		},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// If sidecar stdout had deadlocked on sc.call("cancel"), neither the cancel
+	// reply nor the follow-up turn_end nor the replacement prompt would arrive.
+	select {
+	case got := <-promptSeen:
+		if got != feKey {
+			t.Fatalf("prompt sent to %q, want %q", got, feKey)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for replacement prompt after interrupting dispatch (stdout deadlock?)")
+	}
+}
+
+// When the Leader dispatches a new task with strategy="interrupt" that replaces
+// a worker's running batch task, settling the old single-worker batch must not
+// wake the Leader with a redundant cancellation callback.
+func TestLeaderInterruptDispatchSupersedesOldBatchNoCallbackLoop(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	sp := lifecycleSpace(t, api, false)
+	sid := sp.ActiveSessionID
+	runKey := spaceRunKey(sp.ID, sid)
+	calls, _ := lifecycleSidecar(t, h, nil)
+
+	busySpaceMember(h, sp, "bot-lead", "run-lead", "")
+	busySpaceMember(h, sp, "bot-fe", "w-old", "b-old")
+	h.spaceMu.Lock()
+	rt := h.spaceRuntimes[runKey]
+	rt.sessions["bot-lead"].activeRun.isLead = true
+	rt.batches["b-old"] = &spaceDispatchBatch{
+		id: "b-old", spaceID: sp.ID, sessionID: sid, cancelGen: rt.cancelGen,
+		order:   []string{"w-old"},
+		results: map[string]*spaceDispatchResult{"w-old": {botID: "bot-fe", botName: "前端", task: "旧任务"}},
+	}
+	h.spaceMu.Unlock()
+
+	h.spaceAgentEvents(sp.ID, sid, "bot-lead", []Event{
+		{"type": "message_delta", "text": `<dispatch>[{"to":"前端","strategy":"interrupt","task":"新任务"}]</dispatch>`},
+		{"type": "turn_end", "stopReason": "end_turn"},
+	})
+	lifecycleCall(t, calls, "cancel", spaceSessionKey(sp.ID, sid, "bot-fe"))
+
+	// Old run settles as cancelled -> new task starts on bot-fe, no callback to bot-lead.
+	h.spaceAgentEvents(sp.ID, sid, "bot-fe", []Event{{"type": "turn_end", "stopReason": "cancelled"}})
+	prompt := lifecycleCall(t, calls, "prompt", spaceSessionKey(sp.ID, sid, "bot-fe"))
+	if !strings.Contains(string(prompt.Params), "新任务") {
+		t.Fatalf("expected replacement task on bot-fe: %s", prompt.Params)
+	}
+	select {
+	case extra := <-calls:
+		t.Fatalf("superseded batch must not fire a callback to Leader, got %s %s", extra.Method, extra.Params)
+	case <-time.After(150 * time.Millisecond):
+	}
+}
+
+// Reproduces the exact race where a worker's old batch cancels while the Leader
+// is busy processing a user correction, queuing a cancelled callback on the
+// Leader; when the Leader finishes and re-dispatches that worker, the obsolete
+// queued callback must be dropped instead of waking the Leader right away.
+func TestLeaderNewDispatchDropsStaleCancelledCallback(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	sp := lifecycleSpace(t, api, false)
+	sid := sp.ActiveSessionID
+	runKey := spaceRunKey(sp.ID, sid)
+	calls, _ := lifecycleSidecar(t, h, nil)
+
+	busySpaceMember(h, sp, "bot-lead", "run-lead", "")
+	busySpaceMember(h, sp, "bot-fe", "w-old", "b-old")
+	h.spaceMu.Lock()
+	rt := h.spaceRuntimes[runKey]
+	rt.sessions["bot-lead"].activeRun.isLead = true
+	rt.batches["b-old"] = &spaceDispatchBatch{
+		id: "b-old", spaceID: sp.ID, sessionID: sid, cancelGen: rt.cancelGen,
+		order:   []string{"w-old"},
+		results: map[string]*spaceDispatchResult{"w-old": {botID: "bot-fe", botName: "前端", task: "旧任务"}},
+	}
+	h.spaceMu.Unlock()
+
+	// Worker cancels while Leader is still busy -> callback queues on Leader.
+	h.spaceAgentEvents(sp.ID, sid, "bot-fe", []Event{{"type": "turn_end", "stopReason": "cancelled"}})
+	waitUntil(t, "callback queued on Leader", func() bool {
+		return len(snapshotMember(h, sp, "bot-lead").queue) == 1
+	})
+
+	// Leader finishes handling user's message and re-dispatches bot-fe.
+	h.spaceAgentEvents(sp.ID, sid, "bot-lead", []Event{
+		{"type": "message_delta", "text": `<dispatch>[{"to":"前端","task":"修正后的新任务"}]</dispatch>`},
+		{"type": "turn_end", "stopReason": "end_turn"},
+	})
+	prompt := lifecycleCall(t, calls, "prompt", spaceSessionKey(sp.ID, sid, "bot-fe"))
+	if !strings.Contains(string(prompt.Params), "修正后的新任务") {
+		t.Fatalf("expected new task on bot-fe: %s", prompt.Params)
+	}
+	if q := snapshotMember(h, sp, "bot-lead").queue; len(q) != 0 {
+		t.Fatalf("stale cancelled callback must be dropped from Leader queue: %+v", q)
+	}
+	select {
+	case extra := <-calls:
+		t.Fatalf("Leader must not wake on dropped stale callback, got %s %s", extra.Method, extra.Params)
+	case <-time.After(150 * time.Millisecond):
+	}
+}
+
+func TestLeaderPromptIncludesBusyMainMemberStatus(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	sp := lifecycleSpace(t, api, false)
+	sid := sp.ActiveSessionID
+	busySpaceMember(h, sp, "bot-fe", "run-fe", "")
+	h.spaceMu.Lock()
+	h.spaceRuntimes[spaceRunKey(sp.ID, sid)].sessions["bot-fe"].activeRun.task = "做差异分析"
+	h.spaceMu.Unlock()
+
+	hint := h.spaceLeaderDispatchHint(sp, sid, "callback", 0)
+	if !strings.Contains(hint, "当前成员运行状态") || !strings.Contains(hint, "做差异分析") {
+		t.Fatalf("expected busy main member in Leader hint, got %q", hint)
+	}
+}
+
+func TestSpaceForcedTurnEndClearsReadySession(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.presets = []preset{{ID: "codex", Name: "my-agent", Command: exe, Probe: exe}}
+	sp := lifecycleSpace(t, api, false)
+	sid := sp.ActiveSessionID
+	calls, _ := lifecycleSidecar(t, h, nil)
+
+	busySpaceMember(h, sp, "bot-fe", "run-fe", "", queuedInvoke(sp, "bot-fe", "q-1", "mention", "下一项"))
+	h.spaceAgentEvents(sp.ID, sid, "bot-fe", []Event{{"type": "turn_end", "stopReason": "cancelled", "forced": true}})
+
+	// Because the sidecar disposed the session hard, the next queued task must
+	// re-open before prompting instead of prompting a closed key.
+	lifecycleCall(t, calls, "open", spaceSessionKey(sp.ID, sid, "bot-fe"))
+	prompt := lifecycleCall(t, calls, "prompt", spaceSessionKey(sp.ID, sid, "bot-fe"))
+	if !strings.Contains(string(prompt.Params), "下一项") {
+		t.Fatalf("expected queued task after forced reopen: %s", prompt.Params)
+	}
+}
+
+func TestCallbackQueuedPreviewSanitizedAndQuietInTranscript(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	sp := lifecycleSpace(t, api, false)
+	sid := sp.ActiveSessionID
+	runKey := spaceRunKey(sp.ID, sid)
+	_, _ = lifecycleSidecar(t, h, nil)
+
+	busySpaceMember(h, sp, "bot-lead", "run-lead", "")
+	busySpaceMember(h, sp, "bot-fe", "w-1", "b-1")
+	h.spaceMu.Lock()
+	rt := h.spaceRuntimes[runKey]
+	rt.sessions["bot-lead"].activeRun.isLead = true
+	rt.batches["b-1"] = &spaceDispatchBatch{
+		id: "b-1", spaceID: sp.ID, sessionID: sid, cancelGen: rt.cancelGen,
+		order:   []string{"w-1"},
+		results: map[string]*spaceDispatchResult{"w-1": {botID: "bot-fe", botName: "前端", task: "写组件"}},
+	}
+	h.spaceMu.Unlock()
+
+	h.spaceAgentEvents(sp.ID, sid, "bot-fe", []Event{
+		{"type": "message_delta", "text": "已完成"},
+		{"type": "turn_end", "stopReason": "end_turn"},
+	})
+	waitUntil(t, "callback queued on lead", func() bool {
+		return len(snapshotMember(h, sp, "bot-lead").queue) == 1
+	})
+
+	_, _, queued := h.spaceControlState(sp, sid)
+	if len(queued) != 1 || queued[0].Source != "callback" || queued[0].Preview != "待汇总 @前端 的回报" {
+		t.Fatalf("expected sanitized callback preview, got %+v", queued)
+	}
+	detail, err := api.OpenSpace(sp.ID, sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range spaceTestTranscript(t, api, detail) {
+		if ev["type"] == "notice" && strings.Contains(fmt.Sprint(ev["text"]), "正在执行上一项任务") {
+			t.Fatalf("internal callback must not spam queue notice into transcript: %+v", ev)
+		}
 	}
 }

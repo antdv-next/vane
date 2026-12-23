@@ -108,7 +108,9 @@ func (h *Host) cancelSpaceWorkerTurn(ctx context.Context, spaceID, sessionID, bo
 	// Armed before the sidecar call so a hung agent cannot postpone it.
 	h.scheduleSpaceCancelWatchdog(spaceID, sessionID, botID, c.runID, spaceInterruptForceTimeout)
 	if sc := h.aliveSidecar(); sc != nil {
-		_ = sc.call(ctx, "cancel", map[string]any{"key": spaceSessionKey(spaceID, sessionID, botID)}, nil)
+		cancelCtx, cancel := context.WithTimeout(ctx, spaceCancelForceTimeout)
+		defer cancel()
+		_ = sc.call(cancelCtx, "cancel", map[string]any{"key": spaceSessionKey(spaceID, sessionID, botID)}, nil)
 	}
 }
 
@@ -137,6 +139,13 @@ func (h *Host) interruptSpaceWorkerWith(ctx context.Context, idleSource string, 
 		rt.sessions[inv.botID] = sess
 	}
 	c := markSpaceWorkerCancelLocked(sess)
+	if c.busy && inv.source == "dispatch" && sess.activeRun != nil && sess.activeRun.batchID != "" {
+		if oldBatch := rt.batches[sess.activeRun.batchID]; oldBatch != nil {
+			if oldRes := oldBatch.results[sess.activeRun.runID]; oldRes != nil {
+				oldRes.superseded = true
+			}
+		}
+	}
 	for _, it := range invs {
 		if !c.busy && idleSource != "" {
 			it.source = idleSource
@@ -807,7 +816,7 @@ func (h *Host) spaceInstanceOverview(sp Space, sessionID, excludeActorID string)
 	for _, m := range members {
 		actorID := spaceActorID(m.BotID, m.WorkerID)
 		busy := m.Status == "running" || m.Status == "connecting"
-		if m.IsLead || actorID == excludeActorID || (!busy && instances[m.BotID] < 2) {
+		if m.IsLead || actorID == excludeActorID || (!busy && m.Queued == 0 && instances[m.BotID] < 2) {
 			continue
 		}
 		name := m.InstanceName
@@ -884,10 +893,72 @@ func (h *Host) spaceLeaderDispatchHint(sp Space, sessionID, source string, trigg
 			break
 		}
 	}
-	if hasWorkers {
-		if overview := h.spaceInstanceOverview(sp, sessionID, ""); overview != "" {
-			parts = append(parts, "【成员实例】括号内为 workerId，派发时可用它指定继续某个实例：\n"+overview)
+	if overview := h.spaceInstanceOverview(sp, sessionID, ""); overview != "" {
+		if hasWorkers {
+			parts = append(parts, "【成员实例】括号内为 workerId，派发时可用它指定继续某个实例；运行中的成员请勿重复派发相同任务：\n"+overview)
+		} else {
+			parts = append(parts, "【当前成员运行状态】以下成员正在执行或有排队任务，请勿重复派发相同任务：\n"+overview)
 		}
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+func allActorsInSet(actors []string, set map[string]bool) bool {
+	if len(actors) == 0 {
+		return false
+	}
+	for _, id := range actors {
+		if !set[id] {
+			return false
+		}
+	}
+	return true
+}
+
+// spaceCallbackQueuePreview produces a short user-facing summary for a queued
+// Leader callback instead of exposing raw internal prompt text.
+func spaceCallbackQueuePreview(results []spaceDispatchResult) string {
+	var names []string
+	seen := map[string]bool{}
+	for _, r := range results {
+		name := strings.TrimSpace(r.botName)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, "@"+name)
+	}
+	switch len(names) {
+	case 0:
+		return "待汇总成员执行回报"
+	case 1:
+		return fmt.Sprintf("待汇总 %s 的回报", names[0])
+	case 2:
+		return fmt.Sprintf("待汇总 %s、%s 的回报", names[0], names[1])
+	default:
+		return fmt.Sprintf("待汇总 %s、%s 等 %d 项回报", names[0], names[1], len(names))
+	}
+}
+
+func spaceQueuedTaskPreview(inv *spaceInvoke) string {
+	if inv == nil {
+		return "排队中的协作任务"
+	}
+	if p := oneLine(inv.queuePreview, 90); p != "" {
+		return p
+	}
+	if inv.source == "callback" {
+		return "待汇总成员执行回报"
+	}
+	if inv.source == "summarize" {
+		return "整理协作空间长期记忆"
+	}
+	preview := oneLine(inv.instruction, 90)
+	if preview == "" {
+		preview = spaceAttachmentFallbackPreview(inv.extraBlocks)
+	}
+	if preview == "" {
+		preview = "排队中的协作任务"
+	}
+	return preview
 }

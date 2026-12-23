@@ -1823,8 +1823,8 @@ function pump(live: Live): void {
       lives.delete(live.key);
       releaseSpaceBridgeToken(live.key);
       void release(live.agentEntry);
+      notify("closed", { key: live.key, ...(failure ? { error: failure } : {}) });
     }
-    notify("closed", { key: live.key, ...(failure ? { error: failure } : {}) });
   })();
 }
 
@@ -2114,6 +2114,12 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
       const { key: agentKey, adapter, caps } = entry;
       const existing = lives.get(key);
       if (existing) {
+        if (existing.cancelTimer) {
+          clearTimeout(existing.cancelTimer);
+          existing.cancelTimer = null;
+        }
+        existing.turnActive = false;
+        existing.promptSeq += 1;
         lives.delete(key);
         disarmWatchdog(existing);
         if (existing.forked) await teardownBtwSession(existing.agentEntry, existing.session.id);
@@ -2471,14 +2477,24 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
       releaseSpaceBridgeToken(key);
       return { ok: true };
     }
+    const forced = Boolean(live.cancelTimer || live.turnActive);
+    if (live.cancelTimer) {
+      clearTimeout(live.cancelTimer);
+      live.cancelTimer = null;
+    }
+    live.turnActive = false;
+    live.promptSeq += 1;
     lives.delete(key);
     releaseSpaceBridgeToken(key);
     disarmWatchdog(live);
+    if (forced) {
+      bumpGenerationBase(live.agentEntry.baseKey);
+    }
     if (live.forked) {
-      await teardownBtwSession(live.agentEntry, live.session.id);
+      await teardownBtwSession(live.agentEntry, live.session.id, forced ? 1_000 : undefined);
     }
     await live.session.dispose().catch(() => {});
-    await release(live.agentEntry);
+    await release(live.agentEntry, forced);
     return { ok: true };
   },
 
@@ -2497,6 +2513,7 @@ function forceCancel(live: Live, reason?: string): void {
   disarmWatchdog(live);
   live.turnActive = false;
   live.promptSeq += 1;
+  if (lives.get(live.key) !== live) return;
   flush(live);
   notify("events", {
     key: live.key,
@@ -2510,22 +2527,20 @@ function forceCancel(live: Live, reason?: string): void {
       },
     ],
   });
-  if (lives.get(live.key) === live) {
-    lives.delete(live.key);
-    releaseSpaceBridgeToken(live.key);
-    // A forced cancel means the agent ignored session/cancel and is likely wedged.
-    // Bump the launch generation and dispose immediately if no other session shares it,
-    // so the next turn spawns a fresh process instead of reusing the hung one.
-    const entry = live.agentEntry;
-    bumpGenerationBase(entry.baseKey);
-    void (async () => {
-      if (live.forked) {
-        await teardownBtwSession(entry, live.session.id, 1_000);
-      }
-      await live.session.dispose().catch(() => {});
-      await release(entry, true);
-    })();
-  }
+  lives.delete(live.key);
+  releaseSpaceBridgeToken(live.key);
+  // A forced cancel means the agent ignored session/cancel and is likely wedged.
+  // Bump the launch generation and dispose immediately if no other session shares it,
+  // so the next turn spawns a fresh process instead of reusing the hung one.
+  const entry = live.agentEntry;
+  bumpGenerationBase(entry.baseKey);
+  void (async () => {
+    if (live.forked) {
+      await teardownBtwSession(entry, live.session.id, 1_000);
+    }
+    await live.session.dispose().catch(() => {});
+    await release(entry, true);
+  })();
 }
 
 async function disposeAll(): Promise<void> {

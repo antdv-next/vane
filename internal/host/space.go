@@ -1403,6 +1403,13 @@ type spaceInvoke struct {
 	front bool
 	// interrupted is set when a running turn was cancelled to run this request.
 	interrupted bool
+	// cancelledWorkers lists the actor IDs of an all-cancelled batch callback
+	// (no completed output), so a newer Leader dispatch to those same actors
+	// can drop the obsolete queued callback before it triggers duplicate work.
+	cancelledWorkers []string
+	// queuePreview overrides the raw instruction text when summarizing internal
+	// invokes (such as batch callbacks) for the UI queue list.
+	queuePreview string
 }
 
 // spaceHandoff is one space_wake request made by a running member. It is
@@ -1445,12 +1452,13 @@ type spaceRun struct {
 }
 
 type spaceDispatchResult struct {
-	botID   string
-	botName string
-	task    string
-	output  string
-	errMsg  string
-	done    bool
+	botID      string
+	botName    string
+	task       string
+	output     string
+	errMsg     string
+	done       bool
+	superseded bool
 }
 
 type spaceDispatchBatch struct {
@@ -2933,13 +2941,7 @@ func (h *Host) spaceControlState(sp Space, sessionID string) ([]SpaceMemberLive,
 				botName = m.BotID
 			}
 			for i, inv := range sess.queue {
-				preview := oneLine(inv.instruction, 90)
-				if preview == "" {
-					preview = spaceAttachmentFallbackPreview(inv.extraBlocks)
-				}
-				if preview == "" {
-					preview = "排队中的协作任务"
-				}
+				preview := spaceQueuedTaskPreview(inv)
 				queuedTasks = append(queuedTasks, SpaceQueuedTask{
 					RunID:        inv.runID,
 					BotID:        m.BotID,
@@ -4926,12 +4928,14 @@ func (h *Host) runSpaceInvoke(ctx context.Context, inv *spaceInvoke, releasePend
 		if releasePending != nil {
 			releasePending()
 		}
-		h.emitSpace(runKey, Event{
-			"type":  "notice",
-			"level": "info",
-			"text":  fmt.Sprintf("@%s 正在执行上一项任务，本次请求已排队（第 %d 位）", bot.Name, queueLen),
-			"t":     now(),
-		})
+		if source == "lead" || source == "mention" {
+			h.emitSpace(runKey, Event{
+				"type":  "notice",
+				"level": "info",
+				"text":  fmt.Sprintf("@%s 正在执行上一项任务，本次请求已排队（第 %d 位）", bot.Name, queueLen),
+				"t":     now(),
+			})
+		}
 		h.pushSpaceLive(spaceID, sessionID)
 		return
 	}
@@ -5428,6 +5432,7 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 	runKey := spaceRunKey(spaceID, sessionID)
 	stopReason, _ := turnEnd["stopReason"].(string)
 	errMsg, _ := turnEnd["error"].(string)
+	forced, _ := turnEnd["forced"].(bool)
 	h.spaceMu.Lock()
 	rt := h.spaceRuntimes[runKey]
 	var run *spaceRun
@@ -5465,7 +5470,10 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 					}
 				}
 			}
-			if sess.status == "running" {
+			if forced {
+				sess.acpSessionID = ""
+				sess.status = "idle"
+			} else if sess.status == "running" {
 				sess.status = "ready"
 			}
 			sess.cancelRequestedAt = 0
@@ -5552,7 +5560,7 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 	// A forced kill (silence watchdog or double-stop) disposed the agent-side
 	// session; drop the persisted resume id so the next invoke starts a fresh
 	// session instead of resuming a likely-wedged one.
-	if forced, _ := turnEnd["forced"].(bool); forced {
+	if forced {
 		h.spaces.setMemberState(spaceID, sessionID, botID, func(s *SpaceMemberState) {
 			s.AcpSessionID = ""
 			s.SessionCwd = ""
@@ -5846,9 +5854,12 @@ func (h *Host) launchSpaceDispatchEntries(
 		return
 	}
 	rejected, fallbacks := h.reserveSpaceDispatchWorkersLocked(sp, rt2, sessionID, entries)
+	dispatchedActors := make(map[string]bool, len(entries))
 	for _, e := range entries {
+		actorID := e.actorID()
+		dispatchedActors[actorID] = true
 		batch.results[e.RunID] = &spaceDispatchResult{
-			botID:   e.actorID(),
+			botID:   actorID,
 			botName: e.displayName(),
 			task:    e.Task,
 		}
@@ -5858,6 +5869,19 @@ func (h *Host) launchSpaceDispatchEntries(
 		}
 	}
 	rt2.batches[batchID] = batch
+	// Drop any queued all-cancelled batch callbacks on the Leader whose workers
+	// are already being re-dispatched in this batch, so the Leader doesn't wake
+	// immediately after dispatching to re-react to an older cancellation.
+	if leaderSess := rt2.sessions[leaderBotID]; leaderSess != nil && len(leaderSess.queue) > 0 {
+		kept := leaderSess.queue[:0]
+		for _, q := range leaderSess.queue {
+			if q != nil && q.source == "callback" && len(q.cancelledWorkers) > 0 && allActorsInSet(q.cancelledWorkers, dispatchedActors) {
+				continue
+			}
+			kept = append(kept, q)
+		}
+		leaderSess.queue = kept
+	}
 	h.spaceMu.Unlock()
 	h.persistSpaceRuntime(spaceID, sessionID)
 
@@ -6100,6 +6124,18 @@ func (h *Host) completeBatchWorker(spaceID, sessionID, batchID, runID, output, e
 		return
 	}
 	delete(rt.batches, batchID)
+	allSuperseded := true
+	for _, r := range b.results {
+		if !r.superseded {
+			allSuperseded = false
+			break
+		}
+	}
+	if allSuperseded {
+		h.spaceMu.Unlock()
+		h.persistSpaceRuntime(spaceID, sessionID)
+		return
+	}
 	rt.pendingStarts++
 	ordered := make([]spaceDispatchResult, 0, len(b.order))
 	for _, rid := range b.order {
@@ -6133,12 +6169,22 @@ func (h *Host) completeBatchWorker(spaceID, sessionID, batchID, runID, output, e
 	}
 	var sb strings.Builder
 	sb.WriteString("你之前派发的协作子任务已全部执行完毕，以下是各成员回报：\n\n")
+	allCancelled := len(ordered) > 0
+	cancelledWorkers := make([]string, 0, len(ordered))
 	for _, r := range ordered {
 		sb.WriteString(fmt.Sprintf("### @%s（任务：%s）\n", r.botName, oneLine(r.task, 80)))
 		if ms := h.spaces.memberState(spaceID, sessionID, r.botID); ms.WorktreeBranch != "" {
 			sb.WriteString(fmt.Sprintf("- 独立 Worktree 分支：`%s`（目录：`%s`）\n", ms.WorktreeBranch, ms.WorktreePath))
 		}
-		if r.errMsg != "" {
+		isCancelErr := r.superseded || r.errMsg == "已取消" || strings.Contains(r.errMsg, "已强制停止")
+		if !isCancelErr || strings.TrimSpace(r.output) != "" {
+			allCancelled = false
+		} else {
+			cancelledWorkers = append(cancelledWorkers, r.botID)
+		}
+		if r.superseded {
+			sb.WriteString("状态：已被新的派发任务打断替换（新任务已在执行中，无需重复派发）\n\n")
+		} else if r.errMsg != "" {
 			sb.WriteString(fmt.Sprintf("状态：执行失败（%s）\n\n", r.errMsg))
 		} else if strings.TrimSpace(r.output) != "" {
 			sb.WriteString(truncateRunes(strings.TrimSpace(r.output), 3000) + "\n\n")
@@ -6148,9 +6194,26 @@ func (h *Host) completeBatchWorker(spaceID, sessionID, batchID, runID, output, e
 	}
 	sb.WriteString("请综合以上结果给出清晰、有信息量的总结（提炼核心产出、关键发现或分歧，有落盘文件请附链接）；凡是需要用户审阅、选择方向或进入下一依赖阶段的地方，务必显式 `@你` 说明当前卡点、每个选项的具体做法与利弊，以及你的推荐方案和理由（不要只列干瘪标题或一句话带过），等待用户拍板，不要擅自继续派发下一阶段。")
 
+	if !allCancelled {
+		cancelledWorkers = nil
+	}
+	callbackPreview := spaceCallbackQueuePreview(ordered)
 	seq := h.spaces.latestSeq(runKey)
 	h.launchSpaceBotReserved(spaceID, sessionID, func(release func()) {
-		h.invokeSpaceBotWithRelease(context.Background(), spaceID, sessionID, leadID, "run-"+newID(), "callback", sb.String(), nil, hop, "", "", seq, cancelGen, chainID, release)
+		h.runSpaceInvoke(context.Background(), &spaceInvoke{
+			spaceID:           spaceID,
+			sessionID:         sessionID,
+			botID:             leadID,
+			runID:             "run-" + newID(),
+			source:            "callback",
+			instruction:       sb.String(),
+			hop:               hop,
+			chainID:           chainID,
+			triggerSeq:        seq,
+			expectedCancelGen: cancelGen,
+			cancelledWorkers:  cancelledWorkers,
+			queuePreview:      callbackPreview,
+		}, release)
 	})
 }
 
@@ -6415,7 +6478,9 @@ func (h *Host) cancelSpaceSession(ctx context.Context, spaceID, sessionID string
 			h.forceTerminateSpaceMemberRun(spaceID, sessionID, t.botID, t.runID, "已强制停止")
 			continue
 		}
-		_ = sc.call(ctx, "cancel", map[string]any{"key": spaceSessionKey(spaceID, sessionID, t.botID)}, nil)
+		cancelCtx, cancel := context.WithTimeout(ctx, spaceCancelForceTimeout)
+		_ = sc.call(cancelCtx, "cancel", map[string]any{"key": spaceSessionKey(spaceID, sessionID, t.botID)}, nil)
+		cancel()
 		h.scheduleSpaceCancelWatchdog(spaceID, sessionID, t.botID, t.runID, spaceCancelForceTimeout)
 	}
 	return nil
@@ -6464,7 +6529,10 @@ func (h *Host) cancelSpaceBot(ctx context.Context, spaceID, sessionID, botID str
 		h.forceTerminateSpaceMemberRun(spaceID, sessionID, botID, runID, "已强制停止")
 		return nil
 	}
-	if err := sc.call(ctx, "cancel", map[string]any{"key": spaceSessionKey(spaceID, sessionID, botID)}, nil); err != nil {
+	cancelCtx, cancel := context.WithTimeout(ctx, spaceCancelForceTimeout)
+	err := sc.call(cancelCtx, "cancel", map[string]any{"key": spaceSessionKey(spaceID, sessionID, botID)}, nil)
+	cancel()
+	if err != nil {
 		h.forceTerminateSpaceMemberRun(spaceID, sessionID, botID, runID, "已强制停止")
 		return nil
 	}
