@@ -810,6 +810,54 @@ describe("global notifications and pending permissions", () => {
     expect(mod.globalPendingCount.value).toBe(1);
     expect(mod.globalNotifCount.value).toBe(1);
   });
+
+  it("dismisses failed conversation and space notifications individually or via markAllGlobalNotifsRead, and re-surfaces on new errors", () => {
+    mod.store.metas = {
+      cErr: { id: "cErr", title: "Failed Chat", agentId: "a", agentName: "A", cwd: "", status: "error", createdAt: 1, updatedAt: 2 },
+    };
+    mod.store.turnOutcome = { cErr: "error" };
+    mod.store.spaces = {
+      sp1: {
+        id: "sp1",
+        name: "Space",
+        leadBotId: "b1",
+        memberBotIds: ["b1", "b2"],
+        status: "idle",
+        activeSessionId: "s1",
+        sessions: [{ id: "s1", name: "S1", createdAt: 1, updatedAt: 2 }],
+        createdAt: 1,
+        updatedAt: 2,
+      },
+    };
+    mod.store.spaceOutcome = { s1: "error" };
+    mod.store.spaceMembers = {
+      s1: [
+        { botId: "b1", botName: "Lead", agentId: "a", agentName: "A", isLead: true, status: "ready", pending: 0 },
+        { botId: "b2", botName: "Worker", agentId: "a", agentName: "A", isLead: false, status: "error", pending: 0 },
+      ],
+    };
+    expect(mod.globalNotifCount.value).toBe(2);
+
+    // Dismissing a single space error clears it even while member.status stays "error".
+    mod.dismissGlobalActivityNotif("space", "s1");
+    expect(mod.isSpaceErrorNotifActive("s1")).toBe(false);
+    expect(mod.globalNotifCount.value).toBe(1);
+
+    // markAllGlobalNotifsRead clears remaining failed chat notifications too.
+    mod.markAllGlobalNotifsRead();
+    expect(mod.isConvErrorNotifActive(mod.store.metas.cErr)).toBe(false);
+    expect(mod.globalNotifCount.value).toBe(0);
+
+    // A brand-new error on that space session re-surfaces the notification.
+    mocks.listener({
+      kind: "space_done",
+      spaceId: "sp1",
+      sessionId: "s1",
+      spaceDone: { outcome: "error", botName: "Worker", error: "boom" },
+    });
+    expect(mod.isSpaceErrorNotifActive("s1")).toBe(true);
+    expect(mod.globalNotifCount.value).toBe(1);
+  });
 });
 
 

@@ -4,7 +4,10 @@ import rawLucide from "virtual:iconify-lucide";
 import { Button, message } from "antdv-next";
 import { computed, ref } from "vue";
 import {
+  dismissGlobalActivityNotif,
   globalPendingCount,
+  isConvErrorNotifActive,
+  isSpaceErrorNotifActive,
   markAllGlobalNotifsRead,
   respond,
   respondSpace,
@@ -167,9 +170,8 @@ const activityNotifs = computed<ActivityNotif[]>(() => {
   for (const m of Object.values(store.metas)) {
     if (m.archived || m.ephemeral) continue;
     const outcome = store.turnOutcome[m.id];
-    const status = store.lives[m.id]?.status ?? m.status;
     const kind: "err" | "ok" | null =
-      status === "error" || outcome === "error" ? "err" : outcome === "unseen" ? "ok" : null;
+      isConvErrorNotifActive(m) ? "err" : outcome === "unseen" ? "ok" : null;
     if (!kind) continue;
     const scope: "chat" | "bot" = m.botId ? "bot" : "chat";
     const bot = m.botId ? botById(m.botId) : undefined;
@@ -194,9 +196,8 @@ const activityNotifs = computed<ActivityNotif[]>(() => {
     for (const s of sp.sessions ?? []) {
       if (s.archived) continue;
       const outcome = store.spaceOutcome[s.id];
-      const members = store.spaceMembers[s.id] ?? [];
-      const hasErr = outcome === "error" || members.some((m) => m.status === "error");
-      const kind: "err" | "ok" | null = hasErr ? "err" : outcome === "unseen" ? "ok" : null;
+      const kind: "err" | "ok" | null =
+        isSpaceErrorNotifActive(s.id) ? "err" : outcome === "unseen" ? "ok" : null;
       if (!kind) continue;
       out.push({
         key: `space:${sp.id}:${s.id}`,
@@ -223,7 +224,7 @@ const filteredActivities = computed(() => {
   return activityNotifs.value.filter((item) => item.scope === activeTab.value);
 });
 
-const hasUnreadOk = computed(() => activityNotifs.value.some((n) => n.kind === "ok"));
+const hasClearableActivities = computed(() => activityNotifs.value.length > 0);
 
 const isEmpty = computed(
   () =>
@@ -263,11 +264,16 @@ async function jumpToDispatch(d: PendingDispatchCard) {
 }
 
 async function openActivity(n: ActivityNotif) {
+  dismissGlobalActivityNotif(n.scope, n.id);
   if (n.scope === "space" && n.spaceId) {
     await selectSpaceSession(n.spaceId, n.id);
   } else {
     await select(n.id);
   }
+}
+
+function dismissActivity(n: ActivityNotif) {
+  dismissGlobalActivityNotif(n.scope, n.id);
 }
 
 const tabs = computed<{ key: FilterTab; label: string; count?: number }[]>(() => [
@@ -309,7 +315,7 @@ const tabs = computed<{ key: FilterTab; label: string; count?: number }[]>(() =>
         </button>
       </div>
       <button
-        v-if="hasUnreadOk"
+        v-if="hasClearableActivities"
         type="button"
         class="flex-none border-0 bg-transparent text-[11.5px] text-ink-3 cursor-pointer px-1.5 py-[2px] rounded-[6px] transition-colors hover:bg-hover hover:text-ink whitespace-nowrap"
         @click="markAllGlobalNotifsRead"
@@ -440,45 +446,59 @@ const tabs = computed<{ key: FilterTab; label: string; count?: number }[]>(() =>
             <span class="font-mono">{{ filteredActivities.length }}</span>
           </div>
 
-          <button
+          <div
             v-for="n in filteredActivities"
             :key="n.key"
-            type="button"
-            class="w-full border border-solid border-line bg-surface rounded-[10px] px-2.5 py-2 flex items-center gap-2 text-left cursor-pointer transition-colors hover:bg-hover"
-            @click="openActivity(n)"
+            class="group w-full border border-solid border-line bg-surface rounded-[10px] pl-2.5 pr-1.5 py-2 flex items-center gap-1.5 transition-colors hover:bg-hover"
           >
-            <div class="w-6 h-6 grid place-items-center flex-none overflow-hidden">
-              <BotAvatar
-                v-if="n.scope === 'bot' || n.scope === 'space'"
-                :avatar="n.avatar || ''"
-                :name="n.avatarName || ''"
-                :size="20"
-                state="idle"
-                :halo="false"
-              />
-              <ProviderIcon v-else :id="n.agentId || ''" :name="n.agentName || ''" :size="14" />
-            </div>
-
-            <div class="flex-1 min-w-0">
-              <div class="flex items-center gap-1.5 min-w-0">
-                <span class="text-[10px] px-1 py-[0.5px] rounded-[4px] bg-hover text-ink-3 flex-none">
-                  {{ scopeLabel(n.scope) }}
-                </span>
-                <span class="text-[12.5px] text-ink truncate">{{ n.title }}</span>
-              </div>
-              <div class="text-[11px] text-ink-3 mt-0.5 flex items-center gap-1.5 min-w-0">
-                <span v-if="n.subtitle" class="truncate">{{ n.subtitle }}</span>
-                <span class="font-mono flex-none">· {{ ago(n.at) }}</span>
-              </div>
-            </div>
-
-            <span
-              class="text-[10.5px] px-1.5 py-[1px] rounded-full flex-none"
-              :class="n.kind === 'err' ? 'bg-err-soft text-err' : 'bg-ok-soft text-ok'"
+            <button
+              type="button"
+              class="flex-1 min-w-0 border-0 p-0 bg-transparent flex items-center gap-2 text-left cursor-pointer"
+              @click="openActivity(n)"
             >
-              {{ n.status }}
-            </span>
-          </button>
+              <div class="w-6 h-6 grid place-items-center flex-none overflow-hidden">
+                <BotAvatar
+                  v-if="n.scope === 'bot' || n.scope === 'space'"
+                  :avatar="n.avatar || ''"
+                  :name="n.avatarName || ''"
+                  :size="20"
+                  state="idle"
+                  :halo="false"
+                />
+                <ProviderIcon v-else :id="n.agentId || ''" :name="n.agentName || ''" :size="14" />
+              </div>
+
+              <div class="flex-1 min-w-0">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span class="text-[10px] px-1 py-[0.5px] rounded-[4px] bg-hover text-ink-3 flex-none">
+                    {{ scopeLabel(n.scope) }}
+                  </span>
+                  <span class="text-[12.5px] text-ink truncate">{{ n.title }}</span>
+                </div>
+                <div class="text-[11px] text-ink-3 mt-0.5 flex items-center gap-1.5 min-w-0">
+                  <span v-if="n.subtitle" class="truncate">{{ n.subtitle }}</span>
+                  <span class="font-mono flex-none">· {{ ago(n.at) }}</span>
+                </div>
+              </div>
+
+              <span
+                class="text-[10.5px] px-1.5 py-[1px] rounded-full flex-none"
+                :class="n.kind === 'err' ? 'bg-err-soft text-err' : 'bg-ok-soft text-ok'"
+              >
+                {{ n.status }}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              class="flex-none w-5 h-5 rounded-[6px] border-0 bg-transparent text-ink-3 grid place-items-center cursor-pointer opacity-70 transition-all hover:opacity-100 hover:bg-surface hover:text-ink"
+              title="忽略通知"
+              aria-label="忽略通知"
+              @click="dismissActivity(n)"
+            >
+              <Icon icon="lucide:x" :width="12" :height="12" />
+            </button>
+          </div>
         </template>
 
         <!-- Empty State -->

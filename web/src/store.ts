@@ -46,6 +46,7 @@ import {
   applySpace,
   emptySpaceTranscript,
   emptyTranscript,
+  spaceActorId,
   spaceActorName,
   type SpaceTranscript,
   type Transcript,
@@ -193,6 +194,8 @@ export const store = reactive({
   userAvatar: localStorage.getItem("x-chat.userAvatar") || "",
   /** Tracks turn completion outcomes per conversation for sidebar status badges. */
   turnOutcome: {} as Record<string, "done" | "unseen" | "error">,
+  /** Dismissed error notification keys ("conv:<id>" / "space:<sessionId>"); cleared on new errors or recovery. */
+  dismissedErrorNotifs: {} as Record<string, true>,
   /** Cached ACP model lists per agentId so New Chat, Bot and Space can pick models before connecting. */
   cachedModels: (() => {
     try {
@@ -968,9 +971,11 @@ function onPush(p: Push) {
           const errMsg =
             (ev as { error?: string }).error || (reason === "max_tokens" ? "回答超长被截断" : undefined);
           if (reason === "error" || reason === "max_tokens" || reason === "refusal" || Boolean(errMsg)) {
+            delete store.dismissedErrorNotifs[`conv:${p.conversationId}`];
             store.turnOutcome[p.conversationId] = "error";
             if (!isScheduledTurn) notifyTurnDone(notifyCtxFor(p.conversationId), "error", errMsg);
           } else if (reason === "end_turn") {
+            delete store.dismissedErrorNotifs[`conv:${p.conversationId}`];
             store.turnOutcome[p.conversationId] = store.activeId === p.conversationId ? "done" : "unseen";
             if (!isScheduledTurn) notifyTurnDone(notifyCtxFor(p.conversationId), "done");
           }
@@ -987,11 +992,14 @@ function onPush(p: Push) {
       captureModels(store.metas[p.conversationId]?.agentId, p.live.configOptions);
       if (p.live.status === "running") {
         delete store.turnOutcome[p.conversationId];
+        delete store.dismissedErrorNotifs[`conv:${p.conversationId}`];
         manualStop.delete(p.conversationId);
       } else if (p.live.status === "error") {
+        if (prev !== "error") delete store.dismissedErrorNotifs[`conv:${p.conversationId}`];
         store.turnOutcome[p.conversationId] = "error";
         steerPending.delete(p.conversationId);
       } else if (prev === "running" && (p.live.status === "ready" || p.live.status === "idle")) {
+        delete store.dismissedErrorNotifs[`conv:${p.conversationId}`];
         if (!store.turnOutcome[p.conversationId]) {
           store.turnOutcome[p.conversationId] = store.activeId === p.conversationId ? "done" : "unseen";
         }
@@ -1016,6 +1024,7 @@ function onPush(p: Push) {
       delete store.transcripts[p.conversationId];
       delete store.lives[p.conversationId];
       delete store.turnOutcome[p.conversationId];
+      delete store.dismissedErrorNotifs[`conv:${p.conversationId}`];
       delete store.queues[p.conversationId];
       delete store.drafts[p.conversationId];
       delete store.draftAttachments[p.conversationId];
@@ -1108,14 +1117,20 @@ function onPush(p: Push) {
         store.activeSpaceSessionId === sid;
       const spaceName = store.spaces[p.spaceId]?.name || "协作空间";
       if (done.outcome === "error") {
-        if (sid) store.spaceOutcome[sid] = "error";
+        if (sid) {
+          delete store.dismissedErrorNotifs[`space:${sid}`];
+          store.spaceOutcome[sid] = "error";
+        }
         notifySpaceRunDone(
           { spaceId: p.spaceId, sessionId: sid, spaceName, botName: done.botName, viewing, settings: store.settings },
           "error",
           done.error,
         );
       } else {
-        if (sid) store.spaceOutcome[sid] = viewing ? "done" : "unseen";
+        if (sid) {
+          delete store.dismissedErrorNotifs[`space:${sid}`];
+          store.spaceOutcome[sid] = viewing ? "done" : "unseen";
+        }
         notifySpaceRunDone(
           { spaceId: p.spaceId, sessionId: sid, spaceName, botName: done.botName, viewing, settings: store.settings },
           "done",
@@ -1127,14 +1142,25 @@ function onPush(p: Push) {
       store.spaces[p.spaceId] = p.space;
       if (p.space.status === "running" && p.space.activeSessionId) {
         delete store.spaceOutcome[p.space.activeSessionId];
+        delete store.dismissedErrorNotifs[`space:${p.space.activeSessionId}`];
       }
       return;
     case "space_live":
       if (p.sessionId) {
-        store.spaceMembers[p.sessionId] = p.spaceMembers ?? [];
+        const prevMembers = store.spaceMembers[p.sessionId] ?? [];
+        const nextMembers = p.spaceMembers ?? [];
+        const prevErrorActors = new Set(
+          prevMembers.filter((m) => m.status === "error").map((m) => spaceActorId(m)),
+        );
+        const hasNewError = nextMembers.some((m) => m.status === "error" && !prevErrorActors.has(spaceActorId(m)));
+        const hasAnyError = nextMembers.some((m) => m.status === "error");
+        if (hasNewError || !hasAnyError) {
+          delete store.dismissedErrorNotifs[`space:${p.sessionId}`];
+        }
+        store.spaceMembers[p.sessionId] = nextMembers;
         store.spacePendingDispatches[p.sessionId] = p.spacePendingDispatches ?? [];
         store.spaceQueuedTasks[p.sessionId] = p.spaceQueuedTasks ?? [];
-        syncSpacePendingPermissions(p.spaceId, p.sessionId, p.spaceMembers ?? []);
+        syncSpacePendingPermissions(p.spaceId, p.sessionId, nextMembers);
       }
       return;
     case "space_session_removed": {
@@ -1409,6 +1435,7 @@ function resetHostStateForSwitch() {
   store.botPanelPicker = false;
   store.turnOutcome = {};
   store.spaceOutcome = {};
+  store.dismissedErrorNotifs = {};
   store.transferJob = null;
 }
 
@@ -2427,12 +2454,56 @@ export function toggleNotifPanel(open?: boolean) {
   }
 }
 
+export function isConvErrorNotifActive(m: Meta): boolean {
+  const outcome = store.turnOutcome[m.id];
+  const status = store.lives[m.id]?.status ?? m.status;
+  return (status === "error" || outcome === "error") && !store.dismissedErrorNotifs[`conv:${m.id}`];
+}
+
+export function isSpaceErrorNotifActive(sessionId: string): boolean {
+  const outcome = store.spaceOutcome[sessionId];
+  const members = store.spaceMembers[sessionId] ?? [];
+  return (outcome === "error" || members.some((m) => m.status === "error")) && !store.dismissedErrorNotifs[`space:${sessionId}`];
+}
+
+export function dismissGlobalActivityNotif(scope: "chat" | "bot" | "space", id: string) {
+  if (!id) return;
+  if (scope === "space") {
+    const outcome = store.spaceOutcome[id];
+    if (outcome === "unseen" || outcome === "error") store.spaceOutcome[id] = "done";
+    if (store.spaceMembers[id]?.some((m) => m.status === "error")) {
+      store.dismissedErrorNotifs[`space:${id}`] = true;
+    }
+    return;
+  }
+  const outcome = store.turnOutcome[id];
+  if (outcome === "unseen" || outcome === "error") store.turnOutcome[id] = "done";
+  const status = store.lives[id]?.status ?? store.metas[id]?.status;
+  if (status === "error") {
+    store.dismissedErrorNotifs[`conv:${id}`] = true;
+  }
+}
+
 export function markAllGlobalNotifsRead() {
   for (const [id, outcome] of Object.entries(store.turnOutcome)) {
-    if (outcome === "unseen") store.turnOutcome[id] = "done";
+    if (outcome === "unseen" || outcome === "error") store.turnOutcome[id] = "done";
+  }
+  for (const m of Object.values(store.metas)) {
+    if (m.archived || m.ephemeral) continue;
+    const status = store.lives[m.id]?.status ?? m.status;
+    if (status === "error") store.dismissedErrorNotifs[`conv:${m.id}`] = true;
   }
   for (const [id, outcome] of Object.entries(store.spaceOutcome)) {
-    if (outcome === "unseen") store.spaceOutcome[id] = "done";
+    if (outcome === "unseen" || outcome === "error") store.spaceOutcome[id] = "done";
+  }
+  for (const sp of Object.values(store.spaces)) {
+    if (sp.archived) continue;
+    for (const s of sp.sessions ?? []) {
+      if (s.archived) continue;
+      if (store.spaceMembers[s.id]?.some((m) => m.status === "error")) {
+        store.dismissedErrorNotifs[`space:${s.id}`] = true;
+      }
+    }
   }
 }
 
@@ -2449,8 +2520,7 @@ export const globalNotifCount = computed(() => {
   for (const m of Object.values(store.metas)) {
     if (m.archived || m.ephemeral) continue;
     const outcome = store.turnOutcome[m.id];
-    const status = store.lives[m.id]?.status ?? m.status;
-    if (outcome === "unseen" || outcome === "error" || status === "error") {
+    if (outcome === "unseen" || isConvErrorNotifActive(m)) {
       n += 1;
     }
   }
@@ -2459,8 +2529,7 @@ export const globalNotifCount = computed(() => {
     for (const s of sp.sessions ?? []) {
       if (s.archived) continue;
       const outcome = store.spaceOutcome[s.id];
-      const members = store.spaceMembers[s.id] ?? [];
-      if (outcome === "unseen" || outcome === "error" || members.some((m) => m.status === "error")) {
+      if (outcome === "unseen" || isSpaceErrorNotifActive(s.id)) {
         n += 1;
       }
     }
@@ -2533,6 +2602,7 @@ function evictSpaceSession(sid: string) {
   delete store.spaceQueuedTasks[sid];
   delete store.spaceDrafts[sid];
   delete store.spaceOutcome[sid];
+  delete store.dismissedErrorNotifs[`space:${sid}`];
 }
 
 function touchSpaceSession(sid: string) {
