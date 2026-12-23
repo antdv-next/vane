@@ -1803,6 +1803,19 @@ export const Host = {
    * under the picked strategy.
    */
   sendSpaceWithOptions: bind<[string, string, Record<string, unknown>[], SpaceSendOptions], void>("Host.SendSpaceWithOptions", (id: string, sessionID: string, blocks: Record<string, unknown>[], opts: SpaceSendOptions) => [id, sessionID, blocks, opts]),
+  /**
+   * SessionPromptPayload returns the raw CodeBuddy trace payload (the recorded
+   * model request, which carries the system prompt) for the given ACP session id.
+   * Claude Code exposes context injections in its own JSONL, so it returns "".
+   */
+  sessionPromptPayload: bind<[string, string], string>("Host.SessionPromptPayload", (agentID: string, sessionID: string) => [agentID, sessionID]),
+  /**
+   * SessionTrajectory returns the tail of an agent's own session JSONL for the
+   * given ACP session id: Claude Code lives under ~/.claude/projects, CodeBuddy
+   * under ~/.codebuddy/projects. Parsing happens in the internal trajectory
+   * package on the frontend; the host only reads the file (bounded, UUID-only).
+   */
+  sessionTrajectory: bind<[string, string], string>("Host.SessionTrajectory", (agentID: string, sessionID: string) => [agentID, sessionID]),
   /** SetConfig changes a session config option, such as the model. */
   setConfig: bind<[string, string, unknown], void>("Host.SetConfig", (id: string, configID: string, value: unknown) => [id, configID, value]),
   /** SetMode switches the session mode (e.g. plan mode). */

@@ -1,7 +1,9 @@
 package host
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -1555,4 +1557,126 @@ func (a *API) RemoteStopTunnel() RemoteStatus {
 // RemoteTestWebhook sends a test notification through the specified webhook config.
 func (a *API) RemoteTestWebhook(ctx context.Context, w RemoteWebhook) error {
 	return a.h.remote.TestWebhook(ctx, w)
+}
+
+// SessionTrajectory returns the tail of an agent's own session JSONL for the
+// given ACP session id: Claude Code lives under ~/.claude/projects, CodeBuddy
+// under ~/.codebuddy/projects. Parsing happens in the internal trajectory
+// package on the frontend; the host only reads the file (bounded, UUID-only).
+func (a *API) SessionTrajectory(agentID, sessionID string) (string, error) {
+	if len(sessionID) != 36 {
+		return "", nil
+	}
+	for i, c := range sessionID {
+		hex := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+		dash := c == '-' && (i == 8 || i == 13 || i == 18 || i == 23)
+		if !hex && !dash {
+			return "", nil
+		}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", nil
+	}
+	roots := []string{filepath.Join(home, ".claude", "projects")}
+	if strings.Contains(strings.ToLower(agentID), "codebuddy") {
+		roots = []string{filepath.Join(home, ".codebuddy", "projects"), filepath.Join(home, ".claude", "projects")}
+	}
+	const maxBytes = 8 << 20
+	for _, root := range roots {
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(root, entry.Name(), sessionID+".jsonl"))
+			if err != nil {
+				continue
+			}
+			if len(data) > maxBytes {
+				data = data[len(data)-maxBytes:]
+				if idx := bytes.IndexByte(data, '\n'); idx >= 0 {
+					data = data[idx+1:]
+				}
+			}
+			return string(data), nil
+		}
+	}
+	return "", nil
+}
+
+// SessionPromptPayload returns the raw CodeBuddy trace payload (the recorded
+// model request, which carries the system prompt) for the given ACP session id.
+// Claude Code exposes context injections in its own JSONL, so it returns "".
+func (a *API) SessionPromptPayload(agentID, sessionID string) (string, error) {
+	if !strings.Contains(strings.ToLower(agentID), "codebuddy") {
+		return "", nil
+	}
+	if len(sessionID) != 36 {
+		return "", nil
+	}
+	for i, c := range sessionID {
+		hex := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+		dash := c == '-' && (i == 8 || i == 13 || i == 18 || i == 23)
+		if !hex && !dash {
+			return "", nil
+		}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", nil
+	}
+	traces := filepath.Join(home, ".codebuddy", "traces")
+	workerDirs, err := os.ReadDir(traces)
+	if err != nil {
+		return "", nil
+	}
+	needle := `"sessionId":"` + sessionID + `"`
+	for _, wd := range workerDirs {
+		if !wd.IsDir() {
+			continue
+		}
+		dir := filepath.Join(traces, wd.Name())
+		files, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, f := range files {
+			if !strings.HasSuffix(f.Name(), ".jsonl") {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(dir, f.Name()))
+			if err != nil || !strings.Contains(string(data), needle) {
+				continue
+			}
+			for _, line := range strings.Split(string(data), "\n") {
+				if !strings.Contains(line, `"type":"span_end"`) || !strings.Contains(line, `"type":"generation"`) {
+					continue
+				}
+				var row struct {
+					Span struct {
+						ToolInput string `json:"toolInput"`
+					} `json:"span"`
+				}
+				if json.Unmarshal([]byte(line), &row) != nil {
+					continue
+				}
+				ti := row.Span.ToolInput
+				if strings.HasPrefix(ti, "__WBTPREF") {
+					parts := strings.Split(ti, ":")
+					if len(parts) == 3 {
+						if b, err := os.ReadFile(filepath.Join(dir, "payloads", parts[1])); err == nil {
+							return string(b), nil
+						}
+					}
+				} else if strings.HasPrefix(ti, "[") {
+					return ti, nil
+				}
+			}
+		}
+	}
+	return "", nil
 }

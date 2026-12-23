@@ -109,6 +109,9 @@ export const api = {
   cancelAgentInstall: (agentId: string) => call<void>("CancelAgentInstall", agentId),
   uninstallAgent: (agentId: string) => call<AgentUpdateResult>("UninstallAgent", agentId),
   checkUpdates: () => call<void>("CheckUpdates"),
+  sessionTrajectory: (agentId: string, sessionId: string) => call<string>("SessionTrajectory", agentId, sessionId),
+  sessionPromptPayload: (agentId: string, sessionId: string) =>
+    call<string>("SessionPromptPayload", agentId, sessionId),
   probeModels: (agentId: string, cwd: string) => call<ConfigOption[]>("ProbeModels", agentId, cwd),
   refreshModels: (agentId: string, cwd: string) => call<ConfigOption[]>("RefreshModels", agentId, cwd),
   create: (agentId: string, cwd: string) => call<Meta>("Create", agentId, cwd),

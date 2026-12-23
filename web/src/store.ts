@@ -41,6 +41,7 @@ import {
 import { numberedSpaceBots, spaceActorLabel } from "./spaceInstances";
 import { SpaceTranscriptSession } from "./spaceTranscript";
 import { resolveTerminalConfig } from "./terminalConfig";
+import { applyTrajectory, emptyTrajectory, type Trajectory } from "./trajectory";
 import {
   apply,
   applySpace,
@@ -113,6 +114,7 @@ export const store = reactive({
   navMode: initialNavMode as NavMode,
   metas: {} as Record<string, Meta>,
   transcripts: {} as Record<string, Transcript>,
+  trajectories: {} as Record<string, Trajectory>,
   lives: {} as Record<string, LiveState>,
   drafts: {} as Record<string, string>,
   /** In-memory-only btw (旁聊) threads: main conversation id → ephemeral thread id. */
@@ -898,7 +900,10 @@ function drainChatStream(id: string, stream: ChatStream) {
   if (tr && !stream.load && stream.revision !== null) {
     while (stream.revision !== null && stream.pending.has(stream.revision + 1)) {
       const revision: number = stream.revision + 1;
-      apply(tr, stream.pending.get(revision)!);
+      const events = stream.pending.get(revision)!;
+      apply(tr, events);
+      if (!store.trajectories[id]) store.trajectories[id] = emptyTrajectory();
+      applyTrajectory(store.trajectories[id], events);
       stream.pending.delete(revision);
       stream.revision = revision;
     }
@@ -1022,6 +1027,7 @@ function onPush(p: Push) {
       forgetChatStream(p.conversationId);
       delete store.metas[p.conversationId];
       delete store.transcripts[p.conversationId];
+      delete store.trajectories[p.conversationId];
       delete store.lives[p.conversationId];
       delete store.turnOutcome[p.conversationId];
       delete store.dismissedErrorNotifs[`conv:${p.conversationId}`];
@@ -1406,6 +1412,7 @@ function resetHostStateForSwitch() {
   store.agents = [];
   store.metas = {};
   store.transcripts = {};
+  store.trajectories = {};
   store.lives = {};
   store.drafts = {};
   store.btwThreads = {};
@@ -1709,11 +1716,14 @@ function load(id: string): Promise<void> {
     if (stream.revision !== null && conv.revision < stream.revision) return;
     const tr = emptyTranscript();
     apply(tr, conv.events ?? []);
+    const trj = emptyTrajectory();
+    applyTrajectory(trj, conv.events ?? []);
     stream.revision = conv.revision;
     for (const revision of stream.pending.keys()) {
       if (revision <= conv.revision) stream.pending.delete(revision);
     }
     store.transcripts[id] = tr;
+    store.trajectories[id] = trj;
     if (stream.liveVersion === liveVersion) store.lives[id] = conv.live;
     if (stream.metaVersion === metaVersion) store.metas[id] = conv.meta;
     captureModels(store.metas[id]?.agentId, store.lives[id]?.configOptions);
@@ -1899,6 +1909,7 @@ export async function start(
   try {
     if (!store.metas[meta.id]) store.metas[meta.id] = meta;
     if (!store.transcripts[meta.id]) store.transcripts[meta.id] = emptyTranscript();
+    if (!store.trajectories[meta.id]) store.trajectories[meta.id] = emptyTrajectory();
     const existingLive = store.lives[meta.id];
     if (!existingLive || existingLive.status === "idle") {
       store.lives[meta.id] = { ...idleLive(), status: "connecting" };
@@ -2251,6 +2262,7 @@ export async function startBot(botId: string, promptOverride = "") {
   const m = await api.startBot(botId, promptOverride);
   store.metas[m.id] = m;
   store.transcripts[m.id] = emptyTranscript();
+  store.trajectories[m.id] = emptyTrajectory();
   store.settingsOpen = false;
   store.botsOpen = false;
   store.navMode = "bot";
@@ -2281,6 +2293,7 @@ export async function openBotChat(botId: string) {
   const m = await api.openBotChat(botId);
   store.metas[m.id] = m;
   if (!store.transcripts[m.id]) store.transcripts[m.id] = emptyTranscript();
+  if (!store.trajectories[m.id]) store.trajectories[m.id] = emptyTrajectory();
   store.settingsOpen = false;
   store.botsOpen = false;
   store.navMode = "bot";

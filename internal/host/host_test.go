@@ -185,6 +185,28 @@ func TestCompactFoldsStreaming(t *testing.T) {
 	}
 }
 
+func TestCompactPreservesToolTimingAndTurnUsage(t *testing.T) {
+	var ev []Event
+	for _, e := range []Event{
+		{"type": "tool_call", "toolCall": map[string]any{"toolCallId": "tc1", "status": "in_progress"}, "t": int64(1000)},
+		{"type": "tool_call_update", "toolCall": map[string]any{"toolCallId": "tc1", "status": "completed", "rawOutput": "ok"}, "t": int64(1250)},
+		{"type": "turn_end", "stopReason": "end_turn", "durationMs": int64(500), "usage": map[string]any{"totalTokens": 42}, "t": int64(1500)},
+	} {
+		ev = compact(ev, e)
+	}
+	if len(ev) != 2 {
+		t.Fatalf("events = %d, want 2", len(ev))
+	}
+	call := ev[0]["toolCall"].(map[string]any)
+	if call["startedAt"] != int64(1000) || call["endedAt"] != int64(1250) || call["durationMs"] != int64(250) {
+		t.Fatalf("tool timing lost: %v", call)
+	}
+	usage := ev[1]["usage"].(map[string]any)
+	if usage["totalTokens"] != 42 {
+		t.Fatalf("turn usage lost: %v", usage)
+	}
+}
+
 func TestSidecarAgentCatalog(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node not installed")

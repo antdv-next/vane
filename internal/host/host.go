@@ -143,6 +143,7 @@ type pendingConversationSteer struct {
 
 type live struct {
 	state        LiveState
+	turnUsage    Event
 	acpSessionID string
 	connecting   chan struct{}
 	err          error
@@ -1639,6 +1640,7 @@ func (h *Host) finishTurn(id string, e Event) {
 	l := h.lives[id]
 	var started int64
 	var nextSteer *pendingConversationSteer
+	var turnUsage Event
 	if l != nil {
 		started = l.state.TurnStartedAt
 		if forced && l.connecting == nil {
@@ -1647,6 +1649,8 @@ func (h *Host) finishTurn(id string, e Event) {
 			l.state.Status = "ready"
 		}
 		l.state.TurnStartedAt = 0
+		turnUsage = l.turnUsage
+		l.turnUsage = nil
 		l.pending = map[string]bool{}
 		l.pendingReqs = nil
 		l.state.PendingRequests = nil
@@ -1659,6 +1663,9 @@ func (h *Host) finishTurn(id string, e Event) {
 	e["t"] = now()
 	if started > 0 {
 		e["durationMs"] = now() - started
+	}
+	if len(turnUsage) > 0 {
+		e["usage"] = turnUsage
 	}
 	h.emit(id, e)
 	h.store.update(id, func(mm *Meta) {
@@ -1833,6 +1840,7 @@ func (h *Host) agentEvents(id string, events []Event) {
 			case "usage":
 				if u, ok := e["usage"].(map[string]any); ok {
 					l.state.Usage = u
+					l.turnUsage = u
 					liveChanged = true
 				}
 			case "permission_request":

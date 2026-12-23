@@ -787,6 +787,13 @@ export interface ToolCall {
   detailRef?: string;
   content?: ToolContent[];
   locations?: { path: string; line?: number | null }[];
+  /** Epoch ms of the first tool_call / tool_call_update frame. */
+  startedAt?: number;
+  /** Epoch ms of the terminal frame; falls back to turn_end when absent. */
+  endedAt?: number;
+  durationMs?: number;
+  /** Set when a tool call is nested under another tool call. */
+  parentToolCallId?: string;
 }
 
 export type ToolContent =
@@ -821,11 +828,12 @@ export type HostEvent = { t?: number } & (
       resolved?: { optionId: string | null; auto?: boolean };
     }
   | { type: "permission_resolved"; requestId: string; optionId: string | null; auto?: boolean }
-  | { type: "turn_end"; stopReason: string; error?: string; durationMs?: number }
+  | { type: "turn_end"; stopReason: string; error?: string; durationMs?: number; usage?: Record<string, unknown> }
   | { type: "notice"; level: "info" | "warn" | "error"; text: string; agentId?: string; agentName?: string }
   | { type: "agent_error"; message: string }
   | { type: "session_info"; title?: string }
-  | { type: "mode_update" | "commands_update" | "config_update" | "usage" | "raw"; [k: string]: unknown }
+  | { type: "usage"; usage: Record<string, unknown> }
+  | { type: "mode_update" | "commands_update" | "config_update" | "raw"; [k: string]: unknown }
 );
 
 export interface Conversation {
