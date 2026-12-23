@@ -2,9 +2,9 @@
 import { computed } from "vue";
 
 /**
- * The one stop control used across a collaboration space. Neutral by default;
- * the warning red only shows on hover or while a stop is already pending, when
- * another click force-kills the session.
+ * The one stop control used across a collaboration space. Neutral by default
+ * (warning red on hover or while a stop is already pending); the inline tag is
+ * solid red with a darker hover.
  */
 const props = withDefaults(
   defineProps<{
@@ -31,15 +31,20 @@ const shapeClass = computed(() => {
     case "pill":
       return "h-[25px] px-2.5 gap-1.5 rounded-[7px] border-solid text-[11px] fw-560";
     case "inline":
-      return "h-[19px] px-1.5 gap-1 rounded-full border-solid text-[10.5px] fw-560";
+      return "h-[21px] px-2 gap-1 rounded-full border-solid text-[11px] fw-530";
     default:
       return "w-[24px] h-[24px] rounded-[7px] border-solid p-0";
   }
 });
 
 const toneClass = computed(() => {
+  if (props.variant === "inline") {
+    return props.cancelling
+      ? "border-err-hover bg-err-hover text-ink-inv"
+      : "border-err bg-err text-ink-inv hover:border-err-hover hover:bg-err-hover";
+  }
   if (props.cancelling) return "border-err/45 bg-err-soft text-err";
-  const rest = props.variant === "icon" || props.variant === "inline" ? "border-transparent bg-transparent" : "border-line-strong bg-surface";
+  const rest = props.variant === "icon" ? "border-transparent bg-transparent" : "border-line-strong bg-surface";
   return `${rest} text-ink-2 hover:border-err/35 hover:bg-err-soft hover:text-err`;
 });
 

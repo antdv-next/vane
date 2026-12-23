@@ -2576,19 +2576,20 @@ async function confirmDelete() {
                         @了你
                       </span>
                       <span class="text-[11px] font-mono text-ink-3">{{ timeOnlyText(item.startedAt) }}</span>
-                      <span
-                        v-if="isRunStreaming(item)"
-                        class="inline-flex items-center gap-1 h-[21px] pl-2 pr-[1px] ml-0.5 rounded-full border border-solid border-line bg-surface text-[11px] text-ok fw-530"
-                      >
-                        <span class="w-[5px] h-[5px] rounded-full bg-ok animate-[xc-pulse_1.2s_ease-in-out_infinite]" />
-                        <span>执行中</span>
+                      <template v-if="isRunStreaming(item)">
+                        <span
+                          class="inline-flex items-center gap-1 h-[21px] px-2 ml-0.5 rounded-full border border-solid border-line bg-surface text-[11px] text-ok fw-530"
+                        >
+                          <span class="w-[5px] h-[5px] rounded-full bg-ok animate-[xc-pulse_1.2s_ease-in-out_infinite]" />
+                          <span>执行中</span>
+                        </span>
                         <SpaceStopButton
                           variant="inline"
                           :label="isMemberCancelling(spaceActorId(item)) ? '强制停止' : '停止'"
                           :cancelling="isMemberCancelling(spaceActorId(item))"
                           @stop="onStopBot(spaceActorId(item), actorLabel(item))"
                         />
-                      </span>
+                      </template>
                     </div>
                   </template>
 

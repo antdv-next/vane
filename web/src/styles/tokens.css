@@ -37,6 +37,7 @@
   --warn-soft: rgba(217, 119, 6, 0.12);
   --err: #dc2626;
   --err-soft: rgba(220, 38, 38, 0.1);
+  --err-hover: #b91c1c;
   --mention-bg: rgba(79, 70, 229, 0.1);
   --mention-hover: rgba(79, 70, 229, 0.18);
   --mention-text: #4f46e5;
@@ -102,6 +103,7 @@
   --warn-soft: rgba(251, 191, 36, 0.14);
   --err: #f87171;
   --err-soft: rgba(248, 113, 113, 0.14);
+  --err-hover: #ef4444;
   --mention-bg: rgba(129, 140, 248, 0.15);
   --mention-hover: rgba(129, 140, 248, 0.24);
   --mention-text: #a5b4fc;

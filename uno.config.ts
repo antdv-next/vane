@@ -46,6 +46,7 @@ export default defineConfig({
       err: {
         DEFAULT: "var(--err)",
         soft: "var(--err-soft)",
+        hover: "var(--err-hover)",
       },
       mention: {
         DEFAULT: "var(--mention-text)",
