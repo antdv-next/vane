@@ -581,7 +581,7 @@ const actionItems = computed<ActionItemType[]>(() => {
 
         <template v-if="!streaming && actionItems.length > 0 && (hasAnswer || failed || canForkTurn)" #footer>
           <div
-            class="flex items-center gap-1 h-[26px] transition-opacity duration-150 ease-xc group-hover/turn:opacity-100"
+            class="flex items-center gap-1 h-[26px] group-hover/turn:opacity-100"
             :class="canForkTurn ? 'opacity-72' : isLast ? 'opacity-72' : 'opacity-0'"
           >
             <Actions :items="actionItems" variant="borderless" class="xc-actions" />

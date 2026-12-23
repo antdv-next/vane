@@ -1678,7 +1678,7 @@ async function onStopAll() {
 
                     <template v-if="turn.run.end && runActionItems(turn.run).length > 0" #footer>
                       <div
-                        class="flex items-center gap-1 h-[26px] transition-opacity duration-150 ease-xc group-hover/msg:opacity-100"
+                        class="flex items-center gap-1 h-[26px] group-hover/msg:opacity-100"
                         :class="ti === visibleInspectTurns.length - 1 ? 'opacity-72' : 'opacity-0'"
                       >
                         <Actions :items="runActionItems(turn.run)" variant="borderless" class="xc-actions" />

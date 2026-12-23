@@ -2496,7 +2496,7 @@ async function confirmDelete() {
                   </template>
 
                   <template v-if="userText(item.blocks)" #footer>
-                    <div class="flex items-center justify-end gap-1.5 h-[26px] transition-opacity duration-150 ease-xc opacity-0 group-hover/msg:opacity-100">
+                    <div class="flex items-center justify-end gap-1.5 h-[26px] opacity-0 group-hover/msg:opacity-100">
                       <span class="text-[11px] font-mono text-ink-3">{{ timeOnlyText(item.t) }}</span>
                       <Actions :items="userActionItems(userText(item.blocks))" variant="borderless" class="xc-actions" />
                     </div>
@@ -2849,7 +2849,7 @@ async function confirmDelete() {
 
                   <template v-if="!isRunStreaming(item) && botActionItems(item).length > 0" #footer>
                     <div
-                      class="flex items-center gap-1 h-[26px] transition-opacity duration-150 ease-xc group-hover/msg:opacity-100"
+                      class="flex items-center gap-1 h-[26px] group-hover/msg:opacity-100"
                       :class="idx === items.length - 1 ? 'opacity-72' : 'opacity-0'"
                     >
                       <Actions :items="botActionItems(item)" variant="borderless" class="xc-actions" />

@@ -479,11 +479,19 @@
 .xc-agent-bubble .antd-bubble-footer {
   margin-top: 2px;
 }
+/* Hover footers switch opacity without a transition:
+   WKWebView can paint the copy button's SVG icon white while an ancestor fades opacity. */
 .xc-actions .antd-actions-item {
   color: var(--text-3);
 }
 .xc-actions .antd-actions-item:hover {
   color: var(--text);
+}
+/* antd Typography keeps the native WebKit button appearance on the copy control;
+   suppress it so the hover pill never shows a native white button face over the icon. */
+.xc-actions .antd-actions-copy-copy {
+  appearance: none;
+  -webkit-appearance: none;
 }
 
 /* Reserve scrollbar space in sidebar lists so expanding/collapsing groups never shifts layout.
