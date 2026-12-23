@@ -68,6 +68,7 @@ import type {
   WorkspaceSearchResult,
   WorktreeInfo,
   WorktreeStatus,
+  SpaceSendStrategy,
 } from "./types";
 
 export const inApp = isMyGo();
@@ -171,6 +172,12 @@ export const api = {
     call<SpaceArtifact>("GetSpaceArtifact", id, sessionId, artifactId),
   sendSpace: (id: string, sessionId: string, blocks: Block[], idempotencyKey = "") =>
     call<void>("SendSpace", id, sessionId, blocks, idempotencyKey),
+  sendSpaceWithOptions: (
+    id: string,
+    sessionId: string,
+    blocks: Block[],
+    opts: { strategy?: SpaceSendStrategy; idempotencyKey?: string },
+  ) => call<void>("SendSpaceWithOptions", id, sessionId, blocks, opts),
   steerSpace: (id: string, sessionId: string, blocks: Block[], idempotencyKey = "") =>
     call<SteerResult>("SteerSpace", id, sessionId, blocks, idempotencyKey),
   interruptSpace: (id: string, sessionId: string, blocks: Block[], idempotencyKey = "") =>
@@ -185,6 +192,8 @@ export const api = {
     call<void>("SteerSpaceQueuedTask", id, sessionId, botId, runId),
   interruptSpaceQueuedTask: (id: string, sessionId: string, botId: string, runId: string) =>
     call<void>("InterruptSpaceQueuedTask", id, sessionId, botId, runId),
+  spawnSpaceQueuedTask: (id: string, sessionId: string, workerId: string, runId: string) =>
+    call<void>("SpawnSpaceQueuedTask", id, sessionId, workerId, runId),
   resumeSpaceRuntime: (id: string, sessionId: string) =>
     call<number>("ResumeSpaceRuntime", id, sessionId),
   spaceWorktrees: (id: string, sessionId: string) =>
@@ -205,6 +214,8 @@ export const api = {
     call<void>("ReleaseSpaceClaim", id, sessionId, claimId),
   cancelSpaceSession: (id: string, sessionId: string) => call<void>("CancelSpaceSession", id, sessionId),
   cancelSpaceBot: (id: string, sessionId: string, botId: string) => call<void>("CancelSpaceBot", id, sessionId, botId),
+  closeSpaceWorker: (id: string, sessionId: string, workerId: string) =>
+    call<void>("CloseSpaceWorker", id, sessionId, workerId),
   respondSpace: (id: string, sessionId: string, botId: string, requestId: string, optionId: string) =>
     call<void>("RespondSpace", id, sessionId, botId, requestId, optionId),
   newSpaceSession: (id: string, name?: string) => call<SpaceSession>("NewSpaceSession", id, name ?? ""),

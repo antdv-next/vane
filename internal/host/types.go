@@ -250,9 +250,11 @@ type Space struct {
 	LeadBotID             string                         `json:"leadBotId,omitempty"`
 	MemberBotIDs          []string                       `json:"memberBotIds"`
 	MemberOverrides       map[string]SpaceMemberOverride `json:"memberOverrides,omitempty"`
-	AutoAllow             *bool                          `json:"autoAllow,omitempty"`       // nil = inherit per-bot/global, true/false = space override
-	ApproveDispatch       bool                           `json:"approveDispatch,omitempty"` // require user confirmation before Leader dispatches workers
-	WorktreeMode          string                         `json:"worktreeMode,omitempty"`    // "" | "auto" | "isolated" | "shared"
+	AutoAllow             *bool                          `json:"autoAllow,omitempty"`         // nil = inherit per-bot/global, true/false = space override
+	ApproveDispatch       bool                           `json:"approveDispatch,omitempty"`   // require user confirmation before Leader dispatches workers
+	WorktreeMode          string                         `json:"worktreeMode,omitempty"`      // "" | "auto" | "isolated" | "shared"
+	MaxRoleWorkers        int                            `json:"maxRoleWorkers,omitempty"`    // parallel instances of one member per session; 0 = default
+	MaxSessionWorkers     int                            `json:"maxSessionWorkers,omitempty"` // parallel instances per session, Leader excluded; 0 = default
 	CreatedAt             int64                          `json:"createdAt"`
 	UpdatedAt             int64                          `json:"updatedAt"`
 	Pinned                bool                           `json:"pinned,omitempty"`
@@ -298,6 +300,8 @@ type SpaceInput struct {
 	AutoAllow             *bool                          `json:"autoAllow,omitempty"`
 	ApproveDispatch       bool                           `json:"approveDispatch,omitempty"`
 	WorktreeMode          string                         `json:"worktreeMode,omitempty"` // "" | "auto" | "isolated" | "shared"
+	MaxRoleWorkers        int                            `json:"maxRoleWorkers,omitempty"`
+	MaxSessionWorkers     int                            `json:"maxSessionWorkers,omitempty"`
 	LeaderPrompt          *string                        `json:"leaderPrompt,omitempty"` // optional initial/updated LEADER.md content
 }
 
@@ -316,9 +320,12 @@ type SpaceFiles struct {
 }
 
 // SpaceMemberLive reports the live session state of one bot inside a space.
+// Parallel instances of a member are separate entries that share its BotID.
 type SpaceMemberLive struct {
 	BotID           string  `json:"botId"`
 	BotName         string  `json:"botName"`
+	WorkerID        string  `json:"workerId,omitempty"` // "<botId>~<slot>"; empty for the main instance
+	InstanceName    string  `json:"instanceName,omitempty"`
 	AgentID         string  `json:"agentId"`
 	AgentName       string  `json:"agentName"`
 	Model           string  `json:"model,omitempty"`
@@ -335,14 +342,26 @@ type SpaceMemberLive struct {
 	Cancelling      bool    `json:"cancelling,omitempty"` // stop requested; clicking again force-kills session
 	WorktreePath    string  `json:"worktreePath,omitempty"`
 	WorktreeBranch  string  `json:"worktreeBranch,omitempty"`
+	Task            string  `json:"task,omitempty"`     // one-line preview of the running task
+	Sleeping        bool    `json:"sleeping,omitempty"` // idle parallel instance whose agent is not running
 }
 
 // SpaceDispatchEntry describes one proposed or active task assigned to a member.
 type SpaceDispatchEntry struct {
-	RunID   string `json:"runId"`
-	BotID   string `json:"botId"`
-	BotName string `json:"botName"`
-	Task    string `json:"task"`
+	RunID        string `json:"runId"`
+	BotID        string `json:"botId"`
+	BotName      string `json:"botName"`
+	WorkerID     string `json:"workerId,omitempty"` // targeted parallel instance; empty for the main one
+	InstanceName string `json:"instanceName,omitempty"`
+	Task         string `json:"task"`
+	Strategy     string `json:"strategy,omitempty"` // "" (queue) | "interrupt" | "spawn"
+	// StrategyLocked marks a strategy the user picked, which must not be
+	// downgraded to another one.
+	StrategyLocked bool `json:"strategyLocked,omitempty"`
+	// Handoff is background the Leader wrote for the target.
+	Handoff string `json:"handoff,omitempty"`
+	// sequential marks a task the Leader explicitly asked to queue.
+	sequential bool
 }
 
 // SpacePendingDispatch holds a Leader's proposed dispatch batch waiting for user approval.
@@ -359,6 +378,8 @@ type SpaceQueuedTask struct {
 	RunID        string `json:"runId"`
 	BotID        string `json:"botId"`
 	BotName      string `json:"botName"`
+	WorkerID     string `json:"workerId,omitempty"`
+	InstanceName string `json:"instanceName,omitempty"`
 	Source       string `json:"source"`
 	Preview      string `json:"preview"`
 	DispatchedBy string `json:"dispatchedBy,omitempty"`
@@ -370,6 +391,7 @@ type SpaceQueuedTask struct {
 type SpaceRunLease struct {
 	RunID       string `json:"runId"`
 	BotID       string `json:"botId"`
+	WorkerID    string `json:"workerId,omitempty"`
 	BotName     string `json:"botName,omitempty"`
 	BootID      string `json:"bootId"`
 	BatchID     string `json:"batchId,omitempty"`
@@ -382,6 +404,7 @@ type SpaceRunLease struct {
 // SpaceWorkerWorktree summarizes an isolated Git worktree allocated to a Space worker.
 type SpaceWorkerWorktree struct {
 	BotID       string               `json:"botId"`
+	WorkerID    string               `json:"workerId,omitempty"`
 	BotName     string               `json:"botName"`
 	Path        string               `json:"path"`
 	Repo        string               `json:"repo"`
@@ -399,6 +422,7 @@ type SpaceResourceClaim struct {
 	Kind       string `json:"kind"`     // file | task
 	Resource   string `json:"resource"` // normalized relative path or task key
 	BotID      string `json:"botId"`
+	WorkerID   string `json:"workerId,omitempty"`
 	BotName    string `json:"botName,omitempty"`
 	RunID      string `json:"runId,omitempty"`
 	BatchID    string `json:"batchId,omitempty"`
@@ -477,6 +501,8 @@ type SpaceIndexItem struct {
 	UpdatedAt    int64         `json:"updatedAt"`
 	BotID        string        `json:"botId,omitempty"`
 	BotName      string        `json:"botName,omitempty"`
+	WorkerID     string        `json:"workerId,omitempty"`
+	InstanceName string        `json:"instanceName,omitempty"`
 	Preview      string        `json:"preview,omitempty"`
 	Status       string        `json:"status,omitempty"`
 	Shard        SpaceShardRef `json:"shard"`
@@ -520,12 +546,14 @@ type SpaceToolDetail struct {
 
 // SpaceOpenRun is the bounded manifest summary of an unfinished bot run.
 type SpaceOpenRun struct {
-	RunID     string `json:"runId"`
-	BotID     string `json:"botId,omitempty"`
-	BotName   string `json:"botName,omitempty"`
-	ItemID    string `json:"itemId"`
-	SeqStart  int64  `json:"seqStart"`
-	UpdatedAt int64  `json:"updatedAt"`
+	RunID        string `json:"runId"`
+	BotID        string `json:"botId,omitempty"`
+	BotName      string `json:"botName,omitempty"`
+	WorkerID     string `json:"workerId,omitempty"`
+	InstanceName string `json:"instanceName,omitempty"`
+	ItemID       string `json:"itemId"`
+	SeqStart     int64  `json:"seqStart"`
+	UpdatedAt    int64  `json:"updatedAt"`
 }
 
 // SpacePendingPermission keeps unresolved permissions independent of rendering.
@@ -533,6 +561,7 @@ type SpacePendingPermission struct {
 	RequestID  string `json:"requestId"`
 	RunID      string `json:"runId,omitempty"`
 	BotID      string `json:"botId,omitempty"`
+	WorkerID   string `json:"workerId,omitempty"`
 	ToolCallID string `json:"toolCallId,omitempty"`
 	Title      string `json:"title,omitempty"`
 	UpdatedAt  int64  `json:"updatedAt"`
@@ -579,6 +608,7 @@ type SpaceDetail struct {
 // SpaceMemberState tracks per-member ACP session and lazy sync cursors on disk.
 type SpaceMemberState struct {
 	BotID               string `json:"botId"`
+	WorkerID            string `json:"workerId,omitempty"` // set for parallel instances only
 	AcpSessionID        string `json:"acpSessionId,omitempty"`
 	SessionCwd          string `json:"sessionCwd,omitempty"`
 	WorktreePath        string `json:"worktreePath,omitempty"`
@@ -594,6 +624,8 @@ type SpaceMemberState struct {
 	LeaderHash          string `json:"leaderHash,omitempty"`
 	BotFilesHash        string `json:"botFilesHash,omitempty"`
 	RulesHash           string `json:"rulesHash,omitempty"`
+	// Closed marks a closed parallel instance, kept only for its worktree.
+	Closed bool `json:"closed,omitempty"`
 }
 
 // BotFiles holds a bot's on-disk SOUL.md and MEMORY.md contents and paths.
@@ -604,6 +636,9 @@ type BotFiles struct {
 	Memory     string `json:"memory"`
 	SoulPath   string `json:"soulPath"`
 	MemoryPath string `json:"memoryPath"`
+	// memoryReadOnly tells a parallel instance not to write the bot's MEMORY.md,
+	// which its main instance owns.
+	memoryReadOnly bool
 }
 
 // AgentOverride changes how a built-in agent launches.
@@ -752,6 +787,7 @@ type PendingPermission struct {
 	SpaceID        string `json:"spaceId,omitempty"`
 	SessionID      string `json:"sessionId,omitempty"`
 	BotID          string `json:"botId,omitempty"`
+	WorkerID       string `json:"workerId,omitempty"`
 	BotName        string `json:"botName,omitempty"`
 	Title          string `json:"title,omitempty"`
 	AgentID        string `json:"agentId,omitempty"`

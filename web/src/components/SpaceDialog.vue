@@ -7,7 +7,7 @@ import {
   SyncOutlined,
 } from "@antdv-next/icons";
 import { Icon } from "@iconify/vue";
-import { Button, Input, Modal, Popover, Select, Switch, Tooltip, message } from "antdv-next";
+import { Button, Input, InputNumber, Modal, Popover, Select, Switch, Tooltip, message } from "antdv-next";
 import { computed, h, ref, watch, type VNode } from "vue";
 import { api, inApp } from "../api";
 import { randomBotAvatar, resolveBotAvatar } from "../botAvatar";
@@ -31,7 +31,7 @@ import {
   store,
   updateSpace,
 } from "../store";
-import type { Bot, SpaceFiles, SpaceInput, SpaceMemberOverride } from "../types";
+import type { Bot, Space, SpaceFiles, SpaceInput, SpaceMemberOverride } from "../types";
 import BotAvatar from "./BotAvatar.vue";
 import BotAvatarPicker from "./BotAvatarPicker.vue";
 import ProjectDialog from "./ProjectDialog.vue";
@@ -72,6 +72,11 @@ const memberOverrides = ref<Record<string, SpaceMemberOverride>>({});
 const leadBotId = ref("");
 const permPolicy = ref<PermPolicy>("inherit");
 const approveDispatch = ref(false);
+const DEFAULT_ROLE_WORKERS = 3;
+const DEFAULT_SESSION_WORKERS = 8;
+const maxRoleWorkers = ref<number | null>(DEFAULT_ROLE_WORKERS);
+const maxSessionWorkers = ref<number | null>(DEFAULT_SESSION_WORKERS);
+const worktreeMode = ref<Space["worktreeMode"]>();
 
 const avatarPickerOpen = ref(false);
 const previewAvatarRef = ref<InstanceType<typeof BotAvatar> | null>(null);
@@ -498,6 +503,9 @@ watch(
       leadBotId.value = sp.leadBotId || memberBotIds.value[0] || "";
       permPolicy.value = sp.autoAllow == null ? "inherit" : sp.autoAllow ? "allow" : "ask";
       approveDispatch.value = Boolean(sp.approveDispatch);
+      maxRoleWorkers.value = sp.maxRoleWorkers || DEFAULT_ROLE_WORKERS;
+      maxSessionWorkers.value = sp.maxSessionWorkers || DEFAULT_SESSION_WORKERS;
+      worktreeMode.value = sp.worktreeMode;
       if (leaderMode.value === "agent" && leaderAgentId.value) {
         void probeModels(leaderAgentId.value, sp.cwd || "");
       }
@@ -520,6 +528,9 @@ watch(
       leadBotId.value = "";
       permPolicy.value = "inherit";
       approveDispatch.value = false;
+      maxRoleWorkers.value = DEFAULT_ROLE_WORKERS;
+      maxSessionWorkers.value = DEFAULT_SESSION_WORKERS;
+      worktreeMode.value = undefined;
       if (leaderAgentId.value) {
         void probeModels(leaderAgentId.value, "");
       }
@@ -745,6 +756,10 @@ async function persistSpaceSave(cleanedOverrides: Record<string, SpaceMemberOver
     memberOverrides: Object.keys(cleanedOverrides).length ? cleanedOverrides : undefined,
     autoAllow: permPolicy.value === "inherit" ? null : permPolicy.value === "allow",
     approveDispatch: approveDispatch.value,
+    // No UI yet, but leaving it out would reset what the space already uses.
+    worktreeMode: worktreeMode.value,
+    maxRoleWorkers: maxRoleWorkers.value || DEFAULT_ROLE_WORKERS,
+    maxSessionWorkers: maxSessionWorkers.value || DEFAULT_SESSION_WORKERS,
     leaderPrompt: !isEdit.value && (leaderPromptTouched.value || Boolean(draftLeader.value)) ? draftLeader.value : undefined,
   };
   saving.value = true;
@@ -1184,6 +1199,42 @@ function submit() {
                   :checked="approveDispatch"
                   @change="(checked) => (approveDispatch = Boolean(checked))"
                 />
+              </div>
+
+              <div class="h-[1px] bg-line/70 flex-none" />
+
+              <!-- Parallel instance limits -->
+              <div class="flex items-center justify-between gap-3">
+                <div class="flex flex-col gap-0.5 min-w-0">
+                  <span class="text-[12px] fw-560 text-ink-2">并行实例上限</span>
+                  <span class="text-[11px] text-ink-3">同时执行任务的实例数，达到上限后不能再新开并行；单会话上限不含超管</span>
+                </div>
+                <div class="flex items-center gap-3 flex-none text-[11.5px] text-ink-2">
+                  <label class="inline-flex items-center gap-1.5">
+                    <span>单角色</span>
+                    <InputNumber
+                      v-model:value="maxRoleWorkers"
+                      size="small"
+                      class="w-[60px]"
+                      :min="1"
+                      :max="10"
+                      :precision="0"
+                      @blur="() => { if (!maxRoleWorkers) maxRoleWorkers = DEFAULT_ROLE_WORKERS; }"
+                    />
+                  </label>
+                  <label class="inline-flex items-center gap-1.5">
+                    <span>单会话</span>
+                    <InputNumber
+                      v-model:value="maxSessionWorkers"
+                      size="small"
+                      class="w-[60px]"
+                      :min="1"
+                      :max="20"
+                      :precision="0"
+                      @blur="() => { if (!maxSessionWorkers) maxSessionWorkers = DEFAULT_SESSION_WORKERS; }"
+                    />
+                  </label>
+                </div>
               </div>
             </template>
 

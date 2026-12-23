@@ -38,6 +38,7 @@ import {
   normalizeLogoColor,
   type LogoColorValue,
 } from "./logoColor";
+import { numberedSpaceBots, spaceActorLabel } from "./spaceInstances";
 import { SpaceTranscriptSession } from "./spaceTranscript";
 import { resolveTerminalConfig } from "./terminalConfig";
 import {
@@ -45,6 +46,7 @@ import {
   applySpace,
   emptySpaceTranscript,
   emptyTranscript,
+  spaceActorName,
   type SpaceTranscript,
   type Transcript,
 } from "./transcript";
@@ -71,6 +73,7 @@ import type {
   SpacePendingDispatch,
   SpaceQueuedTask,
   TerminalSettings,
+  SpaceSendStrategy,
 } from "./types";
 
 export type NavMode = "chat" | "bot" | "space";
@@ -141,8 +144,13 @@ export const store = reactive({
   activeSpaceSessionId: null as string | null,
   spaceDialogOpen: false,
   spaceDialogEditId: null as string | null,
-  /** Bot ID whose execution detail modal is open in SpaceBotList (shared so SpaceView can trigger it). */
+  /**
+   * Instance id (spaceActorId) or allSpaceInstancesId() whose execution detail
+   * modal is open in SpaceBotList (shared so SpaceView can trigger it).
+   */
   spaceInspectBotId: null as string | null,
+  /** Set by the member panel to have the composer address a new parallel instance of a member. */
+  spaceSpawnRequest: null as { sessionId: string; botName: string } | null,
   /** Bot ID currently inspected in the right-side BotWorkspacePanel. */
   botPanelBotId: null as string | null,
   /** When true, BotWorkspacePanel shows the Bot picker list before entering a specific Bot. */
@@ -774,6 +782,14 @@ export const activeSpaceMembersLive = computed<SpaceMemberLive[]>(() => {
   }
   return out;
 });
+/** Members of the active session to number as "#1" / "#2", see spaceInstances.ts. */
+export const activeSpaceNumberedBots = computed(() =>
+  numberedSpaceBots(
+    activeSpaceMembersLive.value,
+    activeSpaceTranscriptState.value?.index ?? [],
+    (activeSpaceTranscript.value?.items ?? []).filter((it) => it.kind === "bot_run"),
+  ),
+);
 export const activeWorkspaceCwd = computed(() => {
   if (store.navMode === "space") {
     const sp = activeSpace.value;
@@ -1075,7 +1091,7 @@ function onPush(p: Push) {
         if (ev.type === "permission_request" && !ev.resolved && !settled.has(ev.requestId)) {
           const detail = ev.toolCall?.title || ev.toolCall?.kind;
           notifySpaceNeedYou(
-            { spaceId: p.spaceId, sessionId: sid, spaceName, botName: ev.botName, viewing, settings: store.settings },
+            { spaceId: p.spaceId, sessionId: sid, spaceName, botName: spaceActorName(ev), viewing, settings: store.settings },
             detail,
           );
         }
@@ -1388,6 +1404,7 @@ function resetHostStateForSwitch() {
   store.spaceDialogOpen = false;
   store.spaceDialogEditId = null;
   store.spaceInspectBotId = null;
+  store.spaceSpawnRequest = null;
   store.botPanelBotId = null;
   store.botPanelPicker = false;
   store.turnOutcome = {};
@@ -2359,6 +2376,7 @@ function syncSpacePendingPermissions(spaceId: string, sessionId: string, members
   const sessName = sp?.sessions?.find((s) => s.id === sessionId)?.name;
   const title = sp ? (sessName ? `${sp.name} · ${sessName}` : sp.name) : "协作空间";
   const next: PendingPermission[] = [];
+  const numbered = numberedSpaceBots(members);
   for (const member of members) {
     for (const ev of member.pendingRequests ?? []) {
       if (ev.type !== "permission_request" || !ev.requestId) continue;
@@ -2367,7 +2385,8 @@ function syncSpacePendingPermissions(spaceId: string, sessionId: string, members
         spaceId,
         sessionId,
         botId: member.botId,
-        botName: member.botName,
+        workerId: member.workerId,
+        botName: spaceActorLabel(member, numbered),
         title,
         agentId: member.agentId,
         agentName: member.agentName,
@@ -2475,8 +2494,9 @@ export function openSpaceDialog(editId: string | null = null) {
   store.spaceDialogOpen = true;
 }
 
-export function openSpaceBotInspect(botId: string) {
-  store.spaceInspectBotId = botId;
+/** Takes an instance id (spaceActorId). */
+export function openSpaceBotInspect(actorId: string) {
+  store.spaceInspectBotId = actorId;
 }
 
 // Loads are serialized per space: dropping a concurrent load used to swallow
@@ -2718,9 +2738,24 @@ export async function steerSpace(spaceId: string, sessionId: string, blocks: Blo
   return api.steerSpace(spaceId, sessionId, blocks, idempotencyKey || newIdempotencyKey("ssteer"));
 }
 
-export async function interruptSpace(spaceId: string, sessionId: string, blocks: Block[], idempotencyKey?: string) {
+const SPACE_STRATEGY_KEY_PREFIX: Record<SpaceSendStrategy, string> = {
+  queue: "smsg",
+  interrupt: "sint",
+  spawn: "sspawn",
+};
+
+export async function sendSpaceWithStrategy(
+  spaceId: string,
+  sessionId: string,
+  blocks: Block[],
+  strategy: SpaceSendStrategy,
+  idempotencyKey?: string,
+) {
   store.spaceDrafts[sessionId] = "";
-  await api.interruptSpace(spaceId, sessionId, blocks, idempotencyKey || newIdempotencyKey("sint"));
+  await api.sendSpaceWithOptions(spaceId, sessionId, blocks, {
+    strategy,
+    idempotencyKey: idempotencyKey || newIdempotencyKey(SPACE_STRATEGY_KEY_PREFIX[strategy]),
+  });
 }
 
 export const approveSpaceDispatch = (spaceId: string, sessionId: string, dispatchId: string, runIds: string[] = []) =>
@@ -2733,11 +2768,15 @@ export const steerSpaceQueuedTask = (spaceId: string, sessionId: string, botId: 
   api.steerSpaceQueuedTask(spaceId, sessionId, botId, runId);
 export const interruptSpaceQueuedTask = (spaceId: string, sessionId: string, botId: string, runId: string) =>
   api.interruptSpaceQueuedTask(spaceId, sessionId, botId, runId);
+export const spawnSpaceQueuedTask = (spaceId: string, sessionId: string, workerId: string, runId: string) =>
+  api.spawnSpaceQueuedTask(spaceId, sessionId, workerId, runId);
 
 export const cancelSpaceSession = (spaceId: string, sessionId: string) =>
   api.cancelSpaceSession(spaceId, sessionId);
 export const cancelSpaceBot = (spaceId: string, sessionId: string, botId: string) =>
   api.cancelSpaceBot(spaceId, sessionId, botId);
+export const closeSpaceWorker = (spaceId: string, sessionId: string, workerId: string) =>
+  api.closeSpaceWorker(spaceId, sessionId, workerId);
 export const respondSpace = (spaceId: string, sessionId: string, botId: string, requestId: string, optionId: string) =>
   api.respondSpace(spaceId, sessionId, botId, requestId, optionId);
 

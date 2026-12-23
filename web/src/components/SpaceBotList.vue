@@ -5,7 +5,7 @@ import type { ItemType as ActionItemType } from "@antdv-next/x";
 import { MessageScroller } from "@antdv-next/x-pro";
 import type { MessageScrollerItem, MessageScrollerRef } from "@antdv-next/x-pro";
 import { Icon } from "@iconify/vue";
-import { Modal, Tooltip, message } from "antdv-next";
+import { Modal, Segmented, Tooltip, message } from "antdv-next";
 import { computed, h, nextTick, provide, ref, watch } from "vue";
 import { stateForLiveStatus } from "../botAvatar";
 import { createSpaceMarkdownConfig } from "../markdown";
@@ -14,28 +14,43 @@ import {
   LEADER_BOT_ID,
   activeSpace,
   activeSpaceMembersLive,
+  activeSpaceNumberedBots,
   activeSpaceTranscript,
   botById,
   cancelSpaceBot,
   cancelSpaceSession,
+  closeSpaceWorker,
   openSpaceDialog,
   probeModels,
   store,
 } from "../store";
+import {
+  allSpaceInstancesBot,
+  allSpaceInstancesId,
+  groupSpaceInstances,
+  spaceActorLabel,
+  spaceInstanceSlot,
+  spaceInstancesOf,
+  type SpaceInstanceGroup,
+} from "../spaceInstances";
 import { spaceMarkdownKey, type SpaceDispatchRunState, type SpaceMentionInfo } from "../theme-keys";
 import { useThinkingPhrase } from "../thinkingPhrases";
 import {
   extractPendingSpaceDispatch,
+  spaceActorId,
+  spaceActorName,
   spaceBotAnswerText,
   splitSkillPrefix,
   stripSpaceDispatchBlocks,
   stripStreamingSpaceDispatch,
   userText,
   type Segment,
+  type SpaceActorRef,
   type SpaceItem,
 } from "../transcript";
 import type { SpaceMemberLive } from "../types";
 import BotAvatar from "./BotAvatar.vue";
+import SpaceStopButton from "./SpaceStopButton.vue";
 import PlanCard from "./PlanCard.vue";
 import ProviderIcon from "./ProviderIcon.vue";
 import SpaceDispatchBar from "./SpaceDispatchBar.vue";
@@ -46,12 +61,18 @@ const space = computed(() => activeSpace.value);
 const sessionId = computed(() => store.activeSpaceSessionId);
 const leadMember = computed(() => activeSpaceMembersLive.value.find((m) => m.isLead) ?? null);
 const workerMembers = computed(() => activeSpaceMembersLive.value.filter((m) => !m.isLead));
-const totalCount = computed(() => activeSpaceMembersLive.value.length);
+const memberGroups = computed(() => groupSpaceInstances(workerMembers.value));
+const totalCount = computed(() => memberGroups.value.length + (leadMember.value ? 1 : 0));
+const labelOf = (ref: SpaceActorRef) => spaceActorLabel(ref, activeSpaceNumberedBots.value);
+const isBusy = (m: SpaceMemberLive) => m.status === "running" || m.status === "connecting";
+const busyCount = (g: SpaceInstanceGroup<SpaceMemberLive>) => g.instances.filter(isBusy).length;
+const anyCancelling = computed(() => activeSpaceMembersLive.value.some((m) => Boolean(m.cancelling)));
 const runningCount = computed(
   () => activeSpaceMembersLive.value.filter((m) => m.status === "running" || m.status === "connecting").length,
 );
 
-// Floating chat-style execution detail modal (shows ALL runs of a Bot in this session)
+// Floating chat-style execution detail modal: all runs of one instance in this
+// session, or of every instance of a member together.
 const inspectBotId = computed<string | null>({
   get: () => store.spaceInspectBotId,
   set: (v) => {
@@ -67,11 +88,33 @@ const INSPECT_INITIAL_TURNS = 10;
 const INSPECT_LOAD_MORE_STEP = 15;
 const inspectRenderLimit = ref(INSPECT_INITIAL_TURNS);
 
-const inspectMember = computed<SpaceMemberLive | null>(() =>
-  inspectBotId.value
-    ? activeSpaceMembersLive.value.find((m) => m.botId === inspectBotId.value) ?? null
-    : null,
+type BotRunItem = Extract<SpaceItem, { kind: "bot_run" }>;
+
+const botRuns = computed(() =>
+  (activeSpaceTranscript.value?.items ?? []).filter((it): it is BotRunItem => it.kind === "bot_run"),
 );
+
+/** Set while the dialog shows every instance of this member. */
+const inspectAllBotId = computed(() => (inspectBotId.value ? allSpaceInstancesBot(inspectBotId.value) : null));
+
+const inspectMember = computed<SpaceMemberLive | null>(() => {
+  const id = inspectBotId.value;
+  if (!id) return null;
+  const members = activeSpaceMembersLive.value;
+  const mainOf = (botId: string) => members.find((m) => m.botId === botId && !m.workerId) ?? null;
+  if (inspectAllBotId.value) return mainOf(inspectAllBotId.value);
+  const live = members.find((m) => spaceActorId(m) === id);
+  if (live) return live;
+  // A closed instance has no live row any more, but its runs can still be read.
+  const run = botRuns.value.find((it) => spaceActorId(it) === id);
+  const main = run && mainOf(run.botId);
+  if (!run || !main) return null;
+  const { botId, botName, agentId, agentName, model, modelValue, thought, thoughtValue } = main;
+  return {
+    botId, botName, agentId, agentName, model, modelValue, thought, thoughtValue,
+    workerId: run.workerId, instanceName: run.instanceName, isLead: false, status: "idle",
+  };
+});
 
 // The dialog is owned by the user's click (inspectBotId), not by the derived
 // live row: keep the last known member so roster/live-list churn (pushes
@@ -88,7 +131,20 @@ watch(
 );
 const inspectDisplay = computed<SpaceMemberLive | null>(() => inspectMember.value ?? inspectMemberStable.value);
 
-type BotRunItem = Extract<SpaceItem, { kind: "bot_run" }>;
+const inspectInstances = computed(() =>
+  inspectDisplay.value ? spaceInstancesOf(inspectDisplay.value.botId, activeSpaceMembersLive.value, botRuns.value) : [],
+);
+const inspectScopeOptions = computed(() =>
+  inspectInstances.value.length < 2
+    ? []
+    : [
+        { label: "全部", value: allSpaceInstancesId(inspectInstances.value[0].botId ?? "") },
+        ...inspectInstances.value.map((ref) => ({ label: `#${spaceInstanceSlot(ref)}`, value: spaceActorId(ref) })),
+      ],
+);
+const inspectBusyCount = computed(
+  () => activeSpaceMembersLive.value.filter((m) => m.botId === inspectAllBotId.value && isBusy(m)).length,
+);
 
 interface InspectTurn {
   run: BotRunItem;
@@ -98,9 +154,8 @@ interface InspectTurn {
   promptTime?: number;
 }
 
-function runsOfBot(botId: string): BotRunItem[] {
-  const list = activeSpaceTranscript.value?.items ?? [];
-  return list.filter((it): it is BotRunItem => it.kind === "bot_run" && it.botId === botId);
+function runsOfActor(actorId: string): BotRunItem[] {
+  return botRuns.value.filter((it) => spaceActorId(it) === actorId);
 }
 
 const dispatchTaskByRunId = computed(() => {
@@ -121,13 +176,14 @@ const dispatchTaskByRunId = computed(() => {
 const inspectTurns = computed<InspectTurn[]>(() => {
   if (!inspectDisplay.value) return [];
   const all = activeSpaceTranscript.value?.items ?? [];
-  const botId = inspectDisplay.value.botId;
+  const allBotId = inspectAllBotId.value;
+  const actorId = spaceActorId(inspectDisplay.value);
   const fullTasks = dispatchTaskByRunId.value;
   const out: InspectTurn[] = [];
 
   for (let i = 0; i < all.length; i++) {
     const it = all[i];
-    if (it.kind !== "bot_run" || it.botId !== botId) continue;
+    if (it.kind !== "bot_run" || (allBotId ? it.botId !== allBotId : spaceActorId(it) !== actorId)) continue;
 
     if (it.source === "dispatch") {
       const fullTask = fullTasks.get(it.id);
@@ -294,7 +350,7 @@ function onInspectRailItemSelect(id: string | number) {
 
 function openInspect(m: SpaceMemberLive) {
   if (!canInspect(m)) return;
-  inspectBotId.value = m.botId;
+  inspectBotId.value = spaceActorId(m);
   inspectRenderLimit.value = INSPECT_INITIAL_TURNS;
   inspectJumpLockUntil = 0;
   inspectFollowing.value = true;
@@ -305,7 +361,11 @@ function openInspect(m: SpaceMemberLive) {
 }
 
 function canInspect(m: SpaceMemberLive): boolean {
-  return m.status === "running" || m.status === "connecting" || runsOfBot(m.botId).length > 0;
+  return isBusy(m) || runsOfActor(spaceActorId(m)).length > 0;
+}
+
+function openInspectGroup(g: SpaceInstanceGroup<SpaceMemberLive>) {
+  if (g.instances.some(canInspect)) inspectBotId.value = allSpaceInstancesId(g.botId);
 }
 
 function updateInspectScrollable() {
@@ -460,7 +520,7 @@ function inspectDispatchDuration(runId?: string): string {
 
 const inspectMentionKey = computed(() =>
   activeSpaceMembersLive.value
-    .map((m) => m.botName.trim())
+    .map((m) => spaceActorName(m).trim())
     .filter(Boolean)
     .sort()
     .join("\u0000"),
@@ -475,8 +535,8 @@ provide(spaceMarkdownKey, {
       return { kind: "you", name };
     }
     const member =
-      activeSpaceMembersLive.value.find((m) => m.botName === name) ??
-      activeSpaceMembersLive.value.find((m) => m.botName.toLowerCase() === name.toLowerCase());
+      activeSpaceMembersLive.value.find((m) => spaceActorName(m) === name) ??
+      activeSpaceMembersLive.value.find((m) => spaceActorName(m).toLowerCase() === name.toLowerCase());
     if (!member) return null;
 
     let task: string | undefined;
@@ -487,9 +547,9 @@ provide(spaceMarkdownKey, {
         for (let i = ownerRun.segments.length - 1; i >= 0; i--) {
           const seg = ownerRun.segments[i];
           if (seg.kind !== "dispatch") continue;
-          const entry = seg.dispatches.find(
-            (d) => d.botId === member.botId || d.botName === member.botName,
-          );
+          const entry =
+            seg.dispatches.find((d) => spaceActorId(d) === spaceActorId(member)) ??
+            seg.dispatches.find((d) => !member.workerId && d.botId === member.botId);
           if (entry) {
             task = entry.task;
             state = inspectDispatchState(entry.runId);
@@ -504,8 +564,8 @@ provide(spaceMarkdownKey, {
 
     return {
       kind: "member",
-      name: member.botName,
-      botId: member.botId,
+      name: spaceActorName(member),
+      botId: spaceActorId(member),
       avatar: avatarOf(member.botId),
       description: botById(member.botId)?.description,
       task,
@@ -619,6 +679,7 @@ function presenceDotClass(m: SpaceMemberLive): string {
 function statusText(m: SpaceMemberLive): string {
   if (m.cancelling) return "停止中…";
   if (m.pending && m.pending > 0) return "待确认权限";
+  if (m.sleeping) return "休眠中";
   switch (m.status) {
     case "running":
       return "执行中";
@@ -655,6 +716,31 @@ async function onStopBot(botId: string, name: string) {
   }
 }
 
+/** Same rule as the host: nothing running, queued or waiting for the user. */
+function canClose(m: SpaceMemberLive): boolean {
+  return Boolean(m.workerId) && !canStop(m) && !m.pending;
+}
+
+const closingIds = ref(new Set<string>());
+
+async function onCloseWorker(m: SpaceMemberLive) {
+  const id = m.workerId;
+  if (!id || !space.value || !sessionId.value || closingIds.value.has(id)) return;
+  closingIds.value.add(id);
+  try {
+    await closeSpaceWorker(space.value.id, sessionId.value, id);
+    message.success(`已关闭 ${labelOf(m)}`);
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  } finally {
+    closingIds.value.delete(id);
+  }
+}
+
+function requestSpawn(g: SpaceInstanceGroup<SpaceMemberLive>) {
+  if (sessionId.value) store.spaceSpawnRequest = { sessionId: sessionId.value, botName: g.main.botName };
+}
+
 async function onStopAll() {
   if (!space.value || !sessionId.value) return;
   try {
@@ -675,15 +761,13 @@ async function onStopAll() {
         <span class="text-[11px] font-mono text-ink-3 px-1.5 py-[1px] rounded-full bg-hover">{{ totalCount }}</span>
       </div>
       <span class="flex-1" />
-      <button
+      <SpaceStopButton
         v-if="runningCount > 0"
-        type="button"
-        class="inline-flex items-center gap-1 h-[24px] px-2 rounded-[7px] border border-solid border-err/30 bg-err-soft text-err text-[11px] fw-560 cursor-pointer transition-opacity hover:opacity-85"
-        @click="onStopAll"
-      >
-        <Icon icon="lucide:square" :width="9" :height="9" />
-        <span>停止全部 ({{ runningCount }})</span>
-      </button>
+        variant="pill"
+        :label="anyCancelling ? '强制停止' : `停止全部 (${runningCount})`"
+        :cancelling="anyCancelling"
+        @stop="onStopAll"
+      />
     </div>
 
     <!-- Grouped Member List -->
@@ -757,6 +841,9 @@ async function onStopAll() {
                 </span>
               </template>
             </div>
+            <div v-if="leadMember.task" class="mt-1 text-[11px] leading-[15px] text-ink-2 truncate" :title="leadMember.task">
+              {{ leadMember.task }}
+            </div>
           </div>
 
           <div class="flex items-center gap-1 flex-none mt-0.5">
@@ -770,13 +857,11 @@ async function onStopAll() {
               :title="`停止 ${leadMember.botName}${(leadMember.queued ?? 0) > 0 ? '（含排队任务）' : ''}`"
               :mouse-enter-delay="0.35"
             >
-              <button
-                type="button"
-                class="inline-grid place-items-center w-[24px] h-[24px] rounded-[7px] border-0 p-0 bg-err-soft text-err cursor-pointer flex-none transition-colors hover:bg-err hover:text-white"
-                @click.stop="onStopBot(leadMember.botId, leadMember.botName)"
-              >
-                <Icon icon="lucide:square" :width="9" :height="9" />
-              </button>
+              <SpaceStopButton
+                :label="`停止 ${leadMember.botName}`"
+                :cancelling="Boolean(leadMember.cancelling)"
+                @stop="onStopBot(leadMember.botId, leadMember.botName)"
+              />
             </Tooltip>
           </div>
         </div>
@@ -785,12 +870,130 @@ async function onStopAll() {
       <!-- Worker Members Section -->
       <div class="flex flex-col gap-1">
         <div class="px-1.5 flex items-center justify-between text-[10.5px] fw-600 uppercase tracking-[0.04em] text-ink-3">
-          <span>协作成员 · {{ workerMembers.length }}</span>
+          <span>协作成员 · {{ memberGroups.length }}</span>
         </div>
 
+        <template v-for="g in memberGroups" :key="g.botId">
+        <!-- Several instances: member header + one row per instance -->
         <div
-          v-for="m in workerMembers"
-          :key="m.botId"
+          v-if="g.instances.length > 1"
+          class="rounded-[10px] border border-solid px-2 py-2 transition-colors duration-130"
+          :class="g.instances.some(canStop) ? 'bg-ok-soft/35 border-ok/25' : 'bg-surface/55 border-line/70'"
+        >
+          <div class="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              class="flex-1 min-w-0 flex items-center gap-2.5 p-0 border-0 bg-transparent text-left"
+              :class="g.instances.some(canInspect) ? 'cursor-pointer' : 'cursor-default'"
+              :title="g.instances.some(canInspect) ? '查看全部实例的执行记录' : undefined"
+              @click="openInspectGroup(g)"
+            >
+              <span class="w-[30px] h-[30px] grid place-items-center flex-none">
+                <BotAvatar
+                  :avatar="avatarOf(g.botId)"
+                  :name="g.main.botName"
+                  :size="26"
+                  :state="stateForLiveStatus(busyCount(g) > 0 ? 'running' : g.main.status, g.instances.some((m) => (m.pending ?? 0) > 0))"
+                  :halo="false"
+                />
+              </span>
+              <span class="min-w-0 flex-1">
+                <span class="flex items-center gap-1.5 min-w-0">
+                  <span class="text-[12.5px] fw-580 text-ink truncate">{{ g.main.botName }}</span>
+                  <span
+                    class="px-1.5 h-[15px] rounded-full bg-hover text-[10px] font-mono inline-flex items-center flex-none"
+                    :class="busyCount(g) > 0 ? 'text-ok' : 'text-ink-3'"
+                    :title="`${g.instances.length} 个实例，${busyCount(g)} 个执行中`"
+                  >
+                    {{ busyCount(g) }}/{{ g.instances.length }}
+                  </span>
+                </span>
+                <span
+                  class="flex items-center gap-1.5 mt-0.5 text-[11px] leading-[15px] text-ink-3 min-w-0"
+                  :title="`${providerNameOf(g.main)} · ${modelLabelOf(g.main)}`"
+                >
+                  <ProviderIcon v-if="g.main.agentId" :id="g.main.agentId" :name="providerNameOf(g.main)" :size="12" class="flex-none opacity-85" />
+                  <span class="flex-none text-ink-2">{{ providerNameOf(g.main) }}</span>
+                  <span class="opacity-50 flex-none">·</span>
+                  <span class="font-mono text-[10.5px] truncate">{{ modelLabelOf(g.main) }}</span>
+                </span>
+              </span>
+            </button>
+            <Tooltip :title="`新开一个 ${g.main.botName} 并行实例`" :mouse-enter-delay="0.3">
+              <button
+                type="button"
+                class="inline-grid place-items-center w-[22px] h-[22px] p-0 border-0 rounded-[6px] bg-transparent text-ink-3 cursor-pointer flex-none transition-colors hover:bg-hover hover:text-ink"
+                :aria-label="`新开 ${g.main.botName} 并行实例`"
+                @click="requestSpawn(g)"
+              >
+                <Icon icon="lucide:plus" :width="13" :height="13" />
+              </button>
+            </Tooltip>
+          </div>
+
+          <div class="mt-1.5 ml-[14px] flex flex-col">
+            <div
+              v-for="(m, i) in g.instances"
+              :key="spaceActorId(m)"
+              class="group/row relative flex items-start gap-1.5 pl-[18px] pr-0.5 py-1 rounded-[7px] transition-colors duration-130"
+              :class="canInspect(m) ? 'cursor-pointer hover:bg-hover/70' : ''"
+              :title="canInspect(m) ? '点击查看该实例的执行记录' : undefined"
+              @click="openInspect(m)"
+            >
+              <!-- Tree rail -->
+              <span class="absolute left-0 top-0 w-px bg-line-strong" :class="i === g.instances.length - 1 ? 'h-[13px]' : 'h-full'" aria-hidden="true" />
+              <span class="absolute left-0 top-[12px] w-[11px] h-px bg-line-strong" aria-hidden="true" />
+              <span class="mt-[6px] w-[6.5px] h-[6.5px] rounded-full flex-none" :class="presenceDotClass(m)" aria-hidden="true" />
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5 text-[11.5px] leading-[18px] min-w-0">
+                  <span class="font-mono fw-580 text-ink flex-none">#{{ spaceInstanceSlot(m) }}</span>
+                  <span :class="statusTone(m)" class="flex-none text-[11px]">{{ statusText(m) }}</span>
+                  <span v-if="(m.queued ?? 0) > 0" class="text-[11px] text-ink-3 flex-none">· 排队 {{ m.queued }}</span>
+                </div>
+                <div v-if="m.task" class="text-[11px] leading-[15px] text-ink-2 truncate" :title="m.task">{{ m.task }}</div>
+                <div
+                  v-if="m.worktreeBranch"
+                  class="mt-0.5 inline-flex items-center gap-1 max-w-full h-[16px] px-1.5 rounded-[4px] bg-hover text-ink-3 text-[10px] font-mono"
+                  :title="`Worktree 分支 ${m.worktreeBranch}\n${m.worktreePath ?? ''}`"
+                >
+                  <Icon icon="lucide:git-branch" :width="10" :height="10" class="flex-none" />
+                  <span class="truncate">{{ m.worktreeBranch }}</span>
+                </div>
+              </div>
+              <Tooltip
+                v-if="canStop(m)"
+                :title="`停止 ${labelOf(m)}${(m.queued ?? 0) > 0 ? '（含排队任务）' : ''}`"
+                :mouse-enter-delay="0.35"
+              >
+                <SpaceStopButton
+                  :label="`停止 ${labelOf(m)}`"
+                  :cancelling="Boolean(m.cancelling)"
+                  @stop="onStopBot(spaceActorId(m), labelOf(m))"
+                />
+              </Tooltip>
+              <Tooltip
+                v-else-if="canClose(m)"
+                title="关闭该空闲实例（未合入的 Worktree 会保留）"
+                :mouse-enter-delay="0.35"
+              >
+                <button
+                  type="button"
+                  class="inline-grid place-items-center w-[22px] h-[22px] p-0 border-0 rounded-[6px] bg-transparent text-ink-3 cursor-pointer flex-none transition-colors hover:bg-hover hover:text-ink disabled:opacity-45"
+                  :aria-label="`关闭 ${labelOf(m)}`"
+                  :disabled="closingIds.has(m.workerId ?? '')"
+                  @click.stop="onCloseWorker(m)"
+                >
+                  <Icon icon="lucide:x" :width="12.5" :height="12.5" />
+                </button>
+              </Tooltip>
+            </div>
+          </div>
+        </div>
+
+        <!-- Single instance: compact card -->
+        <div
+          v-for="m in g.instances.length > 1 ? [] : g.instances"
+          :key="spaceActorId(m)"
           class="group/card flex items-start gap-2.5 px-2 py-2 rounded-[10px] border border-solid transition-colors duration-130"
           :class="[
             canStop(m)
@@ -853,6 +1056,15 @@ async function onStopAll() {
                 </span>
               </template>
             </div>
+            <div v-if="m.task" class="mt-1 text-[11px] leading-[15px] text-ink-2 truncate" :title="m.task">{{ m.task }}</div>
+            <div
+              v-if="m.worktreeBranch"
+              class="mt-1 inline-flex items-center gap-1 max-w-full h-[16px] px-1.5 rounded-[4px] bg-hover text-ink-3 text-[10px] font-mono"
+              :title="`Worktree 分支 ${m.worktreeBranch}\n${m.worktreePath ?? ''}`"
+            >
+              <Icon icon="lucide:git-branch" :width="10" :height="10" class="flex-none" />
+              <span class="truncate">{{ m.worktreeBranch }}</span>
+            </div>
           </div>
 
           <div class="flex items-center gap-1 flex-none mt-0.5">
@@ -866,19 +1078,18 @@ async function onStopAll() {
               :title="`停止 ${m.botName}${(m.queued ?? 0) > 0 ? '（含排队任务）' : ''}`"
               :mouse-enter-delay="0.35"
             >
-              <button
-                type="button"
-                class="inline-grid place-items-center w-[24px] h-[24px] rounded-[7px] border-0 p-0 bg-err-soft text-err cursor-pointer flex-none transition-colors hover:bg-err hover:text-white"
-                @click.stop="onStopBot(m.botId, m.botName)"
-              >
-                <Icon icon="lucide:square" :width="9" :height="9" />
-              </button>
+              <SpaceStopButton
+                :label="`停止 ${m.botName}`"
+                :cancelling="Boolean(m.cancelling)"
+                @stop="onStopBot(spaceActorId(m), m.botName)"
+              />
             </Tooltip>
           </div>
         </div>
+        </template>
 
         <div
-          v-if="workerMembers.length === 0"
+          v-if="memberGroups.length === 0"
           class="rounded-[10px] border border-dashed border-line px-3 py-4 text-center text-[11.5px] text-ink-3"
         >
           暂无其他协作成员，点击下方管理按钮邀请 Bot 加入空间
@@ -924,7 +1135,7 @@ async function onStopAll() {
             </div>
             <div class="min-w-0">
               <div class="flex items-center gap-1.5">
-                <span class="text-[14px] fw-600 text-ink truncate">{{ inspectDisplay.botName }}</span>
+                <span class="text-[14px] fw-600 text-ink truncate">{{ inspectAllBotId ? inspectDisplay.botName : labelOf(inspectDisplay) }}</span>
                 <span
                   v-if="inspectDisplay.isLead"
                   class="px-1.5 h-[16px] rounded-[4px] bg-warn-soft text-warn text-[9.5px] fw-600 inline-flex items-center flex-none"
@@ -938,6 +1149,14 @@ async function onStopAll() {
                   BOT
                 </span>
                 <span
+                  v-if="inspectAllBotId"
+                  class="text-[11px] fw-530 ml-1"
+                  :class="inspectBusyCount > 0 ? 'text-ok' : 'text-ink-3'"
+                >
+                  {{ inspectBusyCount > 0 ? `${inspectBusyCount} 个实例执行中` : "全部空闲" }}
+                </span>
+                <span
+                  v-else
                   class="inline-flex items-center gap-1 text-[11px] fw-530 ml-1"
                   :class="statusTone(inspectDisplay)"
                 >
@@ -964,15 +1183,20 @@ async function onStopAll() {
           </div>
 
           <div class="flex items-center gap-1.5 flex-none">
-            <button
-              v-if="canStop(inspectDisplay)"
-              type="button"
-              class="inline-flex items-center gap-1 h-[26px] px-2.5 rounded-[7px] border border-solid border-err/30 bg-err-soft text-err text-[11.5px] fw-560 cursor-pointer transition-opacity hover:opacity-85"
-              @click="onStopBot(inspectDisplay.botId, inspectDisplay.botName)"
-            >
-              <Icon icon="lucide:square" :width="9" :height="9" />
-              <span>停止</span>
-            </button>
+            <Segmented
+              v-if="inspectScopeOptions.length > 0"
+              size="small"
+              :value="inspectBotId ?? undefined"
+              :options="inspectScopeOptions"
+              @change="(v) => (inspectBotId = String(v))"
+            />
+            <SpaceStopButton
+              v-if="!inspectAllBotId && canStop(inspectDisplay)"
+              variant="pill"
+              :label="inspectDisplay.cancelling ? '强制停止' : '停止'"
+              :cancelling="Boolean(inspectDisplay.cancelling)"
+              @stop="onStopBot(spaceActorId(inspectDisplay), labelOf(inspectDisplay))"
+            />
             <button
               type="button"
               class="inline-grid place-items-center w-7 h-7 border-0 p-0 rounded-[7px] bg-transparent text-ink-3 cursor-pointer transition-colors hover:bg-hover hover:text-ink"
@@ -987,7 +1211,7 @@ async function onStopAll() {
         <!-- Chat-Style Scrollable History of All Turns for this Bot -->
         <MessageScroller
           ref="inspectScroller"
-          :key="`${space.id}:${sessionId}:${inspectDisplay.botId}`"
+          :key="`${space.id}:${sessionId}:${inspectBotId ?? spaceActorId(inspectDisplay)}`"
           :follow="inspectFollowing"
           class="flex-1 min-h-0"
           :busy="inspectStreaming"
@@ -1096,7 +1320,7 @@ async function onStopAll() {
 
                     <template #header>
                       <div class="flex items-center gap-1.5 flex-wrap min-h-8 leading-none">
-                        <span class="text-[12.5px] fw-580 text-ink-2">{{ inspectDisplay.botName }}</span>
+                        <span class="text-[12.5px] fw-580 text-ink-2">{{ labelOf(turn.run) }}</span>
                         <span class="text-[11px] font-mono text-ink-3">{{ timeOnlyText(turn.run.startedAt) }}</span>
                         <span v-if="!turn.run.end" class="inline-flex items-center gap-1 text-[11px] text-ok fw-530">
                           <span class="w-[5px] h-[5px] rounded-full bg-ok animate-[xc-pulse_1.2s_ease-in-out_infinite]" />
@@ -1132,7 +1356,7 @@ async function onStopAll() {
                             :resolve-duration="inspectDispatchDuration"
                             :has-reply="(id) => Boolean(inspectDispatchRun(id))"
                             :can-jump="false"
-                            @inspect="(botId) => (inspectBotId = botId)"
+                            @inspect="(actorId) => (inspectBotId = actorId)"
                           />
                           <div
                             v-else-if="block.kind === 'notice'"

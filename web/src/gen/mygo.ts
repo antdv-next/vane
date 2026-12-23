@@ -440,6 +440,7 @@ export interface PendingPermission {
   spaceId?: string;
   sessionId?: string;
   botId?: string;
+  workerId?: string;
   botName?: string;
   title?: string;
   agentId?: string;
@@ -721,6 +722,10 @@ export interface Space {
   approveDispatch?: boolean;
   /** "" | "auto" | "isolated" | "shared" */
   worktreeMode?: string;
+  /** parallel instances of one member per session; 0 = default */
+  maxRoleWorkers?: number;
+  /** parallel instances per session, Leader excluded; 0 = default */
+  maxSessionWorkers?: number;
   createdAt: number;
   updatedAt: number;
   pinned?: boolean;
@@ -777,7 +782,19 @@ export interface SpaceDispatchEntry {
   runId: string;
   botId: string;
   botName: string;
+  /** targeted parallel instance; empty for the main one */
+  workerId?: string;
+  instanceName?: string;
   task: string;
+  /** "" (queue) | "interrupt" | "spawn" */
+  strategy?: string;
+  /**
+   * StrategyLocked marks a strategy the user picked, which must not be
+   * downgraded to another one.
+   */
+  strategyLocked?: boolean;
+  /** Handoff is background the Leader wrote for the target. */
+  handoff?: string;
 }
 
 /** SpaceFiles holds a space's on-disk SOUL.md, MEMORY.md, LEADER.md and auto-generated ROSTER.md. */
@@ -805,6 +822,8 @@ export interface SpaceIndexItem {
   updatedAt: number;
   botId?: string;
   botName?: string;
+  workerId?: string;
+  instanceName?: string;
   preview?: string;
   status?: string;
   shard: SpaceShardRef;
@@ -856,14 +875,22 @@ export interface SpaceInput {
   approveDispatch?: boolean;
   /** "" | "auto" | "isolated" | "shared" */
   worktreeMode?: string;
+  maxRoleWorkers?: number;
+  maxSessionWorkers?: number;
   /** optional initial/updated LEADER.md content */
   leaderPrompt?: string;
 }
 
-/** SpaceMemberLive reports the live session state of one bot inside a space. */
+/**
+ * SpaceMemberLive reports the live session state of one bot inside a space.
+ * Parallel instances of a member are separate entries that share its BotID.
+ */
 export interface SpaceMemberLive {
   botId: string;
   botName: string;
+  /** "<botId>~<slot>"; empty for the main instance */
+  workerId?: string;
+  instanceName?: string;
   agentId: string;
   agentName: string;
   model?: string;
@@ -883,6 +910,10 @@ export interface SpaceMemberLive {
   cancelling?: boolean;
   worktreePath?: string;
   worktreeBranch?: string;
+  /** one-line preview of the running task */
+  task?: string;
+  /** idle parallel instance whose agent is not running */
+  sleeping?: boolean;
 }
 
 /**
@@ -904,6 +935,8 @@ export interface SpaceOpenRun {
   runId: string;
   botId?: string;
   botName?: string;
+  workerId?: string;
+  instanceName?: string;
   itemId: string;
   seqStart: number;
   updatedAt: number;
@@ -923,6 +956,7 @@ export interface SpacePendingPermission {
   requestId: string;
   runId?: string;
   botId?: string;
+  workerId?: string;
   toolCallId?: string;
   title?: string;
   updatedAt: number;
@@ -933,6 +967,8 @@ export interface SpaceQueuedTask {
   runId: string;
   botId: string;
   botName: string;
+  workerId?: string;
+  instanceName?: string;
   source: string;
   preview: string;
   dispatchedBy?: string;
@@ -947,6 +983,7 @@ export interface SpaceResourceClaim {
   /** normalized relative path or task key */
   resource: string;
   botId: string;
+  workerId?: string;
   botName?: string;
   runId?: string;
   batchId?: string;
@@ -963,6 +1000,14 @@ export interface SpaceResumeResult {
   nextAfterSeq?: number;
   complete: boolean;
   resetRequired?: boolean;
+}
+
+/** SpaceSendOptions carries the per-message options of SendSpaceWithOptions. */
+export interface SpaceSendOptions {
+  /** Strategy is "queue" (default), "interrupt" or "spawn". */
+  strategy?: string;
+  /** IdempotencyKey deduplicates retried calls when non-empty. */
+  idempotencyKey?: string;
 }
 
 /**
@@ -1039,6 +1084,7 @@ export interface SpaceToolDetail {
 /** SpaceWorkerWorktree summarizes an isolated Git worktree allocated to a Space worker. */
 export interface SpaceWorkerWorktree {
   botId: string;
+  workerId?: string;
   botName: string;
   path: string;
   repo: string;
@@ -1441,7 +1487,10 @@ export const Host = {
    * fails with a cancellation error. Pass an empty agentID to cancel a batch upgrade.
    */
   cancelAgentInstall: bind<[string], void>("Host.CancelAgentInstall", (agentID: string) => [agentID]),
-  /** CancelSpaceBot stops a single running bot inside one space session. */
+  /**
+   * CancelSpaceBot stops a single running bot inside one space session and drops
+   * its queued tasks.
+   */
   cancelSpaceBot: bind<[string, string, string], void>("Host.CancelSpaceBot", (id: string, sessionID: string, botID: string) => [id, sessionID, botID]),
   /** CancelSpaceQueuedTask removes a single pending invoke from a member's queue. */
   cancelSpaceQueuedTask: bind<[string, string, string, string], void>("Host.CancelSpaceQueuedTask", (id: string, sessionID: string, botID: string, runID: string) => [id, sessionID, botID, runID]),
@@ -1450,6 +1499,11 @@ export const Host = {
    * its pending Lead callbacks.
    */
   cancelSpaceSession: bind<[string, string], void>("Host.CancelSpaceSession", (id: string, sessionID: string) => [id, sessionID]),
+  /**
+   * CancelSpaceWorker stops only the current turn of one member and keeps its
+   * queue, unlike CancelSpaceBot which also drops the queued tasks.
+   */
+  cancelSpaceWorker: bind<[string, string, string], void>("Host.CancelSpaceWorker", (id: string, sessionID: string, workerID: string) => [id, sessionID, workerID]),
   cancelTransferJob: bind<[string], void>("Host.CancelTransferJob", (id: string) => [id]),
   /**
    * CheckUpdates opens the app's update window; the check itself runs in the
@@ -1459,6 +1513,11 @@ export const Host = {
   checkUpdates: bind<[], void>("Host.CheckUpdates", () => []),
   /** CleanupSpaceWorktrees removes one (botID != "") or all worker worktrees in one Space session. */
   cleanupSpaceWorktrees: bind<[string, string, string, boolean], void>("Host.CleanupSpaceWorktrees", (id: string, sessionID: string, botID: string, force: boolean) => [id, sessionID, botID, force]),
+  /**
+   * CloseSpaceWorker removes an idle parallel instance ("<botId>~<slot>") from one
+   * space session. Its worktree is removed too unless it holds unmerged work.
+   */
+  closeSpaceWorker: bind<[string, string, string], void>("Host.CloseSpaceWorker", (id: string, sessionID: string, workerID: string) => [id, sessionID, workerID]),
   /** Connect makes sure the conversation has a live agent session. */
   connect: bind<[string], LiveState>("Host.Connect", (id: string) => [id]),
   /**
@@ -1560,9 +1619,9 @@ export const Host = {
   /** Interrupt explicitly cancels a running conversation turn and runs blocks next. */
   interrupt: bind<[string, Record<string, unknown>[], string], void>("Host.Interrupt", (id: string, blocks: Record<string, unknown>[], idempotencyKey: string) => [id, blocks, idempotencyKey]),
   /**
-   * InterruptSpace aborts the current orchestration, running bots, pending
-   * dispatches and queued tasks in one space session, then immediately sends the
-   * user's steering message as a high-priority override.
+   * InterruptSpace is SendSpaceWithOptions with the "interrupt" strategy. Other
+   * members, existing queues and pending dispatches are left untouched; use
+   * CancelSpaceSession to stop everything.
    */
   interruptSpace: bind<[string, string, Record<string, unknown>[], string], void>("Host.InterruptSpace", (id: string, sessionID: string, blocks: Record<string, unknown>[], idempotencyKey: string) => [id, sessionID, blocks, idempotencyKey]),
   /**
@@ -1735,6 +1794,15 @@ export const Host = {
    * non-empty, duplicate/retried calls with the same key are deduplicated.
    */
   sendSpace: bind<[string, string, Record<string, unknown>[], string], void>("Host.SendSpace", (id: string, sessionID: string, blocks: Record<string, unknown>[], idempotencyKey: string) => [id, sessionID, blocks, idempotencyKey]),
+  /**
+   * SendSpaceWithOptions sends a user message with an explicit strategy: "queue"
+   * (default) runs it after the target's current work, "interrupt" cancels only
+   * the target's current turn and runs it next, "spawn" runs it in a new parallel
+   * instance of the target. The target is every @-mentioned member. When nobody is
+   * mentioned the Leader handles the message, and the members it dispatches run
+   * under the picked strategy.
+   */
+  sendSpaceWithOptions: bind<[string, string, Record<string, unknown>[], SpaceSendOptions], void>("Host.SendSpaceWithOptions", (id: string, sessionID: string, blocks: Record<string, unknown>[], opts: SpaceSendOptions) => [id, sessionID, blocks, opts]),
   /** SetConfig changes a session config option, such as the model. */
   setConfig: bind<[string, string, unknown], void>("Host.SetConfig", (id: string, configID: string, value: unknown) => [id, configID, value]),
   /** SetMode switches the session mode (e.g. plan mode). */
@@ -1745,6 +1813,11 @@ export const Host = {
   spaceClaims: bind<[string, string], SpaceResourceClaim[]>("Host.SpaceClaims", (id: string, sessionID: string) => [id, sessionID]),
   /** SpaceWorktrees lists all isolated Git worktrees allocated to Space workers in one session. */
   spaceWorktrees: bind<[string, string], SpaceWorkerWorktree[]>("Host.SpaceWorktrees", (id: string, sessionID: string) => [id, sessionID]),
+  /**
+   * SpawnSpaceQueuedTask takes a queued invoke out of a member's queue and runs it
+   * right away in a new parallel instance of that member.
+   */
+  spawnSpaceQueuedTask: bind<[string, string, string, string], void>("Host.SpawnSpaceQueuedTask", (id: string, sessionID: string, workerID: string, runID: string) => [id, sessionID, workerID, runID]),
   /** StartBot wakes a bot in a fresh conversation and immediately sends its prompt with SOUL + MEMORY. */
   startBot: bind<[string, string], Meta>("Host.StartBot", (botID: string, promptOverride: string) => [botID, promptOverride]),
   /**

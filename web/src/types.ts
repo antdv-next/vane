@@ -125,6 +125,10 @@ export interface Space {
   autoAllow?: boolean | null;
   approveDispatch?: boolean;
   worktreeMode?: "" | "auto" | "isolated" | "shared";
+  /** Parallel instances of one member per session; unset means the default (3). */
+  maxRoleWorkers?: number;
+  /** Parallel instances per session, the Leader excluded; unset means the default (8). */
+  maxSessionWorkers?: number;
   createdAt: number;
   updatedAt: number;
   pinned?: boolean;
@@ -164,6 +168,10 @@ export interface SpaceInput {
   autoAllow?: boolean | null;
   approveDispatch?: boolean;
   worktreeMode?: "" | "auto" | "isolated" | "shared";
+  /** Parallel instances of one member per session; unset means the default (3). */
+  maxRoleWorkers?: number;
+  /** Parallel instances per session, the Leader excluded; unset means the default (8). */
+  maxSessionWorkers?: number;
   leaderPrompt?: string | null;
 }
 
@@ -183,6 +191,8 @@ export interface SpaceFiles {
 export interface SpaceMemberLive {
   botId: string;
   botName: string;
+  workerId?: string;
+  instanceName?: string;
   agentId: string;
   agentName: string;
   model?: string;
@@ -199,10 +209,15 @@ export interface SpaceMemberLive {
   cancelling?: boolean;
   worktreePath?: string;
   worktreeBranch?: string;
+  /** One-line preview of the running task. */
+  task?: string;
+  /** Idle parallel instance whose agent was shut down; it resumes with the next task. */
+  sleeping?: boolean;
 }
 
 export interface SpaceWorkerWorktree {
   botId: string;
+  workerId?: string;
   botName: string;
   path: string;
   repo: string;
@@ -219,6 +234,7 @@ export interface SpaceResourceClaim {
   kind: "file" | "task";
   resource: string;
   botId: string;
+  workerId?: string;
   botName?: string;
   runId?: string;
   batchId?: string;
@@ -239,6 +255,8 @@ export interface SpaceQueuedTask {
   runId: string;
   botId: string;
   botName: string;
+  workerId?: string;
+  instanceName?: string;
   source: string;
   preview: string;
   dispatchedBy?: string;
@@ -248,14 +266,21 @@ export interface SpaceQueuedTask {
 export interface SpaceMention {
   botId: string;
   botName: string;
+  workerId?: string;
 }
 
 export interface SpaceDispatchEntry {
   runId?: string;
   botId: string;
   botName: string;
+  workerId?: string;
+  instanceName?: string;
   task: string;
+  strategy?: SpaceSendStrategy;
 }
+
+/** How a space message treats a target that is already working. */
+export type SpaceSendStrategy = "queue" | "interrupt" | "spawn";
 
 export type SpaceEvent = {
   t?: number;
@@ -265,8 +290,10 @@ export type SpaceEvent = {
   runId?: string;
   botId?: string;
   botName?: string;
+  workerId?: string;
+  instanceName?: string;
 } & (
-  | { type: "user_message"; id: string; blocks: Block[]; mentions?: SpaceMention[] }
+  | { type: "user_message"; id: string; blocks: Block[]; mentions?: SpaceMention[]; strategy?: SpaceSendStrategy }
   | {
       type: "bot_run_start";
       runId: string;
@@ -335,6 +362,8 @@ export interface SpaceIndexItem {
   updatedAt: number;
   botId?: string;
   botName?: string;
+  workerId?: string;
+  instanceName?: string;
   preview?: string;
   status?: string;
   shard: SpaceShardRef;
@@ -369,6 +398,8 @@ export interface SpaceOpenRun {
   runId: string;
   botId?: string;
   botName?: string;
+  workerId?: string;
+  instanceName?: string;
   itemId: string;
   seqStart: number;
   updatedAt: number;
@@ -378,6 +409,7 @@ export interface SpacePendingPermission {
   requestId: string;
   runId?: string;
   botId?: string;
+  workerId?: string;
   toolCallId?: string;
   title?: string;
   updatedAt: number;
@@ -708,6 +740,7 @@ export interface PendingPermission {
   spaceId?: string;
   sessionId?: string;
   botId?: string;
+  workerId?: string;
   botName?: string;
   title?: string;
   agentId?: string;

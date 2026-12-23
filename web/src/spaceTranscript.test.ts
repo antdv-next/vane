@@ -7,6 +7,14 @@ import {
   reduceSpaceItem,
   type SpaceTranscriptHost,
 } from "./spaceTranscript";
+import {
+  applySpace,
+  emptySpaceTranscript,
+  spaceActorId,
+  spaceActorName,
+  spaceBotAnswerText,
+  type SpaceTranscript,
+} from "./transcript";
 
 vi.mock("./api", () => ({ api: {} }));
 
@@ -521,5 +529,57 @@ describe("space transcript permissions", () => {
     expect(run?.kind).toBe("bot_run");
     if (!run || run.kind !== "bot_run") return;
     expect(run.segments.some((s) => s.kind === "permission" && s.resolved?.optionId === null)).toBe(true);
+  });
+});
+
+describe("parallel instances of one member", () => {
+  const main = { botId: "worker", botName: "Worker" };
+  const second = { ...main, workerId: "worker~2", instanceName: "Worker #2" };
+  const events: SpaceEvent[] = [
+    { type: "bot_run_start", runId: "run-1", ...main, t: 1 },
+    { type: "bot_run_start", runId: "run-2", ...second, t: 2 },
+    // Late output may arrive without a run id and is matched by its author.
+    { type: "message_delta", ...main, text: "a1", t: 3 },
+    { type: "message_delta", ...second, text: "b1", t: 4 },
+    { type: "bot_run_end", runId: "run-2", ...second, stopReason: "end_turn", t: 5 },
+    { type: "message_delta", ...main, text: "a2", t: 6 },
+    { type: "message_delta", ...second, text: "b2", t: 7 },
+  ];
+  const texts = (tr: SpaceTranscript) =>
+    tr.items.map((it) => it.kind === "bot_run" ? [it.id, spaceActorName(it), spaceBotAnswerText(it)] : []);
+  const expected = [["run-1", "Worker", "a1a2"], ["run-2", "Worker #2", "b1b2"]];
+
+  it("keeps their streams apart, live and on replay", () => {
+    const replayed = emptySpaceTranscript();
+    applySpace(replayed, structuredClone(events));
+    expect(texts(replayed)).toEqual(expected);
+
+    const live = emptySpaceTranscript();
+    for (const event of structuredClone(events)) applySpace(live, [event]);
+    expect(texts(live)).toEqual(expected);
+
+    // The index is rebuilt from stored items after a reload.
+    const reloaded: SpaceTranscript = { items: structuredClone(replayed.items), version: 0 };
+    applySpace(reloaded, [{ type: "message_delta", ...second, text: "!", t: 8 }]);
+    expect(texts(reloaded)[1][2]).toBe("b1b2!");
+    expect(texts(reloaded)[0][2]).toBe("a1a2");
+  });
+
+  it("never attaches an instance's output to the main one", () => {
+    const tr = emptySpaceTranscript();
+    applySpace(tr, [{ type: "bot_run_start", runId: "run-1", ...main, t: 1 }, { type: "message_delta", ...second, text: "x", t: 2 }]);
+    expect(texts(tr)).toEqual([["run-1", "Worker", ""]]);
+  });
+
+  it("addresses permission requests to the instance that asked", () => {
+    const [run] = reduceSpaceItem(
+      [
+        { type: "bot_run_start", runId: "run-2", ...second, t: 1 },
+        { type: "permission_request", runId: "run-2", ...second, requestId: "p-1", options: [], t: 2 },
+      ],
+      "run-2",
+    );
+    expect(run.kind === "bot_run" && spaceActorId(run)).toBe("worker~2");
+    expect(spaceActorId(main)).toBe("worker");
   });
 });

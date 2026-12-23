@@ -2,6 +2,9 @@
 import { Icon } from "@iconify/vue";
 import { computed, ref } from "vue";
 import type { SpaceDispatchRunState } from "../theme-keys";
+import { spaceActorLabel } from "../spaceInstances";
+import { activeSpaceNumberedBots } from "../store";
+import { spaceActorId } from "../transcript";
 import type { SpaceDispatchEntry } from "../types";
 import BotAvatar from "./BotAvatar.vue";
 
@@ -21,8 +24,10 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   jump: [runId: string];
-  inspect: [botId: string];
+  inspect: [actorId: string];
 }>();
+
+const nameOf = (entry: SpaceDispatchEntry) => spaceActorLabel(entry, activeSpaceNumberedBots.value);
 
 const expanded = ref(false);
 const expandedTasks = ref<Set<string>>(new Set());
@@ -62,7 +67,7 @@ const summary = computed(() => {
     const only = list[0];
     if (only.state === "done") {
       return {
-        lead: `${only.entry.botName} 已回复`,
+        lead: `${nameOf(only.entry)} 已回复`,
         leadAccent: true,
         tail: only.duration ? `· ${only.duration}` : "",
         hasError: false,
@@ -70,7 +75,7 @@ const summary = computed(() => {
     }
     if (only.state === "running") {
       return {
-        lead: `已通知 ${only.entry.botName}`,
+        lead: `已通知 ${nameOf(only.entry)}`,
         leadAccent: false,
         tail: "· 处理中…",
         hasError: false,
@@ -78,14 +83,14 @@ const summary = computed(() => {
     }
     if (only.state === "failed") {
       return {
-        lead: `${only.entry.botName} 执行失败`,
+        lead: `${nameOf(only.entry)} 执行失败`,
         leadAccent: false,
         tail: "",
         hasError: true,
       };
     }
     return {
-      lead: `已通知 ${only.entry.botName}`,
+      lead: `已通知 ${nameOf(only.entry)}`,
       leadAccent: false,
       tail: "· 排队中",
       hasError: false,
@@ -96,14 +101,14 @@ const summary = computed(() => {
   if (runningRows.length > 0) {
     const names = runningRows
       .slice(0, 2)
-      .map((r) => r.entry.botName)
+      .map((r) => nameOf(r.entry))
       .join("、");
     parts.push(`${names}${runningRows.length > 2 ? ` 等 ${runningRows.length} 人` : ""} 处理中`);
   }
   if (failedRows.length > 0) {
     const names = failedRows
       .slice(0, 2)
-      .map((r) => r.entry.botName)
+      .map((r) => nameOf(r.entry))
       .join("、");
     parts.push(`${names} 失败`);
   }
@@ -251,12 +256,12 @@ function toggleTaskExpand(key: string) {
           type="button"
           class="inline-flex items-center gap-1.5 flex-none p-0 border-0 bg-transparent cursor-pointer text-ink hover:text-mention transition-colors"
           title="查看成员执行过程"
-          @click="emit('inspect', r.entry.botId)"
+          @click="emit('inspect', spaceActorId(r.entry))"
         >
           <span class="w-[18px] h-[18px] grid place-items-center overflow-hidden flex-none">
             <BotAvatar :avatar="r.avatar" :name="r.entry.botName" :size="16" :halo="false" />
           </span>
-          <span class="fw-580">{{ r.entry.botName }}</span>
+          <span class="fw-580">{{ nameOf(r.entry) }}</span>
         </button>
 
         <div class="flex-1 min-w-0 text-ink-2">

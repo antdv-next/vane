@@ -581,6 +581,7 @@ func groupSpaceMigrationEvents(root string, artifacts *spaceArtifactStore, sourc
 				ItemID: itemID, Kind: kind, SeqStart: seq, SeqEnd: seq,
 				T: spaceEventTime(event), UpdatedAt: spaceEventTime(event),
 				BotID: spaceString(event, "botId"), BotName: spaceString(event, "botName"),
+				WorkerID: spaceString(event, "workerId"), InstanceName: spaceString(event, "instanceName"),
 				Status: "running",
 				Shard:  SpaceShardRef{Encoding: "jsonl", SchemaVersion: spaceV2SchemaVersion},
 			}, events: []Event{}})
@@ -692,6 +693,10 @@ func updateSpaceMigrationItem(item *SpaceIndexItem, event Event, manifest *Space
 	if botName := spaceString(event, "botName"); botName != "" {
 		item.BotName = botName
 	}
+	if workerID := spaceString(event, "workerId"); workerID != "" {
+		item.WorkerID = workerID
+		item.InstanceName = spaceString(event, "instanceName")
+	}
 	switch spaceEventType(event) {
 	case "user_message":
 		item.Preview = spaceEventPreview(event)
@@ -712,13 +717,14 @@ func updateSpaceMigrationItem(item *SpaceIndexItem, event Event, manifest *Space
 	case "bot_run_start":
 		upsertSpaceMigrationOpenRun(manifest, SpaceOpenRun{
 			RunID: item.ItemID, BotID: item.BotID, BotName: item.BotName, ItemID: item.ItemID,
+			WorkerID: item.WorkerID, InstanceName: item.InstanceName,
 			SeqStart: item.SeqStart, UpdatedAt: item.UpdatedAt,
 		})
 	case "permission_request":
 		call, _ := event["toolCall"].(map[string]any)
 		upsertSpaceMigrationPermission(manifest, SpacePendingPermission{
 			RequestID: spaceString(event, "requestId"), RunID: spaceString(event, "runId"),
-			BotID: spaceString(event, "botId"), ToolCallID: spaceString(call, "toolCallId"),
+			BotID: spaceString(event, "botId"), WorkerID: spaceString(event, "workerId"), ToolCallID: spaceString(call, "toolCallId"),
 			Title: spaceString(call, "title"), UpdatedAt: item.UpdatedAt,
 		})
 	case "permission_resolved":
