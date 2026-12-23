@@ -103,7 +103,7 @@ export default defineConfig({
     ["animate-xc-pulse-fast", { animation: "xc-pulse 1.4s ease-in-out infinite" }],
     ["animate-xc-rise", { animation: "xc-rise 0.22s var(--ease) both" }],
     ["animate-xc-spin", { animation: "xc-spin 0.8s linear infinite" }],
-    ["animate-xc-bubble-in", { animation: "xc-bubble-fade-in 0.26s var(--ease) both" }],
+    ["animate-xc-bubble-in", { animation: "xc-bubble-fade-in 0.26s var(--ease) backwards" }],
     [/^fw-(\d+)$/, ([, d]) => ({ "font-weight": d })],
   ],
   shortcuts: {
