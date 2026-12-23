@@ -2660,7 +2660,7 @@
   border: 0;
   background: transparent;
   font: inherit;
-  font-size: 13px;
+  font-size: 12px;
   line-height: 20px;
   color: var(--text-2);
   text-align: left;
@@ -2742,10 +2742,6 @@ button.xc-trace-line:not([data-status="error"]):hover .xc-trace-ico {
 }
 button.xc-trace-line:not([data-status="error"]):hover .xc-trace-title code {
   color: var(--text-2);
-}
-/* No opacity here: it creates a stacking context, so the title's background-clip: text stops painting the note. */
-.xc-trace-note {
-  font-size: 11.5px;
 }
 .xc-trace-alert {
   color: var(--err);

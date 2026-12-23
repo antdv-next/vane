@@ -9,7 +9,7 @@ export interface TraceStep {
   verb: string;
   code?: string;
   text?: string;
-  /** Short trailing note, e.g. `失败`; rendered a step smaller than the sentence. */
+  /** Short trailing note, e.g. `失败`; kept on the same baseline and size as the sentence. */
   note?: string;
   desc?: string;
   status?: TraceStatus;

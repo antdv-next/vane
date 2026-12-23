@@ -365,7 +365,7 @@ const headerTitle = computed(() => {
 function iconOf(item: TimelineItem): string {
   if (item.kind === "thought") return "lucide:brain";
   const call = item.call;
-  if (call.status === "failed") return "lucide:circle-x";
+  if (call.status === "failed") return "lucide:x";
   return (call.kind && KIND_META[call.kind]?.icon) || "lucide:wrench";
 }
 
