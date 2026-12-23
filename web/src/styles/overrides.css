@@ -2743,10 +2743,9 @@ button.xc-trace-line:not([data-status="error"]):hover .xc-trace-ico {
 button.xc-trace-line:not([data-status="error"]):hover .xc-trace-title code {
   color: var(--text-2);
 }
-/* The trailing note stays a step below the sentence it closes. */
+/* No opacity here: it creates a stacking context, so the title's background-clip: text stops painting the note. */
 .xc-trace-note {
   font-size: 11.5px;
-  opacity: 0.85;
 }
 .xc-trace-alert {
   color: var(--err);
