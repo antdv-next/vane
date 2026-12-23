@@ -1,3 +1,28 @@
+<script lang="ts">
+const MAX_HEIGHT_CACHE_ENTRIES = 12;
+const heightCache = new Map<string, { width: number; heights: Record<string, number> }>();
+
+function cachedHeights(key?: string): { width: number; heights: Record<string, number> } | undefined {
+  if (!key) return undefined;
+  const cached = heightCache.get(key);
+  if (!cached) return undefined;
+  heightCache.delete(key);
+  heightCache.set(key, cached);
+  return { width: cached.width, heights: { ...cached.heights } };
+}
+
+function storeCachedHeights(key: string | undefined, width: number, heights: Record<string, number>): void {
+  if (!key) return;
+  heightCache.delete(key);
+  heightCache.set(key, { width, heights: { ...heights } });
+  while (heightCache.size > MAX_HEIGHT_CACHE_ENTRIES) {
+    const oldest = heightCache.keys().next().value;
+    if (oldest === undefined) break;
+    heightCache.delete(oldest);
+  }
+}
+</script>
+
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { clampVirtualScrollTop, virtualRows } from "../spaceVirtual";
@@ -8,6 +33,7 @@ const props = withDefaults(defineProps<{
   follow?: boolean;
   overscan?: number;
   railVisible?: boolean;
+  cacheKey?: string;
 }>(), { follow: false, overscan: 480, railVisible: false });
 const emit = defineEmits<{
   (e: "update:follow", value: boolean): void;
@@ -20,7 +46,15 @@ const viewport = ref<HTMLDivElement | null>(null);
 const content = ref<HTMLDivElement | null>(null);
 const scrollTop = ref(0);
 const viewportHeight = ref(800);
-const heights = ref<Record<string, number>>({});
+const restoredHeights = cachedHeights(props.cacheKey);
+const heights = ref<Record<string, number>>(restoredHeights?.heights ?? {});
+const restoredWidth = restoredHeights?.width ?? 0;
+let cachedWidth = restoredWidth;
+watch(
+  heights,
+  (next) => storeCachedHeights(props.cacheKey, cachedWidth, next),
+  { flush: "sync" },
+);
 const nodes = new Map<string, HTMLElement>();
 let observer: ResizeObserver | null = null;
 let adjusting = false;
@@ -38,6 +72,7 @@ const idToIndex = computed(() => {
 });
 const heightsForIds = computed(() => props.itemIds.map((id, index) => heights.value[id] || props.estimates[index] || 160));
 const totalHeight = computed(() => heightsForIds.value.reduce((sum, h) => sum + Math.max(1, h), 0));
+if (props.follow) scrollTop.value = Math.max(0, totalHeight.value - Math.max(1, viewportHeight.value));
 const effectiveScrollTop = computed(() => clampVirtualScrollTop(totalHeight.value, viewportHeight.value, scrollTop.value));
 const layout = computed(() => virtualRows(props.itemIds, heightsForIds.value, effectiveScrollTop.value, viewportHeight.value, props.overscan));
 const rowHeight = (id: string, index: number) => heights.value[id] || props.estimates[index] || 160;
@@ -60,11 +95,44 @@ function atBottom(): boolean {
   return Boolean(vp && vp.scrollHeight - vp.scrollTop - vp.clientHeight < 56);
 }
 
+function syncMountedHeights(anchor = false) {
+  if (nodes.size === 0) return;
+  const vp = viewport.value;
+  const indexMap = idToIndex.value;
+  const curScrollTop = effectiveScrollTop.value;
+  const oldOffsets = anchor ? new Map(layout.value.rows.map((row) => [row.item, row.top])) : null;
+  let nextHeights: Record<string, number> | null = null;
+  let deltaAbove = 0;
+  for (const [id, node] of nodes) {
+    if (!node.isConnected) continue;
+    const height = node.getBoundingClientRect().height;
+    if (height <= 0) continue;
+    const idx = indexMap.get(id);
+    const previous = heights.value[id] ?? (idx !== undefined ? props.estimates[idx] : undefined) ?? 160;
+    if (Math.abs(height - previous) < 1) continue;
+    if (!nextHeights) nextHeights = { ...heights.value };
+    nextHeights[id] = height;
+    if (oldOffsets && (oldOffsets.get(id) ?? Infinity) < curScrollTop) deltaAbove += height - previous;
+  }
+  if (!nextHeights) return;
+  heights.value = nextHeights;
+  if (anchor && vp && deltaAbove && !props.follow) {
+    adjusting = true;
+    vp.scrollTop += deltaAbove;
+    adjusting = false;
+  }
+}
+
 function flushScroll() {
   scrollRaf = 0;
   if (unmounted) return;
   const vp = viewport.value;
-  if (!vp || adjusting) return;
+  if (!vp) return;
+  if (adjusting) {
+    scrollRaf = requestAnimationFrame(flushScroll);
+    return;
+  }
+  syncMountedHeights(true);
   scrollTop.value = clampVirtualScrollTop(totalHeight.value, viewportHeight.value, vp.scrollTop);
   emit("update:follow", atBottom());
   emit("scroll", vp);
@@ -72,7 +140,7 @@ function flushScroll() {
 }
 
 function onScroll() {
-  if (adjusting || scrollRaf) return;
+  if (unmounted || scrollRaf) return;
   scrollRaf = requestAnimationFrame(flushScroll);
 }
 
@@ -80,6 +148,7 @@ function measure() {
   const vp = viewport.value;
   if (!vp) return;
   if (vp.clientHeight > 0) viewportHeight.value = vp.clientHeight;
+  syncMountedHeights();
   scrollTop.value = clampVirtualScrollTop(totalHeight.value, viewportHeight.value, vp.scrollTop);
 }
 
@@ -124,6 +193,8 @@ function onResize(entries: ResizeObserverEntry[]) {
         viewportHeight.value = nextHeight;
         viewportResized = true;
       }
+      const nextWidth = vp.clientWidth;
+      if (nextWidth > 0) cachedWidth = nextWidth;
       continue;
     }
     const id = (entry.target as HTMLElement).dataset.virtualId;
@@ -224,6 +295,7 @@ function scrollToEnd(behavior: ScrollBehavior = "auto") {
   const vp = viewport.value;
   if (!vp) return;
   if (vp.clientHeight > 0) viewportHeight.value = vp.clientHeight;
+  syncMountedHeights();
   const targetVirtualTop = Math.max(0, totalHeight.value - Math.max(1, viewportHeight.value));
   scrollTop.value = targetVirtualTop;
   adjusting = true;
@@ -249,6 +321,7 @@ function scrollToEnd(behavior: ScrollBehavior = "auto") {
 function scrollToItemStart(id: string, smooth = true, attempt = 0) {
   const vp = viewport.value;
   if (!vp) return;
+  if (attempt === 0) syncMountedHeights();
   const index = props.itemIds.indexOf(id);
   if (index < 0) return;
   const maxTop = Math.max(0, vp.scrollHeight - vp.clientHeight);
@@ -284,7 +357,15 @@ function scrollToItemStart(id: string, smooth = true, attempt = 0) {
 
 onMounted(() => {
   observer = new ResizeObserver(onResize);
-  if (viewport.value) observer.observe(viewport.value);
+  const vp = viewport.value;
+  if (vp) {
+    observer.observe(vp);
+    const width = vp.clientWidth;
+    if (width > 0) {
+      cachedWidth = width;
+      if (restoredWidth > 0 && Math.abs(width - restoredWidth) > 1) heights.value = {};
+    }
+  }
   for (const node of nodes.values()) observer.observe(node);
   measure();
   if (props.follow) scrollToEnd();
@@ -292,6 +373,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   unmounted = true;
+  storeCachedHeights(props.cacheKey, cachedWidth, heights.value);
   if (scrollRaf) {
     cancelAnimationFrame(scrollRaf);
     scrollRaf = 0;

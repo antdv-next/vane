@@ -1,3 +1,27 @@
+<script lang="ts">
+const MAX_HEIGHT_CACHE_ENTRIES = 512;
+const heightCache = new Map<string, number>();
+
+function readCachedHeight(content: string): number | undefined {
+  const h = heightCache.get(content);
+  if (h === undefined) return undefined;
+  heightCache.delete(content);
+  heightCache.set(content, h);
+  return h;
+}
+
+function writeCachedHeight(content: string, h: number): void {
+  if (!content || h <= 0) return;
+  heightCache.delete(content);
+  heightCache.set(content, h);
+  while (heightCache.size > MAX_HEIGHT_CACHE_ENTRIES) {
+    const oldest = heightCache.keys().next().value;
+    if (oldest === undefined) break;
+    heightCache.delete(oldest);
+  }
+}
+</script>
+
 <script setup lang="ts">
 import type { MarkedConfig } from "@antdv-next/x-markdown";
 import { Icon } from "@iconify/vue";
@@ -11,6 +35,7 @@ const props = withDefaults(
     config?: MarkedConfig;
     spaceRunId?: string;
     expanded?: boolean;
+    follow?: boolean;
     /** Only collapse when the rendered block exceeds this natural height (px). */
     thresholdPx?: number;
     /** Visible height while collapsed (px). */
@@ -18,6 +43,7 @@ const props = withDefaults(
   }>(),
   {
     expanded: false,
+    follow: false,
     thresholdPx: 420,
     collapsedPx: 320,
   },
@@ -29,16 +55,21 @@ const emit = defineEmits<{
 
 const rootRef = ref<HTMLElement | null>(null);
 const innerRef = ref<HTMLElement | null>(null);
-const naturalHeight = ref(0);
+const cachedHeight = props.streaming ? undefined : readCachedHeight(props.content);
+const naturalHeight = ref(cachedHeight ?? 0);
 let observer: ResizeObserver | null = null;
+
+function applyHeight(h: number) {
+  if (h > 0 && Math.abs(h - naturalHeight.value) >= 1) {
+    naturalHeight.value = h;
+  }
+  if (!props.streaming) writeCachedHeight(props.content, h);
+}
 
 function measure() {
   const el = innerRef.value;
   if (!el) return;
-  const h = el.scrollHeight;
-  if (h > 0 && Math.abs(h - naturalHeight.value) >= 1) {
-    naturalHeight.value = h;
-  }
+  applyHeight(el.scrollHeight);
 }
 
 const isCollapsible = computed(() => naturalHeight.value > props.thresholdPx);
@@ -57,7 +88,7 @@ function collapse() {
   const msgEl = root?.closest<HTMLElement>("[data-message-id]") ?? root;
   const vp = root?.closest<HTMLElement>("[data-space-viewport]");
   const shouldScrollBack = Boolean(
-    msgEl && vp && msgEl.getBoundingClientRect().top < vp.getBoundingClientRect().top + 12,
+    !props.follow && msgEl && vp && msgEl.getBoundingClientRect().top < vp.getBoundingClientRect().top + 12,
   );
   emit("update:expanded", false);
   if (shouldScrollBack && msgEl && vp) {
@@ -72,16 +103,20 @@ function collapse() {
 }
 
 watch(
-  () => [props.content, props.streaming, props.expanded],
+  () => [props.content, props.streaming],
   () => {
     void nextTick(measure);
   },
 );
 
 onMounted(() => {
-  measure();
+  if (cachedHeight === undefined) measure();
   if (typeof ResizeObserver !== "undefined" && innerRef.value) {
-    observer = new ResizeObserver(measure);
+    observer = new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      applyHeight(entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height);
+    });
     observer.observe(innerRef.value);
   }
 });

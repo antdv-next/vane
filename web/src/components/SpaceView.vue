@@ -2338,6 +2338,7 @@ async function confirmDelete() {
           :estimates="scrollerEstimates"
           :follow="following"
           :rail-visible="railVisible"
+          :cache-key="`${space.id}:${sessionId}`"
           class="flex-1 min-h-0"
           @pointerdown.capture="onScrollerPointerDown"
           @keydown.capture="onScrollerKeyDown"
@@ -2438,7 +2439,7 @@ async function confirmDelete() {
                 v-else-if="item.kind === 'user'"
                 :data-message-id="item.id"
                 data-rail-item
-                class="mine group/msg pt-2 pb-1 animate-xc-bubble-in"
+                class="mine group/msg pt-2 pb-1"
               >
                 <Bubble
                   placement="end"
@@ -2507,7 +2508,7 @@ async function confirmDelete() {
               <div
                 v-else-if="item.kind === 'bot_run'"
                 :data-message-id="item.id"
-                class="group/msg min-w-0 pt-2 pb-1 animate-xc-bubble-in"
+                class="group/msg min-w-0 pt-2 pb-1"
               >
                 <Bubble
                   placement="start"
@@ -2671,6 +2672,7 @@ async function confirmDelete() {
                             :config="spaceMarkdownConfig"
                             :space-run-id="item.id"
                             :expanded="expandedTextBlocks.has(`${item.id}:${block.id}`)"
+                            :follow="following"
                             @update:expanded="(v) => setTextBlockExpanded(`${item.id}:${block.id}`, v)"
                           />
                         </div>

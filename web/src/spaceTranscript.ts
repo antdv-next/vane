@@ -217,6 +217,7 @@ export class SpaceTranscriptSession {
   private buffered: SpaceEvent[] = [];
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private resumeScheduled = false;
+  private rebuildDirty = false;
   private resumeChain: Promise<void> = Promise.resolve();
   private generation = 0;
   private disposed = false;
@@ -232,6 +233,7 @@ export class SpaceTranscriptSession {
   }
 
   private rebuild(): void {
+    this.rebuildDirty = false;
     if (this.state.mode === "legacy") return;
     const items: SpaceItem[] = [];
     for (const summary of [...this.summaries.values()].sort(compareSpaceItems)) {
@@ -323,9 +325,9 @@ export class SpaceTranscriptSession {
     this.state.nextBeforeSeq = Math.min(this.state.nextBeforeSeq || Number.MAX_SAFE_INTEGER, merged.seqStart);
   }
 
-  private acceptShard(shard: SpaceShard): void {
+  private acceptShard(shard: SpaceShard, deferRebuild = false): boolean {
     const snapshotSeq = shard.events.reduce((latest, event) => Math.max(latest, event.seq ?? 0), 0);
-    if (snapshotSeq < (this.shardSnapshotSeq.get(shard.item.itemId) ?? -1)) return;
+    if (snapshotSeq < (this.shardSnapshotSeq.get(shard.item.itemId) ?? -1)) return false;
     this.mergeSummary(shard.item);
     let events = this.canonical.get(shard.item.itemId);
     if (!events) this.canonical.set(shard.item.itemId, (events = new Map()));
@@ -344,7 +346,9 @@ export class SpaceTranscriptSession {
     this.shardSnapshotSeq.set(shard.item.itemId, snapshotSeq);
     this.reducedCache.delete(shard.item.itemId);
     this.shards.set(shard.item.itemId, shard);
-    this.rebuild();
+    if (deferRebuild) this.rebuildDirty = true;
+    else this.rebuild();
+    return true;
   }
 
   private evictPage(page: SpaceIndexPage): void {
@@ -368,7 +372,6 @@ export class SpaceTranscriptSession {
     if (page.sessionId !== this.sessionId || this.pages.has(page.pageId)) return;
     this.pages.set(page.pageId, page);
     for (const item of page.items) this.mergeSummary(item);
-    this.rebuild();
   }
 
   async open(detail: SpaceDetail, catchUp = true): Promise<void> {
@@ -486,7 +489,11 @@ export class SpaceTranscriptSession {
       const result = await this.host.resumeSpaceStream(this.spaceId, this.sessionId, cursor);
       if (!this.current(gen)) return;
       for (const item of result.items) this.mergeSummary(item);
-      for (const shard of result.shards) this.acceptShard(shard);
+      let acceptedShard = false;
+      for (const shard of result.shards) {
+        if (this.acceptShard(shard, true)) acceptedShard = true;
+      }
+      if (acceptedShard) this.rebuild();
       const latestSeen = this.state.latestSeq;
       this.state.latestSeq = Math.max(this.state.latestSeq, result.latestSeq, cursor);
       if (result.resetRequired) {
@@ -560,12 +567,15 @@ export class SpaceTranscriptSession {
       this.state.loadingItems++;
       try {
         const shard = await this.host.getSpaceShard(this.spaceId, this.sessionId, itemId);
-        if (this.current(gen)) this.acceptShard(shard);
+        if (this.current(gen)) this.acceptShard(shard, true);
       } catch (error) {
         if (this.current(gen)) this.state.error = error instanceof Error ? error.message : String(error);
       } finally {
-        if (this.current(gen)) this.state.loadingItems--;
         this.pendingLoads.delete(itemId);
+        if (this.current(gen)) {
+          this.state.loadingItems--;
+          if (this.state.loadingItems === 0 && this.rebuildDirty) this.rebuild();
+        }
       }
     })();
     this.pendingLoads.set(itemId, task);
@@ -577,8 +587,10 @@ export class SpaceTranscriptSession {
     const gen = this.generation;
     const result = await this.host.getSpaceIndexPage(this.spaceId, this.sessionId, pageId);
     if (!this.current(gen)) return;
-    if (result.page) this.acceptPage(result.page);
-    else if (result.items?.length) {
+    if (result.page) {
+      this.acceptPage(result.page);
+      this.rebuild();
+    } else if (result.items?.length) {
       for (const item of result.items) this.mergeSummary(item);
       this.rebuild();
     }
@@ -589,6 +601,7 @@ export class SpaceTranscriptSession {
     this.flushTimer = null;
     this.buffered = [];
     this.resumeScheduled = false;
+    this.rebuildDirty = false;
     this.pages.clear();
     this.shards.clear();
     this.summaries.clear();
