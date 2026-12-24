@@ -2423,7 +2423,7 @@ func writeSpaceAtomicDurable(filePath string, data []byte) error {
 		return err
 	}
 	_ = os.Chmod(tmp, 0o600)
-	if err := os.Rename(tmp, filePath); err != nil {
+	if err := renameReplace(tmp, filePath); err != nil {
 		return err
 	}
 	cleanup = false

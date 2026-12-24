@@ -715,7 +715,7 @@ func writeAtomicMode(path string, b []byte, perm os.FileMode) error {
 		return err
 	}
 	_ = os.Chmod(tmp, perm)
-	if err := os.Rename(tmp, path); err != nil {
+	if err := renameReplace(tmp, path); err != nil {
 		return err
 	}
 	cleanup = false

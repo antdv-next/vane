@@ -26,7 +26,21 @@ func LockLegacy(dir string) (release func(), ok bool, err error) {
 func lockFile(path string) (release func(), ok bool, err error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
-		return nil, false, err
+		if isLockBusyOpenErr(err) {
+			return nil, false, nil
+		}
+		if os.IsPermission(err) {
+			if st, stErr := os.Lstat(path); stErr == nil && st.Mode()&os.ModeSymlink == 0 {
+				_ = os.Chmod(path, 0o644)
+				f, err = os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
+			}
+		}
+		if err != nil {
+			if isLockBusyOpenErr(err) {
+				return nil, false, nil
+			}
+			return nil, false, err
+		}
 	}
 	locked, err := tryLock(f)
 	if err != nil {
@@ -47,7 +61,16 @@ func lockFile(path string) (release func(), ok bool, err error) {
 
 // Holder returns the pid recorded in dir's lock file, 0 when unknown.
 func Holder(dir string) int {
-	b, err := os.ReadFile(filepath.Join(dir, "vane.lock"))
+	return readLockHolder(filepath.Join(dir, "vane.lock"))
+}
+
+// LegacyHolder returns the pid recorded in dir's legacy x-chat.lock file, 0 when unknown.
+func LegacyHolder(dir string) int {
+	return readLockHolder(filepath.Join(dir, "x-chat.lock"))
+}
+
+func readLockHolder(path string) int {
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return 0
 	}

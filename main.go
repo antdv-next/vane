@@ -258,17 +258,19 @@ func migrateLegacyPair(legacyData, data, legacyCache, cache string) error {
 		return nil
 	}
 	// An older x-chat still holds <legacy>/x-chat.lock while it runs. Take that
-	// lock for the whole migration so its data cannot be moved underneath it.
+	// lock only when data migration is still pending, waiting briefly so an
+	// exiting process during auto-update Relaunch can release it cleanly.
 	var release func()
-	if dirExists(legacyData) {
-		rel, locked, err := host.LockLegacy(legacyData)
+	if dataPending && dirExists(legacyData) {
+		rel, alreadyDone, err := acquireLegacyLock(legacyData, data)
 		if err != nil {
-			return fmt.Errorf("锁定旧数据目录 %s 失败：%w", legacyData, err)
+			return err
 		}
-		if !locked {
-			return fmt.Errorf("旧版本 x-chat 仍在运行（%s 被占用），请先退出后再启动 Vane", filepath.Join(legacyData, "x-chat.lock"))
+		if alreadyDone {
+			dataPending = false
+		} else {
+			release = rel
 		}
-		release = rel
 	}
 	released := false
 	releaseLock := func() {
@@ -383,16 +385,8 @@ func migrateLegacyDir(legacy, current string, markers []string, keep ...string) 
 	for _, name := range movable {
 		src := filepath.Join(legacy, name)
 		dst := filepath.Join(current, name)
-		if _, err := os.Lstat(dst); err == nil {
-			if !replaceExisting {
-				continue
-			}
-			if err := os.RemoveAll(dst); err != nil {
-				return fmt.Errorf("清理目标 %s 失败：%w", name, err)
-			}
-		}
-		if err := renamePath(src, dst); err != nil {
-			return fmt.Errorf("移动 %s 失败：%w", name, err)
+		if err := moveLegacyEntry(src, dst, name, replaceExisting); err != nil {
+			return err
 		}
 	}
 	return finishMigration(current)
@@ -412,8 +406,12 @@ func writeMigrationMarker(dir, name string) error {
 	if err := os.WriteFile(tmp, []byte("1\n"), 0o600); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := retryOnTransient(func() error { return os.Rename(tmp, path) }); err != nil {
 		_ = os.Remove(tmp)
+		if isFallbackRenameErr(err) {
+			_ = os.Chmod(path, 0o600)
+			return os.WriteFile(path, []byte("1\n"), 0o600)
+		}
 		return err
 	}
 	return nil
@@ -458,9 +456,6 @@ func samePath(a, b string) bool {
 	}
 	return aa == bb
 }
-
-// renamePath is a variable so tests can inject a mid-migration failure.
-var renamePath = os.Rename
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "relay" {
@@ -523,6 +518,33 @@ func desktop() {
 		_ = mygo.App.Run()
 		return
 	}
+	releaseDataLock, locked, lockErr := acquireDataLock(data)
+	if lockErr != nil || !locked {
+		var msg string
+		if lockErr != nil {
+			msg = fmt.Sprintf("锁定数据目录失败：%v", lockErr)
+		} else if pid := host.Holder(data); pid > 0 {
+			msg = fmt.Sprintf("Vane 已经在运行（PID %d），请检查系统托盘、任务管理器或已打开的 Vane serve 进程", pid)
+		} else {
+			msg = fmt.Sprintf("Vane 已经在运行（%s 被占用），请检查系统托盘、任务管理器或已打开的 Vane serve 进程", filepath.Join(data, "vane.lock"))
+		}
+		log.Printf("Vane: %s", msg)
+		mygo.App.WhenReady(func() {
+			mygo.Dialog.Error("Vane 无法启动", msg)
+			mygo.App.Quit()
+		})
+		_ = mygo.App.Run()
+		return
+	}
+	var releaseDataLockOnce sync.Once
+	unlockData := func() {
+		releaseDataLockOnce.Do(func() {
+			if releaseDataLock != nil {
+				releaseDataLock()
+			}
+		})
+	}
+	defer unlockData()
 	// Signed updates from the GitHub releases of mygo.config.ts: the plugin
 	// checks in the background, once a day, and shows its window when there
 	// is a newer version. Development builds and apps a package manager
@@ -579,6 +601,7 @@ func desktop() {
 			if h != nil {
 				h.Close()
 			}
+			unlockData()
 		})
 	}
 
@@ -890,12 +913,16 @@ func serve(args []string) {
 	if err := migrateLegacyData(data, cache); err != nil {
 		log.Fatalf("Vane: %v", err)
 	}
-	release, ok, err := host.Lock(data)
+	release, ok, err := acquireDataLock(data)
 	if err != nil {
 		log.Fatalf("数据目录不可用：%v", err)
 	}
 	if !ok {
-		fmt.Printf("Vane 已经在运行（pid %d），窗口在那边。\n", host.Holder(data))
+		if pid := host.Holder(data); pid > 0 {
+			fmt.Printf("Vane 已经在运行（pid %d），窗口在那边。\n", pid)
+		} else {
+			fmt.Printf("Vane 已经在运行（%s 被占用），窗口在那边。\n", filepath.Join(data, "vane.lock"))
+		}
 		return
 	}
 	defer release()

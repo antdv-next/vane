@@ -281,7 +281,7 @@ func (j *txJournal) applyRecordLocked(rec *txRecord, useStaged bool) map[string]
 		applied := false
 		if useStaged {
 			tmp := stagedTxPath(op.Path, rec.ID)
-			if err := os.Rename(tmp, op.Path); err == nil {
+			if err := renameReplace(tmp, op.Path); err == nil {
 				applied = true
 			} else if !os.IsNotExist(err) {
 				_ = os.Remove(tmp)

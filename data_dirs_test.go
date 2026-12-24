@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/antdv-next/x-chat/internal/host"
 )
@@ -151,6 +152,13 @@ func TestMigrateLegacyDataRefusesWhileOldVersionRunning(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("LockLegacy: ok=%v err=%v", ok, err)
 	}
+	oldTimeout, oldPoll := legacyLockWaitTimeout, legacyLockPollInterval
+	legacyLockWaitTimeout = 40 * time.Millisecond
+	legacyLockPollInterval = 10 * time.Millisecond
+	t.Cleanup(func() {
+		legacyLockWaitTimeout = oldTimeout
+		legacyLockPollInterval = oldPoll
+	})
 	if err := migrateLegacyPair(legacyData, data, legacyCache, cache); err == nil ||
 		!strings.Contains(err.Error(), "旧版本 x-chat 仍在运行") {
 		t.Fatalf("expected old-version error, got %v", err)
@@ -351,5 +359,312 @@ func TestDesktopDataDirsIsolatesGenerate(t *testing.T) {
 	cleanup()
 	if _, err := os.Stat(data); !os.IsNotExist(err) {
 		t.Fatalf("temp data dir not cleaned up: %v", err)
+	}
+}
+
+func TestMigrateLegacyDirFallsBackToCopyOnPermissionDenied(t *testing.T) {
+	root := t.TempDir()
+	legacy := filepath.Join(root, "x-chat")
+	current := filepath.Join(root, "Vane")
+
+	mustWriteFile(t, filepath.Join(legacy, "bots", "b1", "SOUL.md"), "soul-v1")
+	mustWriteFile(t, filepath.Join(legacy, "bots", "b1", "MEMORY.md"), "mem-v1")
+	mustWriteFile(t, filepath.Join(legacy, "settings.json"), `{"theme":"dark"}`)
+	// Mark a legacy file read-only to ensure fallback copy + cleanup handles it.
+	roFile := filepath.Join(legacy, "bots", "b1", "readonly.txt")
+	mustWriteFile(t, roFile, "ro-data")
+	if err := os.Chmod(roFile, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(roFile, 0o600) })
+
+	// Force per-entry path (like Windows where x-chat.lock prevents dir rename).
+	mustWriteFile(t, filepath.Join(current, "updater.json"), `{}`)
+
+	oldRename, oldDelays := renamePath, migrateRetryDelays
+	t.Cleanup(func() {
+		renamePath = oldRename
+		migrateRetryDelays = oldDelays
+	})
+	migrateRetryDelays = []time.Duration{0}
+	renamePath = func(oldpath, newpath string) error {
+		if filepath.Base(oldpath) == "bots" {
+			return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: os.ErrPermission}
+		}
+		return os.Rename(oldpath, newpath)
+	}
+
+	if err := migrateLegacyDir(legacy, current, dataMarkers); err != nil {
+		t.Fatalf("migrateLegacyDir: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(current, "bots", "b1", "SOUL.md")); err != nil || string(b) != "soul-v1" {
+		t.Fatalf("SOUL.md not copied: %q %v", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(current, "bots", "b1", "MEMORY.md")); err != nil || string(b) != "mem-v1" {
+		t.Fatalf("MEMORY.md not copied: %q %v", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(current, "bots", "b1", "readonly.txt")); err != nil || string(b) != "ro-data" {
+		t.Fatalf("readonly.txt not copied: %q %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(legacy, "bots")); !os.IsNotExist(err) {
+		t.Fatalf("legacy bots should be removed after fallback copy, err=%v", err)
+	}
+	if !markerExists(current, migrationDoneMarker) {
+		t.Fatal("completion marker missing")
+	}
+}
+
+func TestMigrateLegacyPairSucceedsWhenLockedLegacySourceCannotBeRemoved(t *testing.T) {
+	root := t.TempDir()
+	legacyData := filepath.Join(root, "x-chat")
+	data := filepath.Join(root, "Vane")
+	legacyCache := filepath.Join(root, "cache", "x-chat")
+	cache := filepath.Join(root, "cache", "Vane")
+
+	mustWriteFile(t, filepath.Join(legacyData, "bots", "b1", "SOUL.md"), "soul-locked")
+	mustWriteFile(t, filepath.Join(legacyData, "settings.json"), `{"theme":"light"}`)
+	// Simulate an interrupted earlier migration that already wrote in-progress.
+	mustWriteFile(t, filepath.Join(data, migrationInProgressMarker), "1\n")
+
+	oldRename, oldRemove, oldDelays := renamePath, removeAllPath, migrateRetryDelays
+	t.Cleanup(func() {
+		renamePath = oldRename
+		removeAllPath = oldRemove
+		migrateRetryDelays = oldDelays
+	})
+	migrateRetryDelays = []time.Duration{0}
+	renamePath = func(oldpath, newpath string) error {
+		if filepath.Base(oldpath) == "bots" {
+			return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: os.ErrPermission}
+		}
+		return os.Rename(oldpath, newpath)
+	}
+	removeAllPath = func(path string) error {
+		if path == filepath.Join(legacyData, "bots") {
+			return &os.PathError{Op: "remove", Path: path, Err: os.ErrPermission}
+		}
+		return os.RemoveAll(path)
+	}
+
+	if err := migrateLegacyPair(legacyData, data, legacyCache, cache); err != nil {
+		t.Fatalf("migrateLegacyPair: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(data, "bots", "b1", "SOUL.md")); err != nil || string(b) != "soul-locked" {
+		t.Fatalf("bots not copied into Vane: %q %v", b, err)
+	}
+	if !markerExists(data, migrationDoneMarker) {
+		t.Fatal("completion marker missing")
+	}
+	if markerExists(data, migrationInProgressMarker) {
+		t.Fatal("in-progress marker should be removed")
+	}
+
+	// Subsequent launch must treat migration as done and leave new Vane edits intact.
+	mustWriteFile(t, filepath.Join(data, "bots", "b1", "SOUL.md"), "updated-in-vane")
+	if err := migrateLegacyPair(legacyData, data, legacyCache, cache); err != nil {
+		t.Fatalf("second migrateLegacyPair: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(data, "bots", "b1", "SOUL.md")); err != nil || string(b) != "updated-in-vane" {
+		t.Fatalf("second launch overwrote Vane data: %q %v", b, err)
+	}
+}
+
+func TestMigrateLegacyDirMergesWhenLockedDestinationCannotBeRemoved(t *testing.T) {
+	root := t.TempDir()
+	legacy := filepath.Join(root, "x-chat")
+	current := filepath.Join(root, "Vane")
+
+	mustWriteFile(t, filepath.Join(legacy, "bots", "b1", "SOUL.md"), "legacy-soul")
+	// Empty destination skeleton dir that Windows refuses to delete due to an open handle.
+	if err := os.MkdirAll(filepath.Join(current, "bots"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	oldRemove, oldDelays := removeAllPath, migrateRetryDelays
+	t.Cleanup(func() {
+		removeAllPath = oldRemove
+		migrateRetryDelays = oldDelays
+	})
+	migrateRetryDelays = []time.Duration{0}
+	removeAllPath = func(path string) error {
+		if path == filepath.Join(current, "bots") {
+			return &os.PathError{Op: "remove", Path: path, Err: os.ErrPermission}
+		}
+		return os.RemoveAll(path)
+	}
+
+	if err := migrateLegacyDir(legacy, current, dataMarkers); err != nil {
+		t.Fatalf("migrateLegacyDir: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(current, "bots", "b1", "SOUL.md")); err != nil || string(b) != "legacy-soul" {
+		t.Fatalf("bots not merged into locked destination: %q %v", b, err)
+	}
+	if !markerExists(current, migrationDoneMarker) {
+		t.Fatal("completion marker missing")
+	}
+}
+
+func TestMigrateLegacyDirRetriesTransientRenameLock(t *testing.T) {
+	root := t.TempDir()
+	legacy := filepath.Join(root, "x-chat")
+	current := filepath.Join(root, "Vane")
+
+	mustWriteFile(t, filepath.Join(legacy, "bots", "b1", "SOUL.md"), "transient-ok")
+	mustWriteFile(t, filepath.Join(current, "updater.json"), `{}`)
+
+	oldRename, oldDelays := renamePath, migrateRetryDelays
+	t.Cleanup(func() {
+		renamePath = oldRename
+		migrateRetryDelays = oldDelays
+	})
+	migrateRetryDelays = []time.Duration{0, 0, 0}
+	attempts := 0
+	renamePath = func(oldpath, newpath string) error {
+		if filepath.Base(oldpath) == "bots" {
+			attempts++
+			if attempts < 3 {
+				return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: os.ErrPermission}
+			}
+		}
+		return os.Rename(oldpath, newpath)
+	}
+
+	if err := migrateLegacyDir(legacy, current, dataMarkers); err != nil {
+		t.Fatalf("migrateLegacyDir: %v", err)
+	}
+	if attempts != 3 {
+		t.Fatalf("expected 3 rename attempts, got %d", attempts)
+	}
+	if b, err := os.ReadFile(filepath.Join(current, "bots", "b1", "SOUL.md")); err != nil || string(b) != "transient-ok" {
+		t.Fatalf("bots not migrated after transient retry: %q %v", b, err)
+	}
+}
+
+func TestMigrateLegacyDirRemovesReadOnlySkeleton(t *testing.T) {
+	root := t.TempDir()
+	legacy := filepath.Join(root, "x-chat")
+	current := filepath.Join(root, "Vane")
+
+	mustWriteFile(t, filepath.Join(legacy, "bots", "b1", "SOUL.md"), "fresh-soul")
+	mustWriteFile(t, filepath.Join(legacy, "settings.json"), `{"theme":"dark"}`)
+
+	// Create a read-only skeleton file in destination (not a dataMarker).
+	skeletonSettings := filepath.Join(current, "settings.json")
+	mustWriteFile(t, skeletonSettings, `{"theme":"system"}`)
+	if err := os.Chmod(skeletonSettings, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(skeletonSettings, 0o600) })
+
+	if err := migrateLegacyDir(legacy, current, dataMarkers); err != nil {
+		t.Fatalf("migrateLegacyDir: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(current, "settings.json")); err != nil || string(b) != `{"theme":"dark"}` {
+		t.Fatalf("settings.json not replaced over read-only skeleton: %q %v", b, err)
+	}
+}
+
+func TestMigrateLegacyPairWaitsForExitingLegacyLock(t *testing.T) {
+	root := t.TempDir()
+	legacyData := filepath.Join(root, "x-chat")
+	data := filepath.Join(root, "Vane")
+	legacyCache := filepath.Join(root, "cache", "x-chat")
+	cache := filepath.Join(root, "cache", "Vane")
+	mustWriteFile(t, filepath.Join(legacyData, "settings.json"), `{"theme":"light"}`)
+	mustWriteFile(t, filepath.Join(legacyData, "bots", "b1", "SOUL.md"), "relaunch-soul")
+
+	releaseLegacy, ok, err := host.LockLegacy(legacyData)
+	if err != nil || !ok {
+		t.Fatalf("LockLegacy: ok=%v err=%v", ok, err)
+	}
+
+	oldTimeout, oldPoll := legacyLockWaitTimeout, legacyLockPollInterval
+	legacyLockWaitTimeout = 500 * time.Millisecond
+	legacyLockPollInterval = 15 * time.Millisecond
+	t.Cleanup(func() {
+		legacyLockWaitTimeout = oldTimeout
+		legacyLockPollInterval = oldPoll
+	})
+
+	go func() {
+		time.Sleep(60 * time.Millisecond)
+		releaseLegacy()
+	}()
+
+	if err := migrateLegacyPair(legacyData, data, legacyCache, cache); err != nil {
+		t.Fatalf("migrateLegacyPair should wait for exiting lock: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(data, "bots", "b1", "SOUL.md")); err != nil || string(b) != "relaunch-soul" {
+		t.Fatalf("bots not migrated after waiting for lock: %q %v", b, err)
+	}
+}
+
+func TestMigrateLegacyPairSkipsLegacyLockWhenOnlyCachePending(t *testing.T) {
+	root := t.TempDir()
+	legacyData := filepath.Join(root, "x-chat")
+	data := filepath.Join(root, "Vane")
+	legacyCache := filepath.Join(root, "cache", "x-chat")
+	cache := filepath.Join(root, "cache", "Vane")
+
+	// Data is already migrated (real data + done marker), while legacyData still
+	// exists (e.g. worktrees stayed behind) and x-chat.lock is held.
+	mustWriteFile(t, filepath.Join(legacyData, "worktrees", "wt1", "README.md"), "wt")
+	mustWriteFile(t, filepath.Join(data, "bots", "b1", "SOUL.md"), "migrated")
+	mustWriteFile(t, filepath.Join(data, migrationDoneMarker), "1\n")
+	mustWriteFile(t, filepath.Join(legacyCache, "acp-bridges", "b.js"), "bridge")
+
+	releaseLegacy, ok, err := host.LockLegacy(legacyData)
+	if err != nil || !ok {
+		t.Fatalf("LockLegacy: ok=%v err=%v", ok, err)
+	}
+	defer releaseLegacy()
+
+	oldTimeout, oldPoll := legacyLockWaitTimeout, legacyLockPollInterval
+	legacyLockWaitTimeout = 40 * time.Millisecond
+	legacyLockPollInterval = 10 * time.Millisecond
+	t.Cleanup(func() {
+		legacyLockWaitTimeout = oldTimeout
+		legacyLockPollInterval = oldPoll
+	})
+
+	if err := migrateLegacyPair(legacyData, data, legacyCache, cache); err != nil {
+		t.Fatalf("cache-only migration should not be blocked by legacy data lock: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cache, "acp-bridges", "b.js")); err != nil {
+		t.Fatalf("cache entry not migrated: %v", err)
+	}
+}
+
+func TestMigrateLegacyPairStopsWaitingWhenAnotherInstanceFinishes(t *testing.T) {
+	root := t.TempDir()
+	legacyData := filepath.Join(root, "x-chat")
+	data := filepath.Join(root, "Vane")
+	legacyCache := filepath.Join(root, "cache", "x-chat")
+	cache := filepath.Join(root, "cache", "Vane")
+	mustWriteFile(t, filepath.Join(legacyData, "bots", "b1", "SOUL.md"), "soul")
+
+	releaseLegacy, ok, err := host.LockLegacy(legacyData)
+	if err != nil || !ok {
+		t.Fatalf("LockLegacy: ok=%v err=%v", ok, err)
+	}
+	defer releaseLegacy()
+
+	oldTimeout, oldPoll := legacyLockWaitTimeout, legacyLockPollInterval
+	legacyLockWaitTimeout = 500 * time.Millisecond
+	legacyLockPollInterval = 15 * time.Millisecond
+	t.Cleanup(func() {
+		legacyLockWaitTimeout = oldTimeout
+		legacyLockPollInterval = oldPoll
+	})
+
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		_ = os.MkdirAll(filepath.Join(data, "bots", "b1"), 0o755)
+		_ = os.WriteFile(filepath.Join(data, "bots", "b1", "SOUL.md"), []byte("soul"), 0o600)
+		_ = writeMigrationMarker(data, migrationDoneMarker)
+	}()
+
+	if err := migrateLegacyPair(legacyData, data, legacyCache, cache); err != nil {
+		t.Fatalf("should recognize concurrent migration completion: %v", err)
 	}
 }
