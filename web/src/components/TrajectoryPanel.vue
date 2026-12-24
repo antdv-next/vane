@@ -29,7 +29,7 @@ type SourceFilter = "all" | "user" | "assistant" | "tool" | "permission" | "plan
 
 interface Row {
   id: string;
-  type: "turn" | "step" | "record";
+  type: "turn" | "record";
   label: string;
   turnIndex: number;
   startedAt: number;
@@ -322,27 +322,7 @@ const rows = computed<Row[]>(() => {
     });
     if (turnFolded) continue;
 
-    let lastStep = -1;
     for (const rec of turnRecords) {
-      if (rec.stepIndex !== lastStep) {
-        lastStep = rec.stepIndex;
-        // Step 1 is just the turn opening (user/system); only later steps are
-        // meaningful loop iterations, so don't render a Step 1 divider.
-        if (lastStep !== 1) {
-          const stepRecs = turnRecords.filter((r) => r.stepIndex === lastStep);
-          const stepStart = stepRecs[0].startedAt;
-          const stepEnd = stepRecs.reduce((m, r) => Math.max(m, r.endedAt ?? r.startedAt), stepStart);
-          out.push({
-            id: `step:${turn.id}:${lastStep}`,
-            type: "step",
-            label: `Step ${lastStep}`,
-            turnIndex: turn.index,
-            startedAt: stepStart,
-            endedAt: stepEnd,
-            durationMs: stepEnd - stepStart,
-          });
-        }
-      }
       if (rec.parentToolCallId && (foldCalls.value || collapsedCalls.value.has(rec.parentToolCallId))) {
         continue;
       }
@@ -605,7 +585,6 @@ function toggleCall(callId: string) {
 
 function rowClasses(row: Row): string[] {
   if (row.type === "turn") return ["border-line-strong bg-surface-2"];
-  if (row.type === "step") return ["border-line"];
   return [
     "border-line cursor-pointer group hover:bg-hover",
     selectedId.value === row.id ? "bg-active" : "",
@@ -1113,11 +1092,6 @@ onBeforeUnmount(() => {
             >
               {{ fmtDuration(row.durationMs) }}
             </span>
-          </template>
-          <template v-else-if="row.type === 'step'">
-            <span class="w-[18px] flex-none" />
-            <span class="px-1.5 py-[1px] rounded-[4px] bg-surface-2 border border-solid border-line text-[9.5px] font-mono text-ink-3 uppercase tracking-[0.03em]">{{ row.label }}</span>
-            <span class="ml-auto text-[10px] font-mono text-ink-3 tabular-nums">{{ fmtDuration(row.durationMs) }}</span>
           </template>
           <template v-else-if="row.record">
             <span
