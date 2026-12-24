@@ -27,6 +27,9 @@ export interface SpaceTranscriptState extends SpaceTranscript {
   pendingPermissions: SpacePendingPermission[];
   openRuns: SpaceOpenRun[];
   latestSeq: number;
+  liveStartedMessageIds: string[];
+  liveCancelledMessageIds: string[];
+  liveCancelledMessageSeqs: number[];
   hasMore: boolean;
   nextBeforeSeq: number;
   loadingOlder: boolean;
@@ -45,6 +48,9 @@ export function emptySpaceTranscriptState(): SpaceTranscriptState {
     pendingPermissions: [],
     openRuns: [],
     latestSeq: 0,
+    liveStartedMessageIds: [],
+    liveCancelledMessageIds: [],
+    liveCancelledMessageSeqs: [],
     hasMore: false,
     nextBeforeSeq: 0,
     loadingOlder: false,
@@ -213,6 +219,9 @@ export class SpaceTranscriptSession {
   private readonly reducedCache = new Map<string, SpaceItem[]>();
   private readonly pendingLoads = new Map<string, Promise<void>>();
   private readonly pendingPermissions = new Map<string, SpacePendingPermission>();
+  // Seqs of pushed events that could not be applied locally. Resume must not
+  // start past them, because the host skips items with SeqEnd <= afterSeq.
+  private readonly pendingSeqs = new Set<number>();
   private readonly openRuns = new Map<string, SpaceOpenRun>();
   private buffered: SpaceEvent[] = [];
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -318,6 +327,13 @@ export class SpaceTranscriptSession {
           instanceName: item.instanceName || previous.instanceName,
           preview: item.preview || previous.preview,
           hasArtifacts: Boolean(previous.hasArtifacts || item.hasArtifacts),
+          triggerMessageId: item.triggerMessageId || previous.triggerMessageId,
+          cancelledMessageIds: item.cancelledMessageIds?.length
+            ? [...new Set([...(previous.cancelledMessageIds ?? []), ...item.cancelledMessageIds])]
+            : previous.cancelledMessageIds,
+          cancelledMessageSeqs: item.cancelledMessageSeqs?.length
+            ? [...new Set([...(previous.cancelledMessageSeqs ?? []), ...item.cancelledMessageSeqs])]
+            : previous.cancelledMessageSeqs,
         }
       : item;
     this.summaries.set(item.itemId, merged);
@@ -423,6 +439,7 @@ export class SpaceTranscriptSession {
 
   private applyCanonicalBatch(events: SpaceEvent[]): void {
     if (!events.length) return;
+    this.rememberLiveMessageMetadata(events);
     if (this.state.mode === "legacy") {
       applySpace(this.state, events);
       this.syncLiveState();
@@ -433,17 +450,18 @@ export class SpaceTranscriptSession {
     let needsResume = false;
     for (const event of ordered) {
       const itemId = event.itemId || this.findItemForEvent(event);
-      if (!itemId) { needsResume = true; continue; }
+      if (!itemId) { this.markPendingSeq(event); needsResume = true; continue; }
       const summary = this.summaries.get(itemId);
       if (!summary) {
         // The host may push before its index update. Resume from the last
         // authoritative cursor to obtain the summary and complete shard.
+        this.markPendingSeq(event);
         needsResume = true;
         continue;
       }
       let target = this.canonical.get(itemId);
       if (!target) this.canonical.set(itemId, (target = new Map()));
-      if (!this.shards.has(itemId)) needsResume = true;
+      if (!this.shards.has(itemId)) { this.markPendingSeq(event); needsResume = true; }
       if (putCanonicalEvent(target, event)) {
         changed.add(itemId);
         let pushed = this.pushedEvents.get(itemId);
@@ -467,6 +485,53 @@ export class SpaceTranscriptSession {
     }
   }
 
+  private rememberLiveMessageMetadata(events: SpaceEvent[]): void {
+    const started = new Set(this.state.liveStartedMessageIds);
+    const cancelledIds = new Set(this.state.liveCancelledMessageIds);
+    const cancelledSeqs = new Set(this.state.liveCancelledMessageSeqs);
+    let changed = false;
+    for (const event of events) {
+      if (event.type === "bot_run_start" && event.triggerMessageId && !started.has(event.triggerMessageId)) {
+        started.add(event.triggerMessageId);
+        changed = true;
+      } else if (event.type === "notice") {
+        for (const id of event.cancelledMessageIds ?? []) {
+          if (id && !cancelledIds.has(id)) {
+            cancelledIds.add(id);
+            changed = true;
+          }
+        }
+        for (const seq of event.cancelledMessageSeqs ?? []) {
+          if (seq > 0 && !cancelledSeqs.has(seq)) {
+            cancelledSeqs.add(seq);
+            changed = true;
+          }
+        }
+      }
+    }
+    if (!changed) return;
+    this.state.liveStartedMessageIds = [...started].slice(-512);
+    this.state.liveCancelledMessageIds = [...cancelledIds].slice(-512);
+    this.state.liveCancelledMessageSeqs = [...cancelledSeqs].slice(-512);
+  }
+
+  private markPendingSeq(event: SpaceEvent): void {
+    if (event.seq !== undefined) this.pendingSeqs.add(event.seq);
+  }
+
+  private resumeCursor(): number {
+    if (this.pendingSeqs.size === 0) return this.state.latestSeq;
+    let floor = Infinity;
+    for (const seq of this.pendingSeqs) floor = Math.min(floor, seq);
+    return Math.max(0, Math.min(this.state.latestSeq, floor - 1));
+  }
+
+  private clearCoveredPending(from: number, through: number): void {
+    for (const seq of [...this.pendingSeqs]) {
+      if (seq > from && seq <= through) this.pendingSeqs.delete(seq);
+    }
+  }
+
   private findItemForEvent(event: SpaceEvent): string | undefined {
     if (event.runId) {
       for (const [id, summary] of this.summaries) {
@@ -482,7 +547,7 @@ export class SpaceTranscriptSession {
     return undefined;
   }
 
-  private async resumeLoop(gen: number, afterSeq: number): Promise<void> {
+  private async resumeLoop(gen: number, afterSeq: number, coverFrom = afterSeq): Promise<void> {
     let cursor = afterSeq;
     // Bound catch-up work so a busy host cannot monopolise the UI thread.
     for (let page = 0; page < 32; page++) {
@@ -493,7 +558,7 @@ export class SpaceTranscriptSession {
       for (const shard of result.shards) {
         if (this.acceptShard(shard, true)) acceptedShard = true;
       }
-      if (acceptedShard) this.rebuild();
+      if (acceptedShard || result.items.length > 0) this.rebuild();
       const latestSeen = this.state.latestSeq;
       this.state.latestSeq = Math.max(this.state.latestSeq, result.latestSeq, cursor);
       if (result.resetRequired) {
@@ -504,20 +569,22 @@ export class SpaceTranscriptSession {
       if (!result.complete && next <= cursor) break;
       cursor = next;
       if (result.complete) {
+        this.clearCoveredPending(coverFrom, result.latestSeq);
         this.state.latestSeq = Math.max(this.state.latestSeq, cursor);
         if (result.latestSeq < latestSeen) continue;
         return;
       }
     }
     // More catch-up pages remain; continue without blocking the current frame.
-    if (this.current(gen)) setTimeout(() => void this.resume(gen, cursor), 0);
+    if (this.current(gen)) setTimeout(() => void this.resume(gen, cursor, coverFrom), 0);
   }
 
-  async resume(gen = this.generation, afterSeq = this.state.latestSeq): Promise<void> {
+  async resume(gen = this.generation, afterSeq?: number, coverFrom?: number): Promise<void> {
     if (this.disposed || this.state.mode !== "v2") return;
     const task = this.resumeChain.then(() => {
       if (!this.current(gen)) return;
-      return this.resumeLoop(gen, afterSeq);
+      const cursor = afterSeq ?? this.resumeCursor();
+      return this.resumeLoop(gen, cursor, coverFrom ?? cursor);
     });
     this.resumeChain = task.then(() => undefined, () => undefined);
     try {
@@ -529,7 +596,7 @@ export class SpaceTranscriptSession {
         if (!this.current(gen)) return;
         await this.open(detail, false);
         const resetGen = this.generation;
-        if (this.current(resetGen)) await this.resumeLoop(resetGen, this.state.latestSeq);
+        if (this.current(resetGen)) await this.resumeLoop(resetGen, this.resumeCursor());
         return;
       }
       this.state.error = error instanceof Error ? error.message : String(error);
@@ -612,11 +679,15 @@ export class SpaceTranscriptSession {
     this.pendingLoads.clear();
     this.pendingPermissions.clear();
     this.openRuns.clear();
+    this.pendingSeqs.clear();
     this.state.items = [];
     this.state.index = [];
     this.state.pendingPermissions = [];
     this.state.openRuns = [];
     this.state.latestSeq = 0;
+    this.state.liveStartedMessageIds = [];
+    this.state.liveCancelledMessageIds = [];
+    this.state.liveCancelledMessageSeqs = [];
     this.state.hasMore = false;
     this.state.nextBeforeSeq = 0;
     this.state.loadingOlder = false;

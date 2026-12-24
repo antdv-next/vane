@@ -384,6 +384,8 @@ type SpaceQueuedTask struct {
 	Preview      string `json:"preview"`
 	DispatchedBy string `json:"dispatchedBy,omitempty"`
 	Position     int    `json:"position"`
+	MessageID    string `json:"messageId,omitempty"`
+	TriggerSeq   int64  `json:"triggerSeq,omitempty"`
 }
 
 // SpaceRunLease tracks ownership and liveness of an active Space bot run on disk
@@ -493,20 +495,23 @@ type SpaceShardRef struct {
 
 // SpaceIndexItem summarizes one independently displayable transcript item.
 type SpaceIndexItem struct {
-	ItemID       string        `json:"itemId"`
-	Kind         string        `json:"kind"` // user | bot_run | notice
-	SeqStart     int64         `json:"seqStart"`
-	SeqEnd       int64         `json:"seqEnd"`
-	T            int64         `json:"t"`
-	UpdatedAt    int64         `json:"updatedAt"`
-	BotID        string        `json:"botId,omitempty"`
-	BotName      string        `json:"botName,omitempty"`
-	WorkerID     string        `json:"workerId,omitempty"`
-	InstanceName string        `json:"instanceName,omitempty"`
-	Preview      string        `json:"preview,omitempty"`
-	Status       string        `json:"status,omitempty"`
-	Shard        SpaceShardRef `json:"shard"`
-	HasArtifacts bool          `json:"hasArtifacts,omitempty"`
+	ItemID               string        `json:"itemId"`
+	Kind                 string        `json:"kind"` // user | bot_run | notice
+	SeqStart             int64         `json:"seqStart"`
+	SeqEnd               int64         `json:"seqEnd"`
+	T                    int64         `json:"t"`
+	UpdatedAt            int64         `json:"updatedAt"`
+	BotID                string        `json:"botId,omitempty"`
+	BotName              string        `json:"botName,omitempty"`
+	WorkerID             string        `json:"workerId,omitempty"`
+	InstanceName         string        `json:"instanceName,omitempty"`
+	Preview              string        `json:"preview,omitempty"`
+	Status               string        `json:"status,omitempty"`
+	Shard                SpaceShardRef `json:"shard"`
+	HasArtifacts         bool          `json:"hasArtifacts,omitempty"`
+	TriggerMessageID     string        `json:"triggerMessageId,omitempty"`
+	CancelledMessageIDs  []string      `json:"cancelledMessageIds,omitempty"`
+	CancelledMessageSeqs []int64       `json:"cancelledMessageSeqs,omitempty"`
 }
 
 // SpaceIndexPage is a bounded, ordered page of top-level item summaries.

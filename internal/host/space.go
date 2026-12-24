@@ -1394,6 +1394,9 @@ type spaceInvoke struct {
 	batchID      string
 	dispatchedBy string
 	triggerSeq   int64
+	// messageID links a user-initiated invoke back to the user_message event
+	// emitted before the target's busy state was known.
+	messageID string
 	// expectedCancelGen prevents stale orchestration from running after a
 	// session-wide cancel, including when the request waited in the queue.
 	expectedCancelGen int
@@ -1410,6 +1413,46 @@ type spaceInvoke struct {
 	// queuePreview overrides the raw instruction text when summarizing internal
 	// invokes (such as batch callbacks) for the UI queue list.
 	queuePreview string
+}
+
+// isUserQueuedSource mirrors the frontend queue classification: only these
+// invokes correspond to a visible user_message bubble.
+func isUserQueuedSource(source string) bool {
+	switch source {
+	case "", "lead", "mention", "interrupt":
+		return true
+	default:
+		return false
+	}
+}
+
+// addSpaceCancelledMessages links a dropped queue entry back to the user
+// message bubble that was emitted before the busy state was known.
+func addSpaceCancelledMessages(ev Event, invs ...*spaceInvoke) Event {
+	ids := make([]string, 0, len(invs))
+	seqs := make([]int64, 0, len(invs))
+	seenID := map[string]bool{}
+	seenSeq := map[int64]bool{}
+	for _, inv := range invs {
+		if inv == nil || !isUserQueuedSource(inv.source) {
+			continue
+		}
+		if inv.messageID != "" && !seenID[inv.messageID] {
+			seenID[inv.messageID] = true
+			ids = append(ids, inv.messageID)
+		}
+		if inv.triggerSeq > 0 && !seenSeq[inv.triggerSeq] {
+			seenSeq[inv.triggerSeq] = true
+			seqs = append(seqs, inv.triggerSeq)
+		}
+	}
+	if len(ids) > 0 {
+		ev["cancelledMessageIds"] = ids
+	}
+	if len(seqs) > 0 {
+		ev["cancelledMessageSeqs"] = seqs
+	}
+	return ev
 }
 
 // spaceHandoff is one space_wake request made by a running member. It is
@@ -1444,6 +1487,7 @@ type spaceRun struct {
 	// Retry inputs snapshotted so a short-circuited empty turn can be
 	// re-invoked with the same instruction and prompt context.
 	triggerSeq  int64
+	messageID   string
 	readSeq     int64 // highest seq actually delivered into this run's prompt snapshot
 	extraBlocks []Block
 	handoff     string
@@ -2952,6 +2996,8 @@ func (h *Host) spaceControlState(sp Space, sessionID string) ([]SpaceMemberLive,
 					Preview:      preview,
 					DispatchedBy: inv.dispatchedBy,
 					Position:     i + 1,
+					MessageID:    inv.messageID,
+					TriggerSeq:   inv.triggerSeq,
 				})
 			}
 		}
@@ -4637,6 +4683,7 @@ func (h *Host) sendSpaceMessageWithOptions(ctx context.Context, spaceID, session
 				extraBlocks:       extraBlocks,
 				chainID:           chainID,
 				triggerSeq:        msgSeq,
+				messageID:         msgID,
 				expectedCancelGen: cancelGen,
 			})
 		}
@@ -4678,6 +4725,7 @@ func (h *Host) sendSpaceMessageWithOptions(ctx context.Context, spaceID, session
 				extraBlocks:       extraBlocks,
 				chainID:           chainID,
 				triggerSeq:        msgSeq,
+				messageID:         msgID,
 				expectedCancelGen: currentSpaceCancelGen,
 			})
 			if err != nil {
@@ -4694,7 +4742,19 @@ func (h *Host) sendSpaceMessageWithOptions(ctx context.Context, spaceID, session
 	for _, targetID := range launchTargets {
 		tid := targetID
 		h.launchSpaceBotReserved(spaceID, sessionID, func(release func()) {
-			h.invokeSpaceBotWithRelease(context.WithoutCancel(ctx), spaceID, sessionID, tid, "run-"+newID(), source, text, extraBlocks, 0, "", "", msgSeq, currentSpaceCancelGen, chainID, release)
+			h.runSpaceInvoke(context.WithoutCancel(ctx), &spaceInvoke{
+				spaceID:           spaceID,
+				sessionID:         sessionID,
+				botID:             tid,
+				runID:             "run-" + newID(),
+				source:            source,
+				instruction:       text,
+				extraBlocks:       extraBlocks,
+				chainID:           chainID,
+				triggerSeq:        msgSeq,
+				messageID:         msgID,
+				expectedCancelGen: currentSpaceCancelGen,
+			}, release)
 		})
 	}
 	return nil
@@ -4912,12 +4972,12 @@ func (h *Host) runSpaceInvoke(ctx context.Context, inv *spaceInvoke, releasePend
 		}
 		if len(sess.queue) >= maxSpaceQueue {
 			h.spaceMu.Unlock()
-			h.emitSpace(runKey, Event{
+			h.emitSpace(runKey, addSpaceCancelledMessages(Event{
 				"type":  "notice",
 				"level": "warn",
 				"text":  fmt.Sprintf("@%s 的任务队列已满（%d 项），本次请求被丢弃", bot.Name, len(sess.queue)),
 				"t":     now(),
-			})
+			}, inv))
 			h.recordBatchFailure(spaceID, sessionID, batchID, runID, "任务队列已满")
 			return
 		}
@@ -5028,6 +5088,9 @@ func (h *Host) runSpaceInvoke(ctx context.Context, inv *spaceInvoke, releasePend
 			"source":    source,
 			"t":         now(),
 		}, bot.ID, bot.Name)
+		if inv.messageID != "" {
+			errStartEv["triggerMessageId"] = inv.messageID
+		}
 		if source == "dispatch" || source == "handoff" {
 			errStartEv["task"] = strings.TrimSpace(instruction)
 			errStartEv["dispatchedBy"] = dispatchedBy
@@ -5134,6 +5197,7 @@ func (h *Host) runSpaceInvoke(ctx context.Context, inv *spaceInvoke, releasePend
 		dispatchedBy: dispatchedBy,
 		startedAt:    now(),
 		triggerSeq:   triggerSeq,
+		messageID:    inv.messageID,
 		readSeq:      readSeq,
 		extraBlocks:  extraBlocks,
 		handoff:      inv.handoff,
@@ -5237,6 +5301,9 @@ func (h *Host) runSpaceInvoke(ctx context.Context, inv *spaceInvoke, releasePend
 		"source":    source,
 		"t":         run.startedAt,
 	}, bot.ID, bot.Name)
+	if inv.messageID != "" {
+		startEv["triggerMessageId"] = inv.messageID
+	}
 	if source == "dispatch" || source == "handoff" {
 		startEv["task"] = strings.TrimSpace(instruction)
 		startEv["dispatchedBy"] = dispatchedBy
@@ -6023,7 +6090,7 @@ func (h *Host) scheduleSpaceEmptyRetry(run *spaceRun, endAt int64) {
 				spaceID: run.spaceID, sessionID: run.sessionID, botID: run.botID, runID: "run-" + newID(),
 				source: run.source, instruction: run.task, extraBlocks: run.extraBlocks,
 				hop: run.hop, chainID: run.chainID, batchID: run.batchID, dispatchedBy: run.dispatchedBy,
-				triggerSeq: run.triggerSeq, expectedCancelGen: run.cancelGen, handoff: run.handoff,
+				triggerSeq: run.triggerSeq, messageID: run.messageID, expectedCancelGen: run.cancelGen, handoff: run.handoff,
 			}, release)
 		})
 	})
@@ -6081,12 +6148,13 @@ func (h *Host) failSpaceQueue(spaceID, sessionID, botID, errMsg string) {
 	for _, it := range dropped {
 		h.recordBatchFailure(spaceID, sessionID, it.batchID, it.runID, errMsg)
 	}
-	h.emitSpace(runKey, Event{
+	h.emitSpace(runKey, addSpaceCancelledMessages(Event{
 		"type":  "notice",
 		"level": "warn",
 		"text":  fmt.Sprintf("@%s 的 %d 个排队任务已取消：%s", h.botDisplayName(botID), len(dropped), errMsg),
 		"t":     now(),
-	})
+	}, dropped...))
+	h.pushSpaceLive(spaceID, sessionID)
 }
 
 func (h *Host) completeBatchWorker(spaceID, sessionID, batchID, runID, output, errMsg string) {
@@ -6424,6 +6492,7 @@ func (h *Host) cancelSpaceSession(ctx context.Context, spaceID, sessionID string
 	rt := h.spaceRuntimes[runKey]
 	var targets []stopTarget
 	var connectCancels []context.CancelFunc
+	var droppedQueues []*spaceInvoke
 	hadPendingDispatches := false
 	if rt != nil {
 		rt.cancelGen++
@@ -6438,6 +6507,7 @@ func (h *Host) cancelSpaceSession(ctx context.Context, spaceID, sessionID string
 			if sess == nil {
 				continue
 			}
+			droppedQueues = append(droppedQueues, sess.queue...)
 			sess.queue = nil
 			if sess.connectCancel != nil {
 				connectCancels = append(connectCancels, sess.connectCancel)
@@ -6466,6 +6536,20 @@ func (h *Host) cancelSpaceSession(ctx context.Context, spaceID, sessionID string
 			"text":  "已取消待确认的派发方案",
 			"t":     now(),
 		})
+	}
+	userQueuedDropped := 0
+	for _, inv := range droppedQueues {
+		if inv != nil && isUserQueuedSource(inv.source) {
+			userQueuedDropped++
+		}
+	}
+	if userQueuedDropped > 0 {
+		h.emitSpace(runKey, addSpaceCancelledMessages(Event{
+			"type":  "notice",
+			"level": "info",
+			"text":  fmt.Sprintf("已取消 %d 个排队任务", userQueuedDropped),
+			"t":     now(),
+		}, droppedQueues...))
 	}
 	h.pushSpaceLive(spaceID, sessionID)
 
@@ -6695,12 +6779,12 @@ func (h *Host) cancelSpaceQueuedTask(_ context.Context, spaceID, sessionID, botI
 	if removed.batchID != "" {
 		h.recordBatchFailure(spaceID, sessionID, removed.batchID, removed.runID, "已取消排队任务")
 	}
-	h.emitSpace(runKey, Event{
+	h.emitSpace(runKey, addSpaceCancelledMessages(Event{
 		"type":  "notice",
 		"level": "info",
 		"text":  fmt.Sprintf("已取消 @%s 的排队任务：%s", h.botDisplayName(botID), oneLine(removed.instruction, 48)),
 		"t":     now(),
-	})
+	}, removed))
 	h.pushSpaceLive(spaceID, sessionID)
 	return nil
 }

@@ -376,6 +376,7 @@ export type SpaceItem =
       blocks: Block[];
       mentions?: SpaceMention[];
       t: number;
+      seq?: number;
     }
   | {
       kind: "bot_run";
@@ -390,6 +391,7 @@ export type SpaceItem =
       source?: string;
       task?: string;
       dispatchedBy?: string;
+      triggerMessageId?: string;
       segments: Segment[];
       startedAt: number;
       end: { stopReason: string; error?: string; durationMs?: number; t: number } | null;
@@ -400,6 +402,8 @@ export type SpaceItem =
       level: "info" | "warn" | "error";
       text: string;
       t: number;
+      cancelledMessageIds?: string[];
+      cancelledMessageSeqs?: number[];
     };
 
 type SpaceBotRun = Extract<SpaceItem, { kind: "bot_run" }>;
@@ -483,7 +487,14 @@ function applySpaceOne(tr: SpaceTranscript, e: SpaceEvent): void {
       if (e.id && idx.userIds.has(e.id)) return;
       const id = e.id || sid();
       idx.userIds.add(id);
-      tr.items.push({ kind: "user", id, blocks: e.blocks, mentions: e.mentions, t });
+      tr.items.push({
+        kind: "user",
+        id,
+        blocks: e.blocks,
+        mentions: e.mentions,
+        t,
+        ...(e.seq !== undefined ? { seq: e.seq } : {}),
+      });
       return;
     }
     case "bot_run_start": {
@@ -500,6 +511,7 @@ function applySpaceOne(tr: SpaceTranscript, e: SpaceEvent): void {
         source: e.source,
         task: e.task,
         dispatchedBy: e.dispatchedBy,
+        ...(e.triggerMessageId ? { triggerMessageId: e.triggerMessageId } : {}),
         segments: [],
         startedAt: t,
         end: null,
@@ -582,9 +594,28 @@ function applySpaceOne(tr: SpaceTranscript, e: SpaceEvent): void {
       return;
     }
     case "notice": {
+      const cancelledMessageIds = e.cancelledMessageIds?.length ? [...e.cancelledMessageIds] : undefined;
+      const cancelledMessageSeqs = e.cancelledMessageSeqs?.length ? [...e.cancelledMessageSeqs] : undefined;
       const last = tr.items[tr.items.length - 1];
-      if (last?.kind === "notice" && last.text === e.text) return;
-      tr.items.push({ kind: "notice", id: sid(), level: e.level, text: e.text, t });
+      if (last?.kind === "notice" && last.text === e.text) {
+        if (!cancelledMessageIds && !cancelledMessageSeqs) return;
+        if (cancelledMessageIds) {
+          last.cancelledMessageIds = [...new Set([...(last.cancelledMessageIds ?? []), ...cancelledMessageIds])];
+        }
+        if (cancelledMessageSeqs) {
+          last.cancelledMessageSeqs = [...new Set([...(last.cancelledMessageSeqs ?? []), ...cancelledMessageSeqs])];
+        }
+        return;
+      }
+      tr.items.push({
+        kind: "notice",
+        id: sid(),
+        level: e.level,
+        text: e.text,
+        t,
+        ...(cancelledMessageIds ? { cancelledMessageIds } : {}),
+        ...(cancelledMessageSeqs ? { cancelledMessageSeqs } : {}),
+      });
       return;
     }
     case "bot_run_end": {

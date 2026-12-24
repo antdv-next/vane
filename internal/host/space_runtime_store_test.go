@@ -80,6 +80,8 @@ func TestSpaceRuntimePersistsAndRestoresAcrossRestart(t *testing.T) {
 				instruction:       "queued follow-up",
 				hop:               0,
 				chainID:           "chain-2",
+				triggerSeq:        17,
+				messageID:         "msg-q1",
 				expectedCancelGen: 2,
 			},
 		},
@@ -108,6 +110,16 @@ func TestSpaceRuntimePersistsAndRestoresAcrossRestart(t *testing.T) {
 	// Expect queued task for bot-a AND recovered handoff queued for bot-b!
 	if len(detail.QueuedTasks) != 2 {
 		t.Fatalf("expected 2 queued tasks (1 original + 1 recovered handoff), got %+v", detail.QueuedTasks)
+	}
+	var queuedUser *SpaceQueuedTask
+	for i := range detail.QueuedTasks {
+		if detail.QueuedTasks[i].RunID == "run-q1" {
+			queuedUser = &detail.QueuedTasks[i]
+			break
+		}
+	}
+	if queuedUser == nil || queuedUser.MessageID != "msg-q1" || queuedUser.TriggerSeq != 17 {
+		t.Fatalf("expected restored queued user task identity messageId=msg-q1 triggerSeq=17, got %+v", queuedUser)
 	}
 
 	h2.spaceMu.Lock()

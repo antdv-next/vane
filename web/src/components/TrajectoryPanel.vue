@@ -16,6 +16,7 @@ import {
   type ClaudeTrajectory,
 } from "../../../packages/claude-trajectory/src/index";
 import { api } from "../api";
+import { applyViewportScroll, nudgeWebKitPaint } from "../scrollJump";
 import { store } from "../store";
 import { trajectoryStats, type TrajectoryRecord } from "../trajectory";
 import type { ToolCall } from "../types";
@@ -613,6 +614,7 @@ function scrollToTail() {
   if (!el) return;
   following.value = true;
   el.scrollTop = el.scrollHeight;
+  nudgeWebKitPaint(el);
   scrollTop.value = el.scrollTop;
   if (el.clientHeight > 0) viewportH.value = el.clientHeight;
 }
@@ -621,7 +623,7 @@ function scrollToTop() {
   const el = scroller.value;
   if (!el) return;
   following.value = false;
-  el.scrollTo({ top: 0, behavior: "smooth" });
+  applyViewportScroll(el, 0, { smooth: true });
 }
 
 async function resetFollowing() {

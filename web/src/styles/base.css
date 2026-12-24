@@ -140,11 +140,11 @@ kbd,
   0%,
   100% {
     opacity: 1;
-    transform: scale(1);
+    scale: 1;
   }
   50% {
     opacity: 0.35;
-    transform: scale(0.8);
+    scale: 0.8;
   }
 }
 
@@ -293,8 +293,6 @@ kbd,
   overflow-x: auto;
   width: fit-content;
   background: var(--surface-2);
-  backdrop-filter: var(--glass-blur-sm);
-  -webkit-backdrop-filter: var(--glass-blur-sm);
 }
 .xc-md th,
 .xc-md td {
@@ -329,8 +327,6 @@ kbd,
   border-radius: 12px;
   padding: 12px 14px;
   overflow: auto;
-  backdrop-filter: var(--glass-blur-sm);
-  -webkit-backdrop-filter: var(--glass-blur-sm);
 }
 .xc-md pre:has(> .antd-code-highlighter) {
   margin: 0.45em 0 1em;
@@ -345,8 +341,6 @@ kbd,
   border-radius: 11px;
   overflow: hidden;
   background: var(--code-bg);
-  backdrop-filter: var(--glass-blur-sm);
-  -webkit-backdrop-filter: var(--glass-blur-sm);
   box-shadow: var(--shadow-card);
 }
 .xc-md .antd-code-highlighter.antd-code-highlighter .antd-code-highlighter-header {

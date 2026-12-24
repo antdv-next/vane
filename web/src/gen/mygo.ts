@@ -828,6 +828,9 @@ export interface SpaceIndexItem {
   status?: string;
   shard: SpaceShardRef;
   hasArtifacts?: boolean;
+  triggerMessageId?: string;
+  cancelledMessageIds?: string[];
+  cancelledMessageSeqs?: number[];
 }
 
 /** SpaceIndexPage is a bounded, ordered page of top-level item summaries. */
@@ -973,6 +976,8 @@ export interface SpaceQueuedTask {
   preview: string;
   dispatchedBy?: string;
   position: number;
+  messageId?: string;
+  triggerSeq?: number;
 }
 
 /** SpaceResourceClaim represents a file or task-level claim held by a Space worker. */

@@ -30,6 +30,7 @@ type persistedSpaceInvoke struct {
 	BatchID           string  `json:"batchId,omitempty"`
 	DispatchedBy      string  `json:"dispatchedBy,omitempty"`
 	TriggerSeq        int64   `json:"triggerSeq,omitempty"`
+	MessageID         string  `json:"messageId,omitempty"`
 	ExpectedCancelGen int     `json:"expectedCancelGen"`
 	Handoff           string  `json:"handoff,omitempty"`
 }
@@ -217,6 +218,7 @@ func (h *Host) snapshotSpaceRuntimeLocked(rt *spaceRuntime) SpaceRuntimeSnapshot
 					BatchID:           inv.batchID,
 					DispatchedBy:      inv.dispatchedBy,
 					TriggerSeq:        inv.triggerSeq,
+					MessageID:         inv.messageID,
 					ExpectedCancelGen: inv.expectedCancelGen,
 					Handoff:           inv.handoff,
 				})
@@ -457,6 +459,7 @@ func (h *Host) restoreSpaceRuntime(spaceID, sessionID string) {
 				batchID:           it.BatchID,
 				dispatchedBy:      it.DispatchedBy,
 				triggerSeq:        it.TriggerSeq,
+				messageID:         it.MessageID,
 				expectedCancelGen: it.ExpectedCancelGen,
 				handoff:           it.Handoff,
 			})

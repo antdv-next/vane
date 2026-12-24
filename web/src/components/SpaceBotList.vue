@@ -9,6 +9,7 @@ import { Modal, Segmented, Tooltip, message } from "antdv-next";
 import { computed, h, nextTick, provide, ref, watch } from "vue";
 import { stateForLiveStatus } from "../botAvatar";
 import { createSpaceMarkdownConfig } from "../markdown";
+import { applyViewportScroll, nudgeWebKitPaint } from "../scrollJump";
 import { effortTierOf, resolveModelLabel, resolveThoughtLabel } from "../modelOptions";
 import {
   LEADER_BOT_ID,
@@ -391,8 +392,7 @@ function scrollToInspectTurnStart(runId: string | number, smooth = true) {
   const maxTop = Math.max(0, vp.scrollHeight - vp.clientHeight);
   const targetTop = Math.min(maxTop, Math.max(0, vp.scrollTop + elRect.top - vpRect.top - 16));
   const atBottom = maxTop - targetTop <= 56;
-  const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-  const behavior: ScrollBehavior = smooth && !reducedMotion ? "smooth" : "auto";
+  const behavior = applyViewportScroll(vp, targetTop, { smooth, content });
 
   if (!atBottom) {
     inspectJumpLockUntil = performance.now() + (behavior === "smooth" ? 400 : 100);
@@ -401,16 +401,17 @@ function scrollToInspectTurnStart(runId: string | number, smooth = true) {
   } else {
     inspectJumpLockUntil = 0;
   }
-
-  vp.scrollTo({ top: targetTop, behavior });
 }
 
+let inspectJumpSeq = 0;
+
 function onInspectRailItemSelect(id: string | number) {
-  // Run after MessageScroller's synchronous handleRailItemClick so we always land at the turn start.
+  const seq = ++inspectJumpSeq;
   void ensureInspectTurnRendered(id)
     .then(() => nextTick())
     .then(() => {
-      scrollToInspectTurnStart(id, true);
+      if (seq !== inspectJumpSeq) return;
+      scrollToInspectTurnStart(id, false);
     });
 }
 
@@ -419,9 +420,13 @@ function openInspect(m: SpaceMemberLive) {
   inspectBotId.value = spaceActorId(m);
   inspectRenderLimit.value = INSPECT_INITIAL_TURNS;
   inspectJumpLockUntil = 0;
+  inspectJumpSeq++;
   inspectFollowing.value = true;
   void nextTick(() => {
     inspectScroller.value?.scrollToEnd({ behavior: "auto" });
+    if (inspectScroller.value?.viewportElement) {
+      nudgeWebKitPaint(inspectScroller.value.viewportElement, inspectScroller.value.contentElement);
+    }
     updateInspectScrollable();
   });
 }
@@ -461,9 +466,13 @@ watch(
     if (!id || id === prev) return;
     inspectRenderLimit.value = INSPECT_INITIAL_TURNS;
     inspectJumpLockUntil = 0;
+    inspectJumpSeq++;
     inspectFollowing.value = true;
     void nextTick(() => {
       inspectScroller.value?.scrollToEnd({ behavior: "auto" });
+      if (inspectScroller.value?.viewportElement) {
+        nudgeWebKitPaint(inspectScroller.value.viewportElement, inspectScroller.value.contentElement);
+      }
       updateInspectScrollable();
     });
   },
@@ -1473,6 +1482,7 @@ async function onStopAll() {
           ref="inspectScroller"
           :key="`${space.id}:${sessionId}:${inspectBotId ?? spaceActorId(inspectDisplay)}`"
           :follow="inspectFollowing"
+          :smooth="false"
           class="flex-1 min-h-0"
           :busy="inspectStreaming"
           :navigation="inspectScrollerItems.length > 1 ? 'rail' : undefined"
@@ -1511,7 +1521,7 @@ async function onStopAll() {
                 class="flex flex-col gap-2"
               >
                 <!-- Right-Aligned Trigger / Task Prompt Bubble -->
-                <div v-if="turn.promptText" class="mine animate-xc-bubble-in">
+                <div v-if="turn.promptText" class="mine">
                   <Bubble
                     placement="end"
                     variant="filled"
@@ -1553,7 +1563,7 @@ async function onStopAll() {
                 </div>
 
                 <!-- Left-Aligned Bot Full Detailed Response Bubble (Reasoning + Tools + Output) -->
-                <div class="group/msg min-w-0 animate-xc-bubble-in">
+                <div class="group/msg min-w-0">
                   <Bubble
                     placement="start"
                     variant="borderless"

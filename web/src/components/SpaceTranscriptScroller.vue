@@ -25,7 +25,8 @@ function storeCachedHeights(key: string | undefined, width: number, heights: Rec
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { clampVirtualScrollTop, virtualRows } from "../spaceVirtual";
+import { applyViewportScroll, nudgeWebKitPaint, resolveJumpBehavior } from "../scrollJump";
+import { clampVirtualScrollTop, virtualItemScrollTop, virtualRows } from "../spaceVirtual";
 
 const props = withDefaults(defineProps<{
   itemIds: string[];
@@ -61,8 +62,28 @@ let adjusting = false;
 let unmounted = false;
 let pendingEndScroll = false;
 let scrollRaf = 0;
+let jumpGen = 0;
+let activeJumpId: string | null = null;
+let jumpClearTimer: ReturnType<typeof setTimeout> | null = null;
 let lastEmittedVisible: string[] = [];
 let anchor: { id: string; offset: number } | null = null;
+
+function clearActiveJump() {
+  if (jumpClearTimer !== null) {
+    clearTimeout(jumpClearTimer);
+    jumpClearTimer = null;
+  }
+  activeJumpId = null;
+}
+
+function markActiveJump(id: string) {
+  clearActiveJump();
+  activeJumpId = id;
+  jumpClearTimer = setTimeout(() => {
+    activeJumpId = null;
+    jumpClearTimer = null;
+  }, 500);
+}
 
 const idToIndex = computed(() => {
   const map = new Map<string, number>();
@@ -75,7 +96,6 @@ const totalHeight = computed(() => heightsForIds.value.reduce((sum, h) => sum + 
 if (props.follow) scrollTop.value = Math.max(0, totalHeight.value - Math.max(1, viewportHeight.value));
 const effectiveScrollTop = computed(() => clampVirtualScrollTop(totalHeight.value, viewportHeight.value, scrollTop.value));
 const layout = computed(() => virtualRows(props.itemIds, heightsForIds.value, effectiveScrollTop.value, viewportHeight.value, props.overscan));
-const rowHeight = (id: string, index: number) => heights.value[id] || props.estimates[index] || 160;
 watch(
   () => layout.value.rows,
   (rows) => {
@@ -95,8 +115,8 @@ function atBottom(): boolean {
   return Boolean(vp && vp.scrollHeight - vp.scrollTop - vp.clientHeight < 56);
 }
 
-function syncMountedHeights(anchor = false) {
-  if (nodes.size === 0) return;
+function syncMountedHeights(anchor = false): boolean {
+  if (nodes.size === 0) return false;
   const vp = viewport.value;
   const indexMap = idToIndex.value;
   const curScrollTop = effectiveScrollTop.value;
@@ -106,7 +126,7 @@ function syncMountedHeights(anchor = false) {
   for (const [id, node] of nodes) {
     if (!node.isConnected) continue;
     const height = node.getBoundingClientRect().height;
-    if (height <= 0) continue;
+    if (!Number.isFinite(height) || height <= 0) continue;
     const idx = indexMap.get(id);
     const previous = heights.value[id] ?? (idx !== undefined ? props.estimates[idx] : undefined) ?? 160;
     if (Math.abs(height - previous) < 1) continue;
@@ -114,13 +134,28 @@ function syncMountedHeights(anchor = false) {
     nextHeights[id] = height;
     if (oldOffsets && (oldOffsets.get(id) ?? Infinity) < curScrollTop) deltaAbove += height - previous;
   }
-  if (!nextHeights) return;
+  if (!nextHeights) return false;
   heights.value = nextHeights;
-  if (anchor && vp && deltaAbove && !props.follow) {
+  if (anchor && vp && deltaAbove && !props.follow && !activeJumpId && !(deltaAbove < 0 && atBottom())) {
     adjusting = true;
     vp.scrollTop += deltaAbove;
     adjusting = false;
   }
+  return true;
+}
+
+function verifyWindowCoversViewport() {
+  if (unmounted || props.itemIds.length === 0) return;
+  const vp = viewport.value;
+  if (!vp || vp.clientHeight <= 0) return;
+  const vpRect = vp.getBoundingClientRect();
+  for (const node of nodes.values()) {
+    if (!node.isConnected) continue;
+    const rect = node.getBoundingClientRect();
+    if (rect.bottom > vpRect.top && rect.top < vpRect.bottom) return;
+  }
+  syncMountedHeights(false);
+  scrollTop.value = clampVirtualScrollTop(totalHeight.value, viewportHeight.value, vp.scrollTop);
 }
 
 function flushScroll() {
@@ -132,9 +167,10 @@ function flushScroll() {
     scrollRaf = requestAnimationFrame(flushScroll);
     return;
   }
-  syncMountedHeights(true);
+  const shouldAnchor = !activeJumpId && Math.abs(vp.scrollTop - effectiveScrollTop.value) <= viewportHeight.value;
+  syncMountedHeights(shouldAnchor);
   scrollTop.value = clampVirtualScrollTop(totalHeight.value, viewportHeight.value, vp.scrollTop);
-  emit("update:follow", atBottom());
+  if (!activeJumpId) emit("update:follow", atBottom());
   emit("scroll", vp);
   if (vp.scrollTop < 500) emit("load-older");
 }
@@ -157,7 +193,7 @@ function scheduleScrollToEnd(behavior: ScrollBehavior = "auto") {
   pendingEndScroll = true;
   void nextTick(() => {
     pendingEndScroll = false;
-    if (unmounted) return;
+    if (unmounted || activeJumpId !== null) return;
     scrollToEnd(behavior);
   });
 }
@@ -165,6 +201,8 @@ function scheduleScrollToEnd(behavior: ScrollBehavior = "auto") {
 function setNode(id: string, el: unknown) {
   const node = el as HTMLElement | null;
   if (node) {
+    const previous = nodes.get(id);
+    if (previous && previous !== node) observer?.unobserve(previous);
     nodes.set(id, node);
     observer?.observe(node);
   } else {
@@ -197,9 +235,12 @@ function onResize(entries: ResizeObserverEntry[]) {
       if (nextWidth > 0) cachedWidth = nextWidth;
       continue;
     }
-    const id = (entry.target as HTMLElement).dataset.virtualId;
+    const targetEl = entry.target as HTMLElement;
+    if (!targetEl.isConnected) continue;
+    const id = targetEl.dataset.virtualId;
     if (!id) continue;
     const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+    if (!Number.isFinite(height) || height <= 0) continue;
     const idx = indexMap.get(id);
     const previous = (nextHeights ?? heights.value)[id] || (idx !== undefined ? props.estimates[idx] : undefined) || 160;
     if (Math.abs(height - previous) < 1) continue;
@@ -223,7 +264,33 @@ function onResize(entries: ResizeObserverEntry[]) {
     scheduleScrollToEnd("auto");
     return;
   }
-  if (deltaAbove) {
+  if (activeJumpId) {
+    const targetId = activeJumpId;
+    const gen = jumpGen;
+    void nextTick(() => {
+      if (unmounted || gen !== jumpGen || activeJumpId !== targetId) return;
+      const curVp = viewport.value;
+      if (!curVp) return;
+      const node = nodes.get(targetId);
+      if (node?.isConnected) {
+        const maxTop = Math.max(0, curVp.scrollHeight - curVp.clientHeight);
+        const rawTarget = curVp.scrollTop + node.getBoundingClientRect().top - curVp.getBoundingClientRect().top - 16;
+        const targetTop = Math.round(Math.min(maxTop, Math.max(0, rawTarget)));
+        if (Math.abs(targetTop - curVp.scrollTop) > 1) {
+          adjusting = true;
+          curVp.scrollTop = targetTop;
+          nudgeWebKitPaint(curVp, content.value);
+          requestAnimationFrame(() => {
+            if (gen === jumpGen) adjusting = false;
+          });
+        }
+      }
+      scrollTop.value = clampVirtualScrollTop(totalHeight.value, viewportHeight.value, curVp.scrollTop);
+      verifyWindowCoversViewport();
+    });
+    return;
+  }
+  if (deltaAbove && !(deltaAbove < 0 && atBottom())) {
     adjusting = true;
     vp.scrollTop += deltaAbove;
     adjusting = false;
@@ -294,65 +361,128 @@ function restoreAnchor() {
 function scrollToEnd(behavior: ScrollBehavior = "auto") {
   const vp = viewport.value;
   if (!vp) return;
+  const gen = ++jumpGen;
+  clearActiveJump();
   if (vp.clientHeight > 0) viewportHeight.value = vp.clientHeight;
-  syncMountedHeights();
+  syncMountedHeights(false);
+  const resolved = resolveJumpBehavior(behavior === "smooth");
   const targetVirtualTop = Math.max(0, totalHeight.value - Math.max(1, viewportHeight.value));
   scrollTop.value = targetVirtualTop;
   adjusting = true;
-  if (behavior === "auto") {
-    vp.scrollTop = vp.scrollHeight;
+  if (resolved === "auto") {
+    vp.scrollTop = Math.round(vp.scrollHeight);
   } else {
-    vp.scrollTo({ top: vp.scrollHeight, behavior });
+    vp.scrollTo({ top: Math.round(vp.scrollHeight), behavior: "smooth" });
   }
   void nextTick(() => {
-    if (unmounted) return;
+    if (unmounted || gen !== jumpGen) return;
     const curVp = viewport.value;
     if (curVp) {
-      if (behavior === "auto") curVp.scrollTop = curVp.scrollHeight;
+      if (resolved === "auto") {
+        curVp.scrollTop = Math.round(curVp.scrollHeight);
+        nudgeWebKitPaint(curVp, content.value);
+      }
       scrollTop.value = clampVirtualScrollTop(totalHeight.value, viewportHeight.value, curVp.scrollTop);
+      verifyWindowCoversViewport();
     }
     requestAnimationFrame(() => {
-      adjusting = false;
+      if (gen === jumpGen) adjusting = false;
     });
   });
   emit("update:follow", true);
 }
 
-function scrollToItemStart(id: string, smooth = true, attempt = 0) {
+async function scrollToItemStart(id: string, smooth = true) {
   const vp = viewport.value;
   if (!vp) return;
-  if (attempt === 0) syncMountedHeights();
   const index = props.itemIds.indexOf(id);
   if (index < 0) return;
-  const maxTop = Math.max(0, vp.scrollHeight - vp.clientHeight);
+  if (vp.clientHeight > 0) viewportHeight.value = vp.clientHeight;
+  pendingEndScroll = false;
+  const gen = ++jumpGen;
+  markActiveJump(id);
+
   const existingNode = nodes.get(id);
-  if (existingNode) {
-    const targetTop = Math.min(
-      maxTop,
-      Math.max(0, vp.scrollTop + existingNode.getBoundingClientRect().top - vp.getBoundingClientRect().top - 16),
+  if (existingNode?.isConnected && resolveJumpBehavior(smooth) === "smooth") {
+    const maxTop = Math.max(0, vp.scrollHeight - vp.clientHeight);
+    const targetTop = Math.round(
+      Math.min(
+        maxTop,
+        Math.max(0, vp.scrollTop + existingNode.getBoundingClientRect().top - vp.getBoundingClientRect().top - 16),
+      ),
     );
-    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-    vp.scrollTo({ top: targetTop, behavior: smooth && !reduced ? "smooth" : "auto" });
-    if (maxTop - targetTop > 56) emit("update:follow", false);
-    return;
+    if (Math.abs(targetTop - vp.scrollTop) <= viewportHeight.value) {
+      applyViewportScroll(vp, targetTop, { smooth: true, content: content.value });
+      emit("update:follow", maxTop - targetTop <= 56);
+      return;
+    }
   }
-  const offsets = virtualRows(props.itemIds, heightsForIds.value, scrollTop.value, viewportHeight.value, props.overscan);
-  let top = 0;
-  for (let i = 0; i < index; i++) {
-    top += rowHeight(props.itemIds[i], i);
+
+  adjusting = true;
+  try {
+    for (let pass = 0; pass < 3; pass++) {
+      if (unmounted || gen !== jumpGen) return;
+      const curVp = viewport.value;
+      if (!curVp) return;
+      syncMountedHeights(false);
+      const idx = props.itemIds.indexOf(id);
+      if (idx < 0) return;
+      const virtualTarget = virtualItemScrollTop(heightsForIds.value, idx, viewportHeight.value, 16);
+      scrollTop.value = virtualTarget;
+      await nextTick();
+      if (unmounted || gen !== jumpGen) return;
+
+      const heightsChanged = syncMountedHeights(false);
+      if (heightsChanged) {
+        await nextTick();
+        if (unmounted || gen !== jumpGen) return;
+      }
+
+      const node = nodes.get(id);
+      if (node?.isConnected) {
+        const maxTop = Math.max(0, curVp.scrollHeight - curVp.clientHeight);
+        const rawTarget = curVp.scrollTop + node.getBoundingClientRect().top - curVp.getBoundingClientRect().top - 16;
+        const targetTop = Math.round(Math.min(maxTop, Math.max(0, rawTarget)));
+        curVp.scrollTop = targetTop;
+        scrollTop.value = clampVirtualScrollTop(totalHeight.value, viewportHeight.value, curVp.scrollTop);
+        await nextTick();
+        if (unmounted || gen !== jumpGen) return;
+
+        // Re-check after DOM patch in case spacers shifted when scrollTop.value updated.
+        const postNode = nodes.get(id);
+        if (postNode?.isConnected) {
+          const postMaxTop = Math.max(0, curVp.scrollHeight - curVp.clientHeight);
+          const postDelta = postNode.getBoundingClientRect().top - curVp.getBoundingClientRect().top - 16;
+          const postTarget = Math.round(Math.min(postMaxTop, Math.max(0, curVp.scrollTop + postDelta)));
+          if (Math.abs(postTarget - curVp.scrollTop) > 2) {
+            curVp.scrollTop = postTarget;
+            scrollTop.value = clampVirtualScrollTop(totalHeight.value, viewportHeight.value, curVp.scrollTop);
+            await nextTick();
+            if (unmounted || gen !== jumpGen) return;
+          }
+          break;
+        }
+      }
+    }
+
+    if (unmounted || gen !== jumpGen) return;
+    const finalVp = viewport.value;
+    if (finalVp) {
+      scrollTop.value = clampVirtualScrollTop(totalHeight.value, viewportHeight.value, finalVp.scrollTop);
+      await nextTick();
+      if (unmounted || gen !== jumpGen) return;
+      verifyWindowCoversViewport();
+      nudgeWebKitPaint(finalVp, content.value);
+      emit("update:follow", atBottom());
+      emit("scroll", finalVp);
+    }
+  } finally {
+    if (gen === jumpGen) {
+      requestAnimationFrame(() => {
+        if (gen === jumpGen) adjusting = false;
+      });
+    }
   }
-  const targetTop = Math.max(0, top - 16);
-  const clampedTarget = Math.min(maxTop, targetTop);
-  const farAway = clampedTarget < scrollTop.value - viewportHeight.value || clampedTarget > scrollTop.value + viewportHeight.value;
-  if (farAway && attempt < 2) {
-    vp.scrollTo({ top: clampedTarget, behavior: "auto" });
-    scrollTop.value = vp.scrollTop;
-    void nextTick(() => scrollToItemStart(id, smooth, attempt + 1));
-    return;
-  }
-  const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-  vp.scrollTo({ top: clampedTarget, behavior: smooth && !reduced ? "smooth" : "auto" });
-  if (offsets.total - top > vp.clientHeight + 56) emit("update:follow", false);
 }
 
 onMounted(() => {
@@ -373,6 +503,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   unmounted = true;
+  clearActiveJump();
   storeCachedHeights(props.cacheKey, cachedWidth, heights.value);
   if (scrollRaf) {
     cancelAnimationFrame(scrollRaf);
@@ -391,10 +522,13 @@ defineExpose({ viewportElement: viewport, contentElement: content, scrollToEnd, 
     :class="{ 'is-rail-visible': props.railVisible }"
     data-space-viewport
     @scroll.passive="onScroll"
+    @wheel.passive="clearActiveJump"
+    @touchstart.passive="clearActiveJump"
+    @pointerdown.passive="clearActiveJump"
   >
     <div ref="content" class="max-w-[960px] mx-auto w-full px-3 pt-3 pb-4 min-h-full flex flex-col">
       <slot name="before" />
-      <div :style="{ height: `${layout.top}px` }" class="flex-none" aria-hidden="true" />
+      <div :style="{ height: `${Math.round(layout.top)}px` }" class="flex-none" aria-hidden="true" />
       <div
         v-for="row in layout.rows"
         :key="String(row.item)"
@@ -404,13 +538,17 @@ defineExpose({ viewportElement: viewport, contentElement: content, scrollToEnd, 
       >
         <slot :item="row.item" :index="row.index" />
       </div>
-      <div :style="{ height: `${layout.bottom}px` }" class="flex-none" aria-hidden="true" />
+      <div :style="{ height: `${Math.round(layout.bottom)}px` }" class="flex-none" aria-hidden="true" />
       <slot name="after" />
     </div>
   </div>
 </template>
 
 <style scoped>
+.xc-space-viewport {
+  overflow-anchor: none;
+  isolation: isolate;
+}
 @media (min-width: 768px) {
   .xc-space-viewport.is-rail-visible {
     scrollbar-width: none;

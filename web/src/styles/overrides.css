@@ -139,6 +139,9 @@
 /* Reserve scrollbar & rail space on MessageScroller viewport so expanding/collapsing never shifts layout.
    WebKit/WKWebView ignores scrollbar-gutter:stable when ::-webkit-scrollbar is customized, so force overflow-y:scroll
    (track & thumb stay transparent until hover via base.css) and lock rail padding when rail is enabled. */
+.ant-message-scroller .ant-message-scroller-viewport {
+  isolation: isolate;
+}
 .ant-message-scroller:not(.ant-message-scroller-rail-enabled) .ant-message-scroller-viewport {
   overflow-y: scroll !important;
   scrollbar-gutter: stable;
@@ -437,8 +440,6 @@
 }
 .xc-user-bubble .antd-bubble-content {
   background: var(--user-bubble) !important;
-  backdrop-filter: var(--glass-blur-sm);
-  -webkit-backdrop-filter: var(--glass-blur-sm);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-card);
   color: var(--text);

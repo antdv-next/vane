@@ -3276,7 +3276,7 @@ watch(
                       :key="s.id"
                       role="button"
                       tabindex="0"
-                      class="group/ss ss-row has-actions relative w-full border-0 pl-3 pr-2 h-[26px] rounded-[8px] flex items-center gap-1.5 text-left cursor-pointer transition-[color,background-color,border-color,opacity] duration-130 opacity-75 hover:opacity-100"
+                      class="group/ss ss-row has-actions relative w-full border-0 pl-[14px] pr-2 h-[26px] rounded-[8px] flex items-center gap-1.5 text-left cursor-pointer transition-[color,background-color,border-color,opacity] duration-130 opacity-75 hover:opacity-100"
                       :class="
                         store.activeSpaceId === sp.id && store.activeSpaceSessionId === s.id
                           ? 'bg-surface text-ink shadow-card border border-solid border-line opacity-100'
@@ -3287,7 +3287,7 @@ watch(
                     >
                       <span
                         v-if="spaceSessionStatusDot(s)"
-                        class="absolute left-[3px] top-1/2 -translate-y-1/2 w-[6px] h-[6px] rounded-full pointer-events-none"
+                        class="absolute left-[4px] inset-y-0 my-auto w-[6px] h-[6px] rounded-full pointer-events-none"
                         :class="spaceSessionStatusDot(s)?.dot"
                         :title="spaceSessionStatusDot(s)?.label"
                       />
@@ -3350,7 +3350,7 @@ watch(
                       :key="s.id"
                       role="button"
                       tabindex="0"
-                      class="group/ss ss-row has-actions relative w-full border-0 pl-3 pr-2 h-[26px] rounded-[8px] flex items-center gap-1.5 text-left cursor-pointer transition-colors duration-130"
+                      class="group/ss ss-row has-actions relative w-full border-0 pl-[14px] pr-2 h-[26px] rounded-[8px] flex items-center gap-1.5 text-left cursor-pointer transition-colors duration-130"
                       :class="
                         store.activeSpaceId === sp.id && store.activeSpaceSessionId === s.id
                           ? 'bg-surface text-ink shadow-card border border-solid border-line'
@@ -3361,7 +3361,7 @@ watch(
                     >
                       <span
                         v-if="spaceSessionStatusDot(s)"
-                        class="absolute left-[3px] top-[50%_-_3px] -translate-y-1/2 w-[6px] h-[6px] rounded-full pointer-events-none"
+                        class="absolute left-[4px] inset-y-0 my-auto w-[6px] h-[6px] rounded-full pointer-events-none"
                         :class="spaceSessionStatusDot(s)?.dot"
                         :title="spaceSessionStatusDot(s)?.label"
                       />

@@ -1,4 +1,4 @@
-import type { SpaceQueuedTask } from "./types";
+import type { SpaceIndexItem, SpaceQueuedTask } from "./types";
 
 /**
  * User-initiated queued sends belong in the Sender deck above the input box.
@@ -41,4 +41,76 @@ export function spaceQueuePreviewText(task: Pick<SpaceQueuedTask, "source" | "pr
     return "整理协作空间长期记忆";
   }
   return raw || "排队中的协作任务";
+}
+
+type QueuedTaskIdentity = Pick<SpaceQueuedTask, "source"> &
+  Partial<Pick<SpaceQueuedTask, "messageId" | "triggerSeq">>;
+
+type MessageMetadataSummary = Partial<
+  Pick<SpaceIndexItem, "triggerMessageId" | "cancelledMessageIds" | "cancelledMessageSeqs">
+>;
+
+export interface SpaceMessageVisibility {
+  queuedIds: Set<string>;
+  queuedSeqs: Set<number>;
+  startedIds: Set<string>;
+  cancelledIds: Set<string>;
+  cancelledSeqs: Set<number>;
+}
+
+/**
+ * A user bubble is normally emitted before the host knows whether a target is
+ * busy. Keep it out of the transcript while it only exists in the Sender queue
+ * (or was cancelled before running); once any target starts the same message it
+ * becomes visible, which matters when one message fans out to several actors.
+ */
+export function spaceMessageVisibility(input: {
+  queuedTasks: QueuedTaskIdentity[];
+  summaries: MessageMetadataSummary[];
+  startedMessageIds?: Iterable<string>;
+  cancelledMessageIds?: Iterable<string>;
+  cancelledMessageSeqs?: Iterable<number>;
+}): SpaceMessageVisibility {
+  const visibility: SpaceMessageVisibility = {
+    queuedIds: new Set(),
+    queuedSeqs: new Set(),
+    startedIds: new Set(),
+    cancelledIds: new Set(),
+    cancelledSeqs: new Set(),
+  };
+  for (const task of input.queuedTasks) {
+    if (!isUserQueuedTask(task)) continue;
+    if (task.messageId) visibility.queuedIds.add(task.messageId);
+    if (task.triggerSeq && task.triggerSeq > 0) visibility.queuedSeqs.add(task.triggerSeq);
+  }
+  for (const summary of input.summaries) {
+    if (summary.triggerMessageId) visibility.startedIds.add(summary.triggerMessageId);
+    for (const id of summary.cancelledMessageIds ?? []) {
+      if (id) visibility.cancelledIds.add(id);
+    }
+    for (const seq of summary.cancelledMessageSeqs ?? []) {
+      if (seq > 0) visibility.cancelledSeqs.add(seq);
+    }
+  }
+  for (const id of input.startedMessageIds ?? []) {
+    if (id) visibility.startedIds.add(id);
+  }
+  for (const id of input.cancelledMessageIds ?? []) {
+    if (id) visibility.cancelledIds.add(id);
+  }
+  for (const seq of input.cancelledMessageSeqs ?? []) {
+    if (seq > 0) visibility.cancelledSeqs.add(seq);
+  }
+  return visibility;
+}
+
+export function isSpaceUserMessageHidden(
+  summary: { kind: string; itemId: string; seqStart?: number },
+  visibility: SpaceMessageVisibility,
+): boolean {
+  if (summary.kind !== "user") return false;
+  if (visibility.startedIds.has(summary.itemId)) return false;
+  if (visibility.queuedIds.has(summary.itemId) || visibility.cancelledIds.has(summary.itemId)) return true;
+  const seq = summary.seqStart ?? 0;
+  return seq > 0 && (visibility.queuedSeqs.has(seq) || visibility.cancelledSeqs.has(seq));
 }

@@ -199,6 +199,44 @@ describe("space transcript sharding", () => {
     expect(session.state.latestSeq).toBe(2);
   });
 
+  it("does not let a loaded shard cursor jump over a pushed new item", async () => {
+    const runSummary: SpaceIndexItem = { ...item("run-1", 10), seqStart: 10, seqEnd: 19, status: "running" };
+    const initial = detail(runSummary, [], 19);
+    const { session, host } = harness(initial, {
+      "run-1": { item: runSummary, events: [start(10), delta(11, "working")] },
+    });
+    await session.open(initial);
+    await session.ensureItem("run-1");
+
+    const userSummary = item("user-new", 20);
+    const userEvent: SpaceEvent = {
+      type: "user_message", id: userSummary.itemId, eventId: userSummary.itemId, seq: 20, t: 20_000,
+      blocks: [{ type: "text", text: "new" }],
+    };
+    const runShard: SpaceShard = {
+      item: { ...runSummary, seqEnd: 21 },
+      events: [start(10), delta(11, "working"), delta(21, " more")],
+    };
+    const userShard: SpaceShard = { item: userSummary, events: [userEvent] };
+    host.resumeSpaceStream.mockClear();
+    host.resumeSpaceStream.mockImplementation(async (_s, _ss, afterSeq): Promise<SpaceResumeResult> => {
+      const shards = [runShard, userShard].filter((shard) => shard.item.seqEnd > afterSeq);
+      return {
+        latestSeq: 21,
+        items: shards.map((shard) => shard.item),
+        shards,
+        nextAfterSeq: 21,
+        complete: true,
+      };
+    });
+
+    session.push([userEvent, delta(21, " more")]);
+    session.flush();
+    await vi.waitFor(() => expect(session.state.items.map((i) => i.id)).toContain("user-new"));
+    expect(host.resumeSpaceStream).toHaveBeenCalledWith("space", "session", 19);
+    expect(session.state.latestSeq).toBe(21);
+  });
+
   it("does not let an older resume snapshot erase newer pushed deltas", async () => {
     const summary = item("run-1", 1);
     const initial = detail(summary, [], 2);
@@ -581,5 +619,98 @@ describe("parallel instances of one member", () => {
     );
     expect(run.kind === "bot_run" && spaceActorId(run)).toBe("worker~2");
     expect(spaceActorId(main)).toBe("worker");
+  });
+});
+
+describe("space transcript queued message metadata", () => {
+  it("keeps triggerMessageId on bot runs and merges cancellation metadata on duplicate notices", () => {
+    const tr = emptySpaceTranscript();
+    applySpace(tr, [
+      {
+        type: "bot_run_start", eventId: "start-1", seq: 1, runId: "run-1", botId: "worker", botName: "Worker",
+        triggerMessageId: "msg-1", t: 1000,
+      },
+      {
+        type: "notice", eventId: "notice-1", seq: 2, level: "info", text: "已取消排队任务",
+        cancelledMessageIds: ["msg-2"], cancelledMessageSeqs: [12], t: 2000,
+      },
+      {
+        type: "notice", eventId: "notice-2", seq: 3, level: "info", text: "已取消排队任务",
+        cancelledMessageIds: ["msg-3"], cancelledMessageSeqs: [13], t: 3000,
+      },
+    ]);
+    const run = tr.items.find((it) => it.kind === "bot_run");
+    expect(run?.kind === "bot_run" && run.triggerMessageId).toBe("msg-1");
+    const notices = tr.items.filter((it) => it.kind === "notice");
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({
+      text: "已取消排队任务",
+      cancelledMessageIds: ["msg-2", "msg-3"],
+      cancelledMessageSeqs: [12, 13],
+    });
+  });
+
+  it("remembers live start and cancellation metadata before summaries arrive", async () => {
+    const summary = item("run-1", 1);
+    const initial = detail(summary, [], 1);
+    const { session } = harness(initial);
+    await session.open(initial);
+    const user = item("user-new", 2);
+    const userEvent: SpaceEvent = {
+      type: "user_message", id: user.itemId, eventId: user.itemId, seq: 2, t: 2000,
+      blocks: [{ type: "text", text: "queued" }],
+    };
+    const notice: SpaceEvent = {
+      type: "notice", eventId: "notice-2", seq: 3, level: "info", text: "已取消",
+      cancelledMessageIds: ["user-cancelled"], cancelledMessageSeqs: [4], t: 3000,
+    };
+    const runStart: SpaceEvent = {
+      type: "bot_run_start", eventId: "start-2", seq: 4, runId: "run-2", botId: "worker", botName: "Worker",
+      triggerMessageId: "user-new", t: 4000,
+    };
+    session.push([userEvent, notice, runStart]);
+    session.flush();
+    expect(session.state.liveStartedMessageIds).toEqual(["user-new"]);
+    expect(session.state.liveCancelledMessageIds).toEqual(["user-cancelled"]);
+    expect(session.state.liveCancelledMessageSeqs).toEqual([4]);
+
+    await session.open(initial, false);
+    expect(session.state.liveStartedMessageIds).toEqual([]);
+    expect(session.state.liveCancelledMessageIds).toEqual([]);
+    expect(session.state.liveCancelledMessageSeqs).toEqual([]);
+  });
+
+  it("preserves and merges queued message metadata across partial summary updates", async () => {
+    const rich: SpaceIndexItem = {
+      ...item("notice-1", 1),
+      kind: "notice",
+      triggerMessageId: "msg-1",
+      cancelledMessageIds: ["msg-2"],
+      cancelledMessageSeqs: [10],
+    };
+    const initial = detail(rich, [], 1);
+    const { session, host } = harness(initial);
+    await session.open(initial, false);
+
+    const partial: SpaceIndexItem = {
+      ...item("notice-1", 1),
+      kind: "notice",
+      cancelledMessageIds: ["msg-3"],
+      cancelledMessageSeqs: [11],
+    };
+    host.resumeSpaceStream.mockResolvedValueOnce({
+      latestSeq: 2,
+      items: [partial],
+      shards: [],
+      nextAfterSeq: 2,
+      complete: true,
+    });
+    await session.resume();
+
+    expect(session.state.index[0]).toMatchObject({
+      triggerMessageId: "msg-1",
+      cancelledMessageIds: ["msg-2", "msg-3"],
+      cancelledMessageSeqs: [10, 11],
+    });
   });
 });

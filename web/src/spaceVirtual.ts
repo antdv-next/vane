@@ -40,6 +40,25 @@ export function virtualRows<T>(
   return { rows, top: offsets[first] ?? 0, bottom: total - (offsets[end] ?? total), total };
 }
 
+/** Computes the clamped virtual scrollTop for placing item `index` near the top of the viewport. */
+export function virtualItemScrollTop(
+  heights: number[],
+  index: number,
+  viewportHeight: number,
+  topPadding = 16,
+): number {
+  if (index <= 0 || heights.length === 0) return 0;
+  let top = 0;
+  let total = 0;
+  const clampedIndex = Math.min(index, heights.length - 1);
+  for (let i = 0; i < heights.length; i++) {
+    const h = Math.max(1, heights[i] || 1);
+    if (i < clampedIndex) top += h;
+    total += h;
+  }
+  return clampVirtualScrollTop(total, viewportHeight, Math.max(0, top - topPadding));
+}
+
 export function spaceIndexForItems(items: SpaceIndexItem[]): string[] {
   return [...items].sort(compareSpaceItems).map((item) => item.itemId);
 }

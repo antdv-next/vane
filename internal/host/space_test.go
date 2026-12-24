@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -2313,7 +2314,7 @@ func TestSpaceCancelForceStopAndConnectingCleanup(t *testing.T) {
 			startedAt: now() - 2000,
 			cancelGen: rt.cancelGen,
 		},
-		queue: []*spaceInvoke{{runID: "run-q1", botID: "bot-lead", instruction: "排队任务"}},
+		queue: []*spaceInvoke{{runID: "run-q1", botID: "bot-lead", source: "mention", instruction: "排队任务", triggerSeq: 77, messageID: "msg-queued"}},
 	}
 	rt.sessions["bot-fe"] = &spaceMemberSession{
 		botID:         "bot-fe",
@@ -2350,13 +2351,24 @@ func TestSpaceCancelForceStopAndConnectingCleanup(t *testing.T) {
 		t.Fatalf("expected pending dispatches cleared, got %+v", detail.PendingDispatches)
 	}
 	foundCancelledEnd := false
+	foundQueuedCancelMeta := false
 	for _, ev := range spaceTestTranscript(t, api, detail) {
 		if ev["type"] == "bot_run_end" && ev["runId"] == "run-stuck" && ev["stopReason"] == "cancelled" {
 			foundCancelledEnd = true
 		}
+		if ev["type"] == "notice" {
+			ids := spaceStringSlice(ev, "cancelledMessageIds")
+			seqs := spaceInt64Slice(ev, "cancelledMessageSeqs")
+			if len(ids) == 1 && ids[0] == "msg-queued" && len(seqs) == 1 && seqs[0] == 77 {
+				foundQueuedCancelMeta = true
+			}
+		}
 	}
 	if !foundCancelledEnd {
 		t.Fatal("expected forced-stop bot_run_end with stopReason=cancelled for run-stuck")
+	}
+	if !foundQueuedCancelMeta {
+		t.Fatal("expected cancel session notice to record cancelled queued message metadata")
 	}
 }
 
@@ -2476,6 +2488,229 @@ func TestSpaceDispatchApprovalGate(t *testing.T) {
 	}
 	if !foundDispatchEvent {
 		t.Fatal("expected space_dispatch event containing only the approved entry run-w1")
+	}
+}
+
+func TestSpaceQueuedMessageIdentityAndCancellationMetadata(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	sp, err := api.CreateSpace(SpaceInput{
+		Name:         "排队渲染测试",
+		LeaderMode:   "bot",
+		LeadBotID:    "bot-lead",
+		MemberBotIDs: []string{"bot-lead"},
+	})
+	if err != nil {
+		t.Fatalf("CreateSpace: %v", err)
+	}
+	sessionID := sp.ActiveSessionID
+	runKey := spaceRunKey(sp.ID, sessionID)
+
+	blockedMsg, err := h.emitSpace(runKey, Event{
+		"type": "user_message", "id": "msg-cancel", "blocks": []Block{{"type": "text", "text": "有问题的地方先记录下来。"}}, "t": now(),
+	})
+	if err != nil || len(blockedMsg) != 1 {
+		t.Fatalf("emit user_message: %v %+v", err, blockedMsg)
+	}
+	blockedSeq := eventSeq(blockedMsg[0])
+	internalMsg, err := h.emitSpace(runKey, Event{
+		"type": "user_message", "id": "msg-internal", "blocks": []Block{{"type": "text", "text": "内部任务"}}, "t": now(),
+	})
+	if err != nil || len(internalMsg) != 1 {
+		t.Fatalf("emit internal user_message: %v %+v", err, internalMsg)
+	}
+	internalSeq := eventSeq(internalMsg[0])
+
+	h.spaceMu.Lock()
+	rt := h.spaceRuntimeLocked(runKey)
+	rt.sessions["bot-lead"] = &spaceMemberSession{
+		botID:   "bot-lead",
+		status:  "running",
+		pending: map[string]bool{},
+		activeRun: &spaceRun{
+			runID: "run-active", spaceID: sp.ID, sessionID: sessionID, botID: "bot-lead", botName: "架构师", startedAt: now(),
+		},
+		queue: []*spaceInvoke{
+			{runID: "q-user", botID: "bot-lead", source: "mention", instruction: "有问题的地方先记录下来。", triggerSeq: blockedSeq, messageID: "msg-cancel"},
+			{runID: "q-internal", botID: "bot-lead", source: "callback", instruction: "内部汇总", triggerSeq: internalSeq, messageID: "msg-internal"},
+		},
+	}
+	h.spaceMu.Unlock()
+
+	detail, err := api.OpenSpace(sp.ID, sessionID)
+	if err != nil {
+		t.Fatalf("OpenSpace: %v", err)
+	}
+	if len(detail.QueuedTasks) != 2 {
+		t.Fatalf("expected 2 queued tasks, got %+v", detail.QueuedTasks)
+	}
+	if detail.QueuedTasks[0].MessageID != "msg-cancel" || detail.QueuedTasks[0].TriggerSeq != blockedSeq {
+		t.Fatalf("queued task missing message identity: %+v", detail.QueuedTasks[0])
+	}
+	if detail.QueuedTasks[1].MessageID != "msg-internal" || detail.QueuedTasks[1].TriggerSeq != internalSeq {
+		t.Fatalf("internal queued task missing identity: %+v", detail.QueuedTasks[1])
+	}
+
+	if err := api.CancelSpaceQueuedTask(context.Background(), sp.ID, sessionID, "bot-lead", "q-user"); err != nil {
+		t.Fatalf("CancelSpaceQueuedTask(q-user): %v", err)
+	}
+	detail, err = api.OpenSpace(sp.ID, sessionID)
+	if err != nil {
+		t.Fatalf("OpenSpace after user cancel: %v", err)
+	}
+	foundUserCancel := false
+	for _, ev := range spaceTestTranscript(t, api, detail) {
+		if ev["type"] != "notice" {
+			continue
+		}
+		ids := spaceStringSlice(ev, "cancelledMessageIds")
+		seqs := spaceInt64Slice(ev, "cancelledMessageSeqs")
+		if len(ids) == 1 && ids[0] == "msg-cancel" && len(seqs) == 1 && seqs[0] == blockedSeq {
+			foundUserCancel = true
+		}
+	}
+	if !foundUserCancel {
+		t.Fatalf("cancelled user queue notice missing cancelled message metadata: %+v", spaceTestTranscript(t, api, detail))
+	}
+	foundNoticeSummary := false
+	for _, item := range detail.Items {
+		if item.Kind == "notice" && len(item.CancelledMessageIDs) == 1 && item.CancelledMessageIDs[0] == "msg-cancel" &&
+			len(item.CancelledMessageSeqs) == 1 && item.CancelledMessageSeqs[0] == blockedSeq {
+			foundNoticeSummary = true
+			break
+		}
+	}
+	if !foundNoticeSummary {
+		t.Fatalf("v2 notice summary missing cancellation metadata: %+v", detail.Items)
+	}
+
+	if err := api.CancelSpaceQueuedTask(context.Background(), sp.ID, sessionID, "bot-lead", "q-internal"); err != nil {
+		t.Fatalf("CancelSpaceQueuedTask(q-internal): %v", err)
+	}
+	detail, err = api.OpenSpace(sp.ID, sessionID)
+	if err != nil {
+		t.Fatalf("OpenSpace after internal cancel: %v", err)
+	}
+	for _, item := range detail.Items {
+		if item.Kind == "notice" && len(item.CancelledMessageIDs) > 0 {
+			if len(item.CancelledMessageIDs) > 1 || item.CancelledMessageIDs[0] == "msg-internal" {
+				t.Fatalf("internal queued task must not expose cancellation metadata: %+v", item)
+			}
+		}
+	}
+	for _, ev := range spaceTestTranscript(t, api, detail) {
+		if ev["type"] == "notice" {
+			ids := spaceStringSlice(ev, "cancelledMessageIds")
+			for _, id := range ids {
+				if id == "msg-internal" {
+					t.Fatalf("internal cancellation notice leaked message metadata: %+v", ev)
+				}
+			}
+		}
+	}
+}
+
+func TestSpaceQueuedMessageStartKeepsTriggerMessageId(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.presets = []preset{{ID: "claude-code", Name: "Claude Code", Command: exe, Probe: exe}}
+	_ = captureSpacePrompts(t, h)
+	sp, err := api.CreateSpace(SpaceInput{
+		Name:         "排队启动测试",
+		LeaderMode:   "bot",
+		LeadBotID:    "bot-lead",
+		MemberBotIDs: []string{"bot-lead"},
+	})
+	if err != nil {
+		t.Fatalf("CreateSpace: %v", err)
+	}
+	sessionID := sp.ActiveSessionID
+	runKey := spaceRunKey(sp.ID, sessionID)
+
+	h.spaceMu.Lock()
+	rt := h.spaceRuntimeLocked(runKey)
+	rt.sessions["bot-lead"] = &spaceMemberSession{
+		botID:   "bot-lead",
+		status:  "running",
+		pending: map[string]bool{},
+		activeRun: &spaceRun{
+			runID: "run-active", spaceID: sp.ID, sessionID: sessionID, botID: "bot-lead", botName: "架构师", startedAt: now(),
+		},
+	}
+	h.spaceMu.Unlock()
+
+	if err := api.SendSpace(context.Background(), sp.ID, sessionID, []Block{{"type": "text", "text": "排队后再启动"}}, ""); err != nil {
+		t.Fatalf("SendSpace: %v", err)
+	}
+
+	var detail SpaceDetail
+	var queued SpaceQueuedTask
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		detail, err = api.OpenSpace(sp.ID, sessionID)
+		if err != nil {
+			t.Fatalf("OpenSpace while queued: %v", err)
+		}
+		if len(detail.QueuedTasks) == 1 {
+			queued = detail.QueuedTasks[0]
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("send did not enqueue behind busy member: %+v", detail.QueuedTasks)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	var msgID string
+	var msgSeq int64
+	for _, ev := range spaceTestTranscript(t, api, detail) {
+		if ev["type"] == "user_message" {
+			msgID, _ = ev["id"].(string)
+			msgSeq = eventSeq(ev)
+		}
+	}
+	if msgID == "" || queued.MessageID != msgID || queued.TriggerSeq != msgSeq {
+		t.Fatalf("queued task identity mismatch: msgID=%q seq=%d task=%+v", msgID, msgSeq, queued)
+	}
+	for _, ev := range spaceTestTranscript(t, api, detail) {
+		if ev["type"] == "bot_run_start" {
+			t.Fatalf("queued message must not start a run before dequeue: %+v", ev)
+		}
+	}
+
+	h.spaceMu.Lock()
+	rt = h.spaceRuntimes[runKey]
+	sess := rt.sessions["bot-lead"]
+	sess.activeRun = nil
+	sess.status = "idle"
+	h.spaceMu.Unlock()
+	h.pumpSpaceQueue(sp.ID, sessionID, "bot-lead")
+
+	deadline = time.Now().Add(3 * time.Second)
+	for {
+		detail, err = api.OpenSpace(sp.ID, sessionID)
+		if err != nil {
+			t.Fatalf("OpenSpace after pump: %v", err)
+		}
+		for _, ev := range spaceTestTranscript(t, api, detail) {
+			if ev["type"] == "bot_run_start" {
+				if ev["runId"] != queued.RunID || ev["triggerMessageId"] != msgID {
+					t.Fatalf("dequeued run missing triggerMessageId: runId=%v trigger=%v want=%q", ev["runId"], ev["triggerMessageId"], msgID)
+				}
+				goto started
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("dequeued task did not emit bot_run_start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+started:
+	for _, item := range detail.Items {
+		if item.Kind == "bot_run" && item.ItemID == queued.RunID && item.TriggerMessageID != msgID {
+			t.Fatalf("v2 run summary missing triggerMessageId: %+v", item)
+		}
 	}
 }
 

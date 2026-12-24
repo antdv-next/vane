@@ -15,6 +15,7 @@ import type { MessageScrollerItem, MessageScrollerRef } from "@antdv-next/x-pro"
 import { Checkbox, Dropdown, Modal, Tooltip, message } from "antdv-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, watch } from "vue";
 import { api } from "../api";
+import { applyViewportScroll } from "../scrollJump";
 import {
   activeLive,
   activeMeta,
@@ -170,6 +171,7 @@ async function onRespondPermission(requestId: string, optionId: string) {
 }
 
 let jumpLockUntil = 0;
+let railJumpSeq = 0;
 
 function onFollowUpdate(next: boolean) {
   if (next && performance.now() < jumpLockUntil) return;
@@ -209,17 +211,15 @@ function scrollToTurnStart(turnId: string | number, smooth = true) {
   const maxTop = Math.max(0, vp.scrollHeight - vp.clientHeight);
   const targetTop = Math.min(maxTop, Math.max(0, vp.scrollTop + elRect.top - vpRect.top - 16));
   const atBottom = maxTop - targetTop <= 56;
-  const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-  const behavior: ScrollBehavior = smooth && !reducedMotion ? "smooth" : "auto";
+  const behavior = applyViewportScroll(vp, targetTop, { smooth, content });
 
   if (!atBottom) {
     jumpLockUntil = performance.now() + (behavior === "smooth" ? 400 : 100);
     following.value = false;
+    scroller.value?.setFollowing(false);
   } else {
     jumpLockUntil = 0;
   }
-
-  vp.scrollTo({ top: targetTop, behavior });
 }
 
 async function ensureTurnRendered(turnId: string | number) {
@@ -237,11 +237,13 @@ async function jumpToTurn(turnId: string) {
 }
 
 function onRailItemSelect(id: string | number) {
-  // Run after MessageScroller's synchronous handleRailItemClick (which centers the full
-  // turn or jumps to the bottom on the last item) so we always land at the message start.
-  void ensureTurnRendered(id).then(() => nextTick()).then(() => {
-    scrollToTurnStart(id, true);
-  });
+  const seq = ++railJumpSeq;
+  void ensureTurnRendered(id)
+    .then(() => nextTick())
+    .then(() => {
+      if (seq !== railJumpSeq) return;
+      scrollToTurnStart(id, false);
+    });
 }
 
 function openBotSettings() {
@@ -360,6 +362,7 @@ watch(
     editing.value = false;
     folderOpen.value = false;
     deleting.value = false;
+    railJumpSeq++;
     renderLimit.value = INITIAL_RENDER_TURNS;
     await nextTick();
     scrollToBottom(false);
@@ -969,6 +972,7 @@ async function changeDir(path: string) {
           ref="scroller"
           :key="meta.id"
           :follow="following"
+          :smooth="false"
           class="flex-1 min-h-0"
           :busy="running"
           :navigation="turns.length > 1 ? 'rail' : undefined"

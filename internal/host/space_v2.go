@@ -569,6 +569,12 @@ func (r *spaceSessionRepository) updateItemSummaryLocked(active *spaceActiveItem
 			item.Preview = spaceString(event, "message")
 		}
 		item.Status = "completed"
+		if ids := spaceStringSlice(event, "cancelledMessageIds"); len(ids) > 0 {
+			item.CancelledMessageIDs = ids
+		}
+		if seqs := spaceInt64Slice(event, "cancelledMessageSeqs"); len(seqs) > 0 {
+			item.CancelledMessageSeqs = seqs
+		}
 	case "bot_run_end":
 		item.Status = spaceString(event, "stopReason")
 		r.removeOpenRunLocked(item.ItemID)
@@ -586,6 +592,9 @@ func (r *spaceSessionRepository) updateItemSummaryLocked(active *spaceActiveItem
 	case "permission_resolved":
 		r.removePendingPermissionLocked(spaceString(event, "requestId"))
 	case "bot_run_start":
+		if messageID := spaceString(event, "triggerMessageId"); messageID != "" {
+			item.TriggerMessageID = messageID
+		}
 		r.upsertOpenRunLocked(*item, event)
 	}
 	if spaceEventHasArtifact(event) {
@@ -1945,6 +1954,69 @@ func spaceEventType(event Event) string {
 func spaceString(event Event, key string) string {
 	value, _ := event[key].(string)
 	return value
+}
+
+func spaceStringSlice(event Event, key string) []string {
+	switch value := event[key].(type) {
+	case []string:
+		out := make([]string, 0, len(value))
+		for _, item := range value {
+			if item != "" {
+				out = append(out, item)
+			}
+		}
+		return out
+	case []any:
+		out := make([]string, 0, len(value))
+		for _, item := range value {
+			if s, ok := item.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func spaceInt64Slice(event Event, key string) []int64 {
+	convert := func(items []any) []int64 {
+		out := make([]int64, 0, len(items))
+		for _, item := range items {
+			if n := eventInt(item); n > 0 {
+				out = append(out, n)
+			}
+		}
+		return out
+	}
+	switch value := event[key].(type) {
+	case []int64:
+		out := make([]int64, 0, len(value))
+		for _, item := range value {
+			if item > 0 {
+				out = append(out, item)
+			}
+		}
+		return out
+	case []int:
+		out := make([]int64, 0, len(value))
+		for _, item := range value {
+			if item > 0 {
+				out = append(out, int64(item))
+			}
+		}
+		return out
+	case []any:
+		return convert(value)
+	case []float64:
+		items := make([]any, len(value))
+		for i, item := range value {
+			items[i] = item
+		}
+		return convert(items)
+	default:
+		return nil
+	}
 }
 
 func spaceEventTime(event Event) int64 {

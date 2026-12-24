@@ -369,7 +369,6 @@ const actionItems = computed<ActionItemType[]>(() => {
 <template>
   <div
     class="xc-turn pt-[6px] pb-1 [&+.xc-turn]:pt-[18px]"
-    :class="isLast || live ? '[content-visibility:visible]' : '[content-visibility:auto] [contain-intrinsic-size:auto_220px]'"
   >
     <!-- Bot / Handoff context divider bubble (outside user bubble, clean & non-intrusive) -->
     <div v-if="parsedPromptContext.context" class="mb-3">

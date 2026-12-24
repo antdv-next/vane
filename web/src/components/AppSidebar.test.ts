@@ -877,6 +877,17 @@ describe("Space session status dots", () => {
     store.spaceOutcome.s1 = "done";
     expect(vm.spaceSessionStatusKind(session)).toBe("done");
   });
+
+  it("centers sidebar session status dots without invalid UnoCSS calc or transform clobbering", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    const sidebarSource = readFileSync(resolve(import.meta.dirname, "AppSidebar.vue"), "utf8");
+    const baseCss = readFileSync(resolve(import.meta.dirname, "../styles/base.css"), "utf8");
+    expect(sidebarSource).not.toContain("top-[50%_-_3px]");
+    expect(sidebarSource.match(/absolute left-\[4px\] inset-y-0 my-auto w-\[6px\] h-\[6px\]/g)?.length).toBe(2);
+    expect(baseCss).toMatch(/@keyframes xc-pulse\s*\{[\s\S]*?scale:\s*0\.8;/);
+    expect(baseCss).not.toMatch(/@keyframes xc-pulse\s*\{[\s\S]*?transform:\s*scale\(/);
+  });
 });
 
 describe("command menu and notifications", () => {

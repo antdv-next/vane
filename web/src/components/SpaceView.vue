@@ -57,7 +57,9 @@ import {
 import { spaceActorLabel } from "../spaceInstances";
 import {
   isInternalQueuedTask,
+  isSpaceUserMessageHidden,
   isUserQueuedTask,
+  spaceMessageVisibility,
   spaceQueuePreviewText,
   spaceQueueSourceLabel,
 } from "../spaceQueue";
@@ -98,19 +100,63 @@ const transcript = computed(() => activeSpaceTranscript.value);
 const transcriptState = computed(() => activeSpaceTranscriptState.value);
 const paged = computed(() => transcriptState.value?.mode === "v2");
 const items = computed(() => paged.value ? transcriptState.value?.items ?? [] : transcript.value?.items ?? []);
+const queuedTasks = activeSpaceQueuedTasks;
+const userQueuedTasks = computed(() => queuedTasks.value.filter(isUserQueuedTask));
+const messageVisibility = computed(() =>
+  spaceMessageVisibility({
+    queuedTasks: userQueuedTasks.value,
+    summaries: paged.value ? transcriptState.value?.index ?? [] : items.value.map(summaryOf),
+    startedMessageIds: transcriptState.value?.liveStartedMessageIds ?? [],
+    cancelledMessageIds: transcriptState.value?.liveCancelledMessageIds ?? [],
+    cancelledMessageSeqs: transcriptState.value?.liveCancelledMessageSeqs ?? [],
+  }),
+);
 const renderEntries = computed(() => {
-  if (!paged.value) return items.value.map((item, index) => ({ item, summary: summaryOf(item), index }));
+  const visibility = messageVisibility.value;
+  if (!paged.value) {
+    return items.value
+      .map((item) => ({ item, summary: summaryOf(item) }))
+      .filter((entry) => !isSpaceUserMessageHidden(entry.summary, visibility))
+      .map((entry, index) => ({ ...entry, index }));
+  }
   const indexList = transcriptState.value?.index ?? [];
   const byId = new Map(items.value.map((item) => [item.id, item]));
-  return indexList.map((summary, index) => {
-    const item = byId.get(summary.itemId);
-    return { item, summary, index };
-  });
+  return indexList
+    .map((summary) => {
+      const item = byId.get(summary.itemId);
+      return { item, summary };
+    })
+    .filter((entry) => !isSpaceUserMessageHidden(entry.summary, visibility))
+    .map((entry, index) => ({ ...entry, index }));
 });
 const loadingHistory = computed(() => Boolean(store.spaceLoading[space.value.id]) && renderEntries.value.length === 0);
 function summaryOf(item: SpaceItem): SpaceIndexItem {
   const kind = item.kind;
-  return { itemId: item.id, kind, seqStart: itemTimestamp(item), seqEnd: itemTimestamp(item), t: itemTimestamp(item), updatedAt: 0, ...(item.kind === "bot_run" ? { botId: item.botId, botName: item.botName, workerId: item.workerId, instanceName: item.instanceName } : {}), shard: { path: "", size: 0, encoding: "", schemaVersion: 0, sealed: false } };
+  const t = itemTimestamp(item);
+  return {
+    itemId: item.id,
+    kind,
+    seqStart: item.kind === "user" && item.seq !== undefined ? item.seq : t,
+    seqEnd: item.kind === "user" && item.seq !== undefined ? item.seq : t,
+    t,
+    updatedAt: 0,
+    ...(item.kind === "bot_run"
+      ? {
+          botId: item.botId,
+          botName: item.botName,
+          workerId: item.workerId,
+          instanceName: item.instanceName,
+          ...(item.triggerMessageId ? { triggerMessageId: item.triggerMessageId } : {}),
+        }
+      : {}),
+    ...(item.kind === "notice"
+      ? {
+          ...(item.cancelledMessageIds ? { cancelledMessageIds: item.cancelledMessageIds } : {}),
+          ...(item.cancelledMessageSeqs ? { cancelledMessageSeqs: item.cancelledMessageSeqs } : {}),
+        }
+      : {}),
+    shard: { path: "", size: 0, encoding: "", schemaVersion: 0, sealed: false },
+  };
 }
 const scrollerItemIds = computed(() => renderEntries.value.map((entry) => entry.item?.id ?? entry.summary.itemId));
 const scrollerItemIndexById = computed(() => {
@@ -141,8 +187,6 @@ const emptyStateAvatars = computed<SpaceStackAvatar[]>(() =>
   })),
 );
 const pendingDispatches = activeSpacePendingDispatches;
-const queuedTasks = activeSpaceQueuedTasks;
-const userQueuedTasks = computed(() => queuedTasks.value.filter(isUserQueuedTask));
 const expandedBubbleQueues = ref(new Set<string>());
 
 function internalQueuedTasksFor(actorId: string) {
@@ -267,7 +311,7 @@ interface SpaceScrollerHandle {
   viewportElement: HTMLDivElement | null;
   contentElement: HTMLDivElement | null;
   scrollToEnd(behavior?: ScrollBehavior): void;
-  scrollToItemStart(id: string, smooth?: boolean): void;
+  scrollToItemStart(id: string, smooth?: boolean): Promise<void> | void;
 }
 const scroller = ref<SpaceScrollerHandle | null>(null);
 const following = ref(true);
@@ -623,6 +667,8 @@ watch(
 // Reset transient UI state when switching space or session
 watch([() => space.value.id, sessionId], () => {
   following.value = true;
+  jumpRequestSeq++;
+  jumpLockUntil = 0;
   lastVisibleItemIds.value = [];
   expandedTextBlocks.value = new Set();
   expandedWorkerQuotes.value = new Set();
@@ -1323,6 +1369,7 @@ function onDropFiles(e: DragEvent) {
 }
 
 let jumpLockUntil = 0;
+let jumpRequestSeq = 0;
 
 function onFollowUpdate(next: boolean) {
   if (next && performance.now() < jumpLockUntil) return;
@@ -1362,50 +1409,38 @@ function flashLocatedMessage(id: string) {
 }
 
 function scrollToItemStart(itemId: string | number, smooth = true, highlight = false) {
-  const vp = scroller.value?.viewportElement;
-  const content = scroller.value?.contentElement;
-  if (!vp || !content) return;
+  const handle = scroller.value;
+  if (!handle) return;
   const id = String(itemId);
-  const el = Array.from(content.querySelectorAll<HTMLElement>("[data-message-id]")).find(
-    (node) => node.getAttribute("data-message-id") === id,
-  );
-  const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-  if (!el) {
-    // Item may be virtualized out of the current window or not yet hydrated.
-    const hydrate = paged.value && sessionId.value
-      ? ensureSpaceItem(space.value.id, sessionId.value, id)
-      : Promise.resolve();
-    jumpLockUntil = performance.now() + (smooth && !reducedMotion ? 450 : 120);
+  const seq = ++jumpRequestSeq;
+  const needsHydrate = paged.value && Boolean(sessionId.value) && !entryById.value.get(id)?.item;
+  const idx = scrollerItemIndexById.value.get(id) ?? -1;
+  if (idx >= 0 && idx < scrollerItemIds.value.length - 1) {
+    // Pause follow mode before jumping away from the trailing edge so resize
+    // callbacks cannot snap back to scrollToEnd mid-jump.
     following.value = false;
-    scroller.value?.scrollToItemStart(id, smooth);
-    void hydrate.then(() => {
-      void nextTick(() => {
-        scroller.value?.scrollToItemStart(id, false);
-        if (highlight) {
-          window.setTimeout(() => flashLocatedMessage(id), 40);
-        }
-      });
+  }
+
+  void Promise.resolve(handle.scrollToItemStart(id, smooth)).then(() => {
+    if (seq !== jumpRequestSeq) return;
+    updateScrollable();
+    if (!needsHydrate && highlight) {
+      flashLocatedMessage(id);
+    }
+  });
+
+  if (needsHydrate) {
+    void ensureSpaceItem(space.value.id, sessionId.value, id).then(async () => {
+      if (seq !== jumpRequestSeq) return;
+      await nextTick();
+      if (seq !== jumpRequestSeq) return;
+      await scroller.value?.scrollToItemStart(id, false);
+      if (seq !== jumpRequestSeq) return;
+      updateScrollable();
+      if (highlight) {
+        window.setTimeout(() => flashLocatedMessage(id), 40);
+      }
     });
-    return;
-  }
-  const vpRect = vp.getBoundingClientRect();
-  const elRect = el.getBoundingClientRect();
-  const maxTop = Math.max(0, vp.scrollHeight - vp.clientHeight);
-  const targetTop = Math.min(maxTop, Math.max(0, vp.scrollTop + elRect.top - vpRect.top - 16));
-  const atBottom = maxTop - targetTop <= 56;
-  const behavior: ScrollBehavior = smooth && !reducedMotion ? "smooth" : "auto";
-
-  if (!atBottom) {
-    jumpLockUntil = performance.now() + (behavior === "smooth" ? 400 : 100);
-    following.value = false;
-  } else {
-    jumpLockUntil = 0;
-  }
-
-  vp.scrollTo({ top: targetTop, behavior });
-
-  if (highlight) {
-    flashLocatedMessage(id);
   }
 }
 
@@ -1521,7 +1556,7 @@ function updateScrollable() {
 }
 
 watch(
-  () => transcript.value?.version,
+  () => (paged.value ? transcriptState.value?.version : transcript.value?.version),
   () => {
     void nextTick(() => updateScrollable());
   },
@@ -2851,7 +2886,7 @@ async function confirmDelete() {
                   <template v-if="!isRunStreaming(item) && botActionItems(item).length > 0" #footer>
                     <div
                       class="flex items-center gap-1 h-[26px] group-hover/msg:opacity-100"
-                      :class="idx === items.length - 1 ? 'opacity-72' : 'opacity-0'"
+                      :class="idx === renderEntries.length - 1 ? 'opacity-72' : 'opacity-0'"
                     >
                       <Actions :items="botActionItems(item)" variant="borderless" class="xc-actions" />
                       <span v-if="runDurationText(item)" class="text-[11px] text-ink-3 ml-1 font-mono">{{ runDurationText(item) }}</span>

@@ -261,6 +261,8 @@ export interface SpaceQueuedTask {
   preview: string;
   dispatchedBy?: string;
   position: number;
+  messageId?: string;
+  triggerSeq?: number;
 }
 
 export interface SpaceMention {
@@ -305,6 +307,7 @@ export type SpaceEvent = {
       source?: string;
       task?: string;
       dispatchedBy?: string;
+      triggerMessageId?: string;
     }
   | {
       type: "bot_run_end";
@@ -335,7 +338,15 @@ export type SpaceEvent = {
       resolved?: { optionId: string | null; auto?: boolean };
     }
   | { type: "permission_resolved"; requestId: string; optionId: string | null; auto?: boolean }
-  | { type: "notice"; level: "info" | "warn" | "error"; text: string; agentId?: string; agentName?: string }
+  | {
+      type: "notice";
+      level: "info" | "warn" | "error";
+      text: string;
+      agentId?: string;
+      agentName?: string;
+      cancelledMessageIds?: string[];
+      cancelledMessageSeqs?: number[];
+    }
   | { type: "agent_error"; message: string }
 );
 
@@ -368,6 +379,9 @@ export interface SpaceIndexItem {
   status?: string;
   shard: SpaceShardRef;
   hasArtifacts?: boolean;
+  triggerMessageId?: string;
+  cancelledMessageIds?: string[];
+  cancelledMessageSeqs?: number[];
 }
 
 export interface SpaceIndexPage {
