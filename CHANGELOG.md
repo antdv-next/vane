@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.2
+
+### English
+
+- **Call-trajectory panel**: added a right-side call-trajectory panel for chats that projects both live ACP events and native agent session logs (Claude Code, Codex, Qoder, Pi, Oh My Pi, CodeBuddy, Command Code, DSH, Grok, OpenCode) into Turn and Record rows, with source/search/time-range filtering, sub-call folding, and a record detail inspector.
+- **Space parallel instances & fan-out**: one member can now run parallel instances with spawn and context handoff, fan out same-member tasks, recycle idle instances, and group instances in the panel; added member-scoped interrupts, explicit send strategies, simplified dispatch capsules with click-to-jump, a standalone red stop tag, sidebar status dots, and faster session switching.
+- **Fixes & polish**: fixed sidecar notification deadlock and stale batch loops, dismissable failed chat/space notifications, toast stacking, tool-trace failure notes/alignment/scroll fade and expanded-chain height, sidebar refresh and external disk reload, workspace file-tree directory misclassification, transfer initial-load state, legacy data migration recovery, model-probe caching/prewarm, thought options after model switch, and sidebar empty state, attachment previews, and custom logo color.
+
+### 简体中文
+
+- **调用轨迹面板**：在对话右侧新增「调用轨迹」面板，将实时 ACP 事件与各 Agent 原生会话日志（Claude Code、Codex、Qoder、Pi、Oh My Pi、CodeBuddy、Command Code、DSH、Grok、OpenCode）统一投影为 Turn 与 Record 列表，支持来源/关键词/时间范围筛选、子调用折叠与单条记录详情查看。
+- **协作空间并行实例与派发**：支持同一成员并行运行实例（含派生与上下文交接）、同成员任务扇出、空闲实例回收与面板分组展示；新增按目标成员限定的中断、显式发送策略、更精简的派发胶囊与点击跳转回复、独立红色停止标签、侧边栏会话状态点，并优化切换会话时的渲染性能。
+- **修复与打磨**：修复 sidecar 通知死锁与过期批次循环、失败通知无法关闭、通知堆叠、工具轨迹失败提示/图标对齐/滚动渐隐与展开操作链高度、侧边栏刷新与从磁盘重载、工作区文件树目录误判、迁移初始加载状态、旧数据目录迁移恢复、模型探测缓存与预热、切换模型后思考选项丢失，以及侧边栏空状态、附件预览与自定义 Logo 颜色等问题。
+
 ## 0.1.1
 
 ### English
