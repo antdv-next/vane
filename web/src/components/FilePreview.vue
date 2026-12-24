@@ -5,7 +5,16 @@ import {
   MinusOutlined,
   PlusOutlined,
 } from "@antdv-next/icons";
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  clampImagePan,
+  clampImageScale,
+  computeImageFitScale,
+  wheelDeltaToZoomFactor,
+  zoomAroundPoint,
+  type ImagePan,
+  type ImageViewportSize,
+} from "../imageViewport";
 import type { WorkspaceFileInfo } from "../types";
 import TextBlock from "./TextBlock.vue";
 
@@ -19,9 +28,21 @@ const props = defineProps<{
 }>();
 
 const zoom = ref<number | "fit">("fit");
+const pan = ref<ImagePan>({ x: 0, y: 0 });
 const bgMode = ref<"checker" | "light" | "dark">("checker");
-const naturalSize = ref<{ w: number; h: number } | null>(null);
+const naturalSize = ref<ImageViewportSize | null>(null);
+const viewportSize = ref<ImageViewportSize>({ w: 0, h: 0 });
 const mediaError = ref("");
+
+const stageRef = ref<HTMLElement | null>(null);
+const dragging = ref(false);
+const interacting = ref(false);
+let activePointerId: number | null = null;
+let dragStartX = 0;
+let dragStartY = 0;
+let dragOriginPan: ImagePan = { x: 0, y: 0 };
+let wheelIdleTimer: ReturnType<typeof setTimeout> | null = null;
+let resizeObserver: ResizeObserver | null = null;
 
 // Safe SVG Blob URL so live edits preview immediately without executing embedded scripts.
 const svgBlobUrl = ref("");
@@ -49,13 +70,43 @@ watch(
   () => [props.filename, props.kind, props.fileInfo?.url] as const,
   () => {
     zoom.value = "fit";
+    pan.value = { x: 0, y: 0 };
     naturalSize.value = null;
     mediaError.value = "";
+    dragging.value = false;
+    activePointerId = null;
   },
 );
 
+function syncViewportSize() {
+  const el = stageRef.value;
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  viewportSize.value = { w: rect.width, h: rect.height };
+  if (naturalSize.value) {
+    pan.value = clampImagePan(pan.value, viewportSize.value, naturalSize.value, effectiveScale.value);
+  }
+}
+
+function attachResizeObserver(el: HTMLElement | null) {
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+  if (!el || typeof ResizeObserver === "undefined") return;
+  syncViewportSize();
+  resizeObserver = new ResizeObserver(() => syncViewportSize());
+  resizeObserver.observe(el);
+}
+
+watch(stageRef, (el) => attachResizeObserver(el));
+
+onMounted(() => {
+  attachResizeObserver(stageRef.value);
+});
+
 onBeforeUnmount(() => {
   revokeSvgUrl();
+  resizeObserver?.disconnect();
+  if (wheelIdleTimer) clearTimeout(wheelIdleTimer);
 });
 
 const imageSrc = computed(() => {
@@ -65,27 +116,135 @@ const imageSrc = computed(() => {
   return props.fileInfo?.url || "";
 });
 
-const zoomPercent = computed(() => (zoom.value === "fit" ? "适应" : `${Math.round(zoom.value * 100)}%`));
+const fitScale = computed(() => {
+  if (!naturalSize.value) return 1;
+  return computeImageFitScale(viewportSize.value, naturalSize.value, 40);
+});
+
+const effectiveScale = computed(() => (zoom.value === "fit" ? fitScale.value : zoom.value));
+
+const isMoved = computed(() => zoom.value !== "fit" || Math.abs(pan.value.x) > 0.5 || Math.abs(pan.value.y) > 0.5);
+
+const zoomPercent = computed(() => {
+  if (zoom.value === "fit") return "适应";
+  return `${Math.round(zoom.value * 100)}%`;
+});
+
+function setZoomCentered(nextScale: number) {
+  const oldScale = effectiveScale.value;
+  const clamped = clampImageScale(nextScale);
+  const nextPan = zoomAroundPoint(pan.value, oldScale, clamped, 0, 0);
+  zoom.value = Math.round(clamped * 1000) / 1000;
+  pan.value = clampImagePan(nextPan, viewportSize.value, naturalSize.value, zoom.value);
+}
 
 function zoomIn() {
-  const cur = zoom.value === "fit" ? 1 : zoom.value;
-  zoom.value = Math.min(5, Math.round((cur + 0.25) * 100) / 100);
+  setZoomCentered(effectiveScale.value * 1.25);
 }
 
 function zoomOut() {
-  const cur = zoom.value === "fit" ? 1 : zoom.value;
-  zoom.value = Math.max(0.25, Math.round((cur - 0.25) * 100) / 100);
+  setZoomCentered(effectiveScale.value / 1.25);
+}
+
+function resetView() {
+  zoom.value = "fit";
+  pan.value = { x: 0, y: 0 };
 }
 
 function toggleFit() {
-  zoom.value = zoom.value === "fit" ? 1 : "fit";
+  if (isMoved.value) {
+    resetView();
+  } else {
+    zoom.value = fitScale.value < 0.99 ? 1 : 2;
+    pan.value = { x: 0, y: 0 };
+  }
 }
 
 function onWheelZoom(e: WheelEvent) {
-  if (!e.ctrlKey && !e.metaKey) return;
+  if (mediaError.value || !imageSrc.value) return;
   e.preventDefault();
-  if (e.deltaY < 0) zoomIn();
-  else zoomOut();
+  const el = stageRef.value;
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+
+  interacting.value = true;
+  if (wheelIdleTimer) clearTimeout(wheelIdleTimer);
+  wheelIdleTimer = setTimeout(() => {
+    interacting.value = false;
+  }, 140);
+
+  const oldScale = effectiveScale.value;
+  const factor = wheelDeltaToZoomFactor(e.deltaY, e.deltaMode, e.ctrlKey || e.metaKey);
+  const newScale = clampImageScale(oldScale * factor);
+  if (Math.abs(newScale - oldScale) < 1e-4) return;
+
+  const cursorX = e.clientX - (rect.left + rect.width / 2);
+  const cursorY = e.clientY - (rect.top + rect.height / 2);
+  const nextPan = zoomAroundPoint(pan.value, oldScale, newScale, cursorX, cursorY);
+
+  zoom.value = Math.round(newScale * 1000) / 1000;
+  pan.value = clampImagePan(nextPan, { w: rect.width, h: rect.height }, naturalSize.value, zoom.value);
+}
+
+function onPointerDown(e: PointerEvent) {
+  if (mediaError.value || !imageSrc.value) return;
+  if (e.button !== 0 && e.button !== 1) return;
+  const el = stageRef.value;
+  if (!el) return;
+  e.preventDefault();
+  activePointerId = e.pointerId;
+  dragging.value = true;
+  interacting.value = true;
+  dragStartX = e.clientX;
+  dragStartY = e.clientY;
+  dragOriginPan = { x: pan.value.x, y: pan.value.y };
+  try {
+    el.setPointerCapture(e.pointerId);
+  } catch {
+    // Ignore pointer capture errors on synthetic events.
+  }
+}
+
+function onPointerMove(e: PointerEvent) {
+  if (!dragging.value || e.pointerId !== activePointerId) return;
+  const dx = e.clientX - dragStartX;
+  const dy = e.clientY - dragStartY;
+  const nextPan = { x: dragOriginPan.x + dx, y: dragOriginPan.y + dy };
+  pan.value = clampImagePan(nextPan, viewportSize.value, naturalSize.value, effectiveScale.value);
+}
+
+function endDrag(e: PointerEvent) {
+  if (!dragging.value || e.pointerId !== activePointerId) return;
+  const el = stageRef.value;
+  if (el) {
+    try {
+      if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore release errors.
+    }
+  }
+  dragging.value = false;
+  interacting.value = false;
+  activePointerId = null;
+}
+
+function onDoubleClick(e: MouseEvent) {
+  if (mediaError.value || !imageSrc.value) return;
+  if (isMoved.value) {
+    resetView();
+    return;
+  }
+  const el = stageRef.value;
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  const oldScale = effectiveScale.value;
+  const targetScale = fitScale.value < 0.99 ? 1 : 2;
+  const cursorX = e.clientX - (rect.left + rect.width / 2);
+  const cursorY = e.clientY - (rect.top + rect.height / 2);
+  const nextPan = zoomAroundPoint(pan.value, oldScale, targetScale, cursorX, cursorY);
+  zoom.value = targetScale;
+  pan.value = clampImagePan(nextPan, { w: rect.width, h: rect.height }, naturalSize.value, targetScale);
 }
 
 function onImgLoad(e: Event) {
@@ -94,6 +253,7 @@ function onImgLoad(e: Event) {
   if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
     naturalSize.value = { w: img.naturalWidth, h: img.naturalHeight };
   }
+  syncViewportSize();
 }
 
 function onMediaError(msg: string) {
@@ -111,19 +271,23 @@ const formattedSize = computed(() => {
 const displayName = computed(() => props.filename.split("/").pop() || props.filename);
 
 const imgStyle = computed(() => {
-  if (zoom.value === "fit") {
-    return { maxWidth: "100%", maxHeight: "100%", width: "auto", height: "auto" };
-  }
-  if (naturalSize.value) {
+  const transform = `translate3d(${pan.value.x}px, ${pan.value.y}px, 0) scale(${effectiveScale.value})`;
+  if (naturalSize.value && viewportSize.value.w > 0 && viewportSize.value.h > 0) {
     return {
-      width: `${Math.round(naturalSize.value.w * zoom.value)}px`,
-      height: `${Math.round(naturalSize.value.h * zoom.value)}px`,
+      width: `${naturalSize.value.w}px`,
+      height: `${naturalSize.value.h}px`,
       maxWidth: "none",
       maxHeight: "none",
+      transform,
+      transformOrigin: "center center",
     };
   }
   return {
-    transform: `scale(${zoom.value})`,
+    maxWidth: zoom.value === "fit" ? "calc(100% - 40px)" : "none",
+    maxHeight: zoom.value === "fit" ? "calc(100% - 40px)" : "none",
+    width: "auto",
+    height: "auto",
+    transform,
     transformOrigin: "center center",
   };
 });
@@ -133,13 +297,22 @@ const imgStyle = computed(() => {
   <!-- Image & SVG preview -->
   <div v-if="kind === 'image' || kind === 'svg'" class="flex-1 min-h-0 flex flex-col overflow-hidden">
     <div
-      class="flex-1 min-h-0 overflow-auto flex items-center justify-center p-5 relative"
-      :class="{
-        'ws-pv-checker': bgMode === 'checker',
-        'bg-[#ffffff]': bgMode === 'light',
-        'bg-[#14161a]': bgMode === 'dark',
-      }"
-      @wheel="onWheelZoom"
+      ref="stageRef"
+      class="flex-1 min-h-0 overflow-hidden flex items-center justify-center relative select-none touch-none"
+      :class="[
+        {
+          'ws-pv-checker': bgMode === 'checker',
+          'bg-[#ffffff]': bgMode === 'light',
+          'bg-[#14161a]': bgMode === 'dark',
+        },
+        !mediaError && imageSrc ? (dragging ? 'cursor-grabbing' : 'cursor-grab') : '',
+      ]"
+      @wheel.prevent="onWheelZoom"
+      @pointerdown="onPointerDown"
+      @pointermove="onPointerMove"
+      @pointerup="endDrag"
+      @pointercancel="endDrag"
+      @dblclick="onDoubleClick"
     >
       <div v-if="mediaError" class="ws-pv-state err">
         <span>{{ mediaError }}</span>
@@ -148,7 +321,8 @@ const imgStyle = computed(() => {
         v-else-if="imageSrc"
         :src="imageSrc"
         :alt="displayName"
-        class="block select-none object-contain rounded-[4px]"
+        class="block select-none object-contain rounded-[4px] flex-none will-change-transform"
+        :class="{ 'ws-pv-img-smooth': !interacting }"
         :style="imgStyle"
         draggable="false"
         @load="onImgLoad"
@@ -161,6 +335,8 @@ const imgStyle = computed(() => {
         <span v-if="naturalSize">{{ naturalSize.w }} × {{ naturalSize.h }}</span>
         <span v-if="naturalSize && formattedSize" class="opacity-40">·</span>
         <span v-if="formattedSize">{{ formattedSize }}</span>
+        <span v-if="naturalSize || formattedSize" class="hidden md:inline opacity-40">·</span>
+        <span class="hidden md:inline font-sans opacity-80">滚轮缩放 · 拖动平移 · 双击复原</span>
       </div>
 
       <div class="inline-flex items-center gap-2 flex-none">
@@ -210,11 +386,11 @@ const imgStyle = computed(() => {
             <PlusOutlined />
           </button>
           <button
-            v-if="zoom !== 'fit'"
+            v-if="isMoved"
             type="button"
             class="ws-pv-icon-btn"
-            title="适应窗口"
-            @click="zoom = 'fit'"
+            title="重置视图（适应窗口）"
+            @click="resetView"
           >
             <ExpandOutlined />
           </button>
@@ -290,3 +466,11 @@ const imgStyle = computed(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+@media (prefers-reduced-motion: no-preference) {
+  .ws-pv-img-smooth {
+    transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+</style>
