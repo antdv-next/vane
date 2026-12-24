@@ -668,3 +668,61 @@ func TestMigrateLegacyPairStopsWaitingWhenAnotherInstanceFinishes(t *testing.T) 
 		t.Fatalf("should recognize concurrent migration completion: %v", err)
 	}
 }
+
+// A copied entry must keep its legacy source until the whole migration is
+// done: the next start replaces the destination with whatever legacy still has.
+func TestMigrateLegacyDirKeepsCopiedSourceUntilCompletion(t *testing.T) {
+	root := t.TempDir()
+	legacy := filepath.Join(root, "x-chat")
+	current := filepath.Join(root, "Vane")
+	soul := filepath.Join("bots", "b1", "SOUL.md")
+	mustWriteFile(t, filepath.Join(legacy, soul), "soul")
+	mustWriteFile(t, filepath.Join(legacy, "x.json"), `{}`)
+	mustWriteFile(t, filepath.Join(current, "updater.json"), `{}`)
+
+	oldRename, oldRemove, oldDelays := renamePath, removeAllPath, migrateRetryDelays
+	t.Cleanup(func() {
+		renamePath = oldRename
+		removeAllPath = oldRemove
+		migrateRetryDelays = oldDelays
+	})
+	migrateRetryDelays = []time.Duration{0}
+	failLast := true
+	renamePath = func(oldpath, newpath string) error {
+		switch filepath.Base(oldpath) {
+		case "bots":
+			return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: os.ErrPermission}
+		case "x.json":
+			if failLast {
+				return errors.New("injected rename failure")
+			}
+		}
+		return os.Rename(oldpath, newpath)
+	}
+	// Like Windows when a process has <legacy>/bots/b1 as its working
+	// directory: the files go away, the directory itself does not.
+	removeAllPath = func(path string) error {
+		if path == filepath.Join(legacy, "bots") {
+			_ = os.Remove(filepath.Join(legacy, soul))
+			return &os.PathError{Op: "remove", Path: path, Err: os.ErrPermission}
+		}
+		return os.RemoveAll(path)
+	}
+
+	if err := migrateLegacyDir(legacy, current, dataMarkers); err == nil {
+		t.Fatal("expected migration to fail")
+	}
+	failLast = false
+	if err := migrateLegacyDir(legacy, current, dataMarkers); err != nil {
+		t.Fatalf("retry migration: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(current, soul)); err != nil || string(b) != "soul" {
+		t.Fatalf("copied entry lost on retry: %q %v", b, err)
+	}
+	if !markerExists(current, migrationDoneMarker) {
+		t.Fatal("completion marker missing after retry")
+	}
+	if markerExists(legacy, soul) {
+		t.Fatal("legacy source should be cleaned up once the migration is done")
+	}
+}

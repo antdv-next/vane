@@ -187,16 +187,20 @@ func removeAllForce(path string) error {
 	})
 }
 
-func moveLegacyEntry(src, dst, name string, replaceExisting bool) error {
+// moveLegacyEntry moves src to dst, falling back to a copy when the rename is
+// blocked. copied reports that src was left in place: the caller removes it only
+// once the whole migration is done, because a resumed migration replaces dst
+// with whatever src still holds.
+func moveLegacyEntry(src, dst, name string, replaceExisting bool) (copied bool, err error) {
 	needCopyFallback := false
 	var initialErr error
 	if _, err := os.Lstat(dst); err == nil {
 		if !replaceExisting {
-			return nil
+			return false, nil
 		}
 		if rmErr := removeAllForce(dst); rmErr != nil {
 			if !isFallbackRenameErr(rmErr) {
-				return fmt.Errorf("清理目标 %s 失败：%w", name, rmErr)
+				return false, fmt.Errorf("清理目标 %s 失败：%w", name, rmErr)
 			}
 			needCopyFallback = true
 			initialErr = rmErr
@@ -207,25 +211,21 @@ func moveLegacyEntry(src, dst, name string, replaceExisting bool) error {
 			return renamePath(src, dst)
 		})
 		if renameErr == nil {
-			return nil
+			return false, nil
 		}
 		if !isFallbackRenameErr(renameErr) {
-			return fmt.Errorf("移动 %s 失败：%w", name, renameErr)
+			return false, fmt.Errorf("移动 %s 失败：%w", name, renameErr)
 		}
 		initialErr = renameErr
 	}
 	// On Windows, renaming a directory (e.g. bots) fails with Access is denied
 	// whenever Explorer, antivirus, Search Indexer, or any open handle touches a
 	// file or subfolder inside it, even though the files are freely readable.
-	// Copy into the destination first so no user data is lost, then clean up the
-	// legacy copy on a best-effort basis.
+	// Copy into the destination instead and leave the legacy files untouched.
 	if copyErr := copyEntry(src, dst, map[string]bool{}); copyErr != nil {
-		return fmt.Errorf("移动 %s 失败（重命名：%v；复制回退：%w）", name, initialErr, copyErr)
+		return false, fmt.Errorf("移动 %s 失败（重命名：%v；复制回退：%w）", name, initialErr, copyErr)
 	}
-	if rmErr := removeAllForce(src); rmErr != nil {
-		log.Printf("Vane: 已通过复制迁移 %s，但旧路径 %s 暂无法删除（可忽略）：%v", name, src, rmErr)
-	}
-	return nil
+	return true, nil
 }
 
 func copyEntry(src, dst string, visited map[string]bool) error {
