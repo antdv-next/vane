@@ -129,10 +129,14 @@ function mergeUsage(turn: TrajectoryTurn, usage: Json | undefined) {
     "output_tokens",
     "cache_read_input_tokens",
     "cache_creation_input_tokens",
+    "credits",
   ]) {
     if (typeof usage[key] === "number") {
       prev[key] = (Number(prev[key]) || 0) + usage[key];
     }
+  }
+  if (typeof usage.context_usage_ratio === "number") {
+    prev.contextRatio = usage.context_usage_ratio;
   }
   turn.usage = prev;
 }
@@ -267,6 +271,9 @@ export function parseClaudeLines(lines: Iterable<string>): ClaudeTrajectory {
       }
       case "assistant": {
         const blocks = Array.isArray(row.message?.content) ? row.message.content : [];
+        if (typeof row.message?.model === "string" && row.message.model) {
+          tr.meta.model = row.message.model;
+        }
         const turn = currentTurn(tr, t);
         const step = currentStep(turn, t);
         mergeUsage(turn, row.message?.usage);
@@ -340,7 +347,10 @@ export function parseClaudeLines(lines: Iterable<string>): ClaudeTrajectory {
           kind: "notice",
           startedAt: t,
           endedAt: t,
-          text: String(row.subtype ?? "system"),
+          text:
+            typeof row.content === "string" && row.content.trim()
+              ? row.content
+              : String(row.subtype ?? "system"),
           level: "info",
           source: "notice",
         });

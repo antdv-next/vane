@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"net/url"
 	"os"
@@ -17,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 // API is the service the page calls: bound as "Host" in the desktop app and
@@ -1636,39 +1639,579 @@ func safePayloadName(name string) bool {
 	return true
 }
 
-// SessionTrajectory returns the tail of an agent's own session JSONL for the
-// given ACP session id: Claude Code lives under ~/.claude/projects, CodeBuddy
-// under ~/.codebuddy/projects. Parsing happens in packages/claude-trajectory on
-// the frontend; the host only reads the file (bounded, UUID-only).
+// SessionTrajectory returns the tail of an agent's own session log for the
+// given ACP session id. Each agent has a different on-disk layout; the host
+// only locates and reads the bounded log (and decompresses zstd frames),
+// while parsing happens in packages/claude-trajectory on the frontend.
 func (a *API) SessionTrajectory(agentID, sessionID string) (string, error) {
-	if !isSessionUUID(sessionID) {
+	if !isSafeTrajectorySessionID(sessionID) {
 		return "", nil
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
+	kind := trajectoryAgentKind(agentID)
+	switch kind {
+	case "claude", "codebuddy", "qoder", "command-code":
+		roots := claudeFamilyProjectsRoots(kind)
+		if data, ok := findPlainProjectTrajectory(roots, sessionID); ok {
+			return string(data), nil
+		}
+		return "", nil
+	case "pi", "oh-my-pi":
+		cfg := piFamilyConfigs()[kind]
+		if data, ok := findPiTrajectory(cfg.sessionsDir(), sessionID); ok {
+			return string(data), nil
+		}
+		return "", nil
+	case "codex":
+		if data, ok := findCodexTrajectory(sessionID); ok {
+			return string(data), nil
+		}
+		return "", nil
+	case "dsh":
+		if data, ok := findDshTrajectory(sessionID); ok {
+			return string(data), nil
+		}
+		return "", nil
+	case "grok":
+		if text, ok := findGrokTrajectory(sessionID); ok {
+			return text, nil
+		}
+		return "", nil
+	case "opencode":
+		if text, ok := opencodeLegacyTrajectory(sessionID); ok {
+			return text, nil
+		}
+		return opencodeSQLiteTrajectory(a, sessionID), nil
+	default:
 		return "", nil
 	}
-	roots := []string{filepath.Join(home, ".claude", "projects")}
-	if strings.Contains(strings.ToLower(agentID), "codebuddy") {
-		roots = []string{filepath.Join(home, ".codebuddy", "projects"), filepath.Join(home, ".claude", "projects")}
+}
+
+func trajectoryAgentKind(agentID string) string {
+	s := strings.ToLower(strings.TrimSpace(agentID))
+	switch {
+	case strings.Contains(s, "codebuddy"):
+		return "codebuddy"
+	case strings.Contains(s, "qoder"):
+		return "qoder"
+	case strings.Contains(s, "command") && strings.Contains(s, "code"):
+		return "command-code"
+	case strings.Contains(s, "claude"):
+		return "claude"
+	case strings.Contains(s, "oh-my-pi") || strings.Contains(s, "ohmy") || s == "omp":
+		return "oh-my-pi"
+	case s == "pi" || strings.HasPrefix(s, "pi-"):
+		return "pi"
+	case strings.Contains(s, "codex"):
+		return "codex"
+	case s == "dsh" || strings.HasPrefix(s, "dsh-"):
+		return "dsh"
+	case strings.Contains(s, "grok"):
+		return "grok"
+	case strings.Contains(s, "opencode"):
+		return "opencode"
+	default:
+		return ""
 	}
+}
+
+func isSafeTrajectorySessionID(s string) bool {
+	if isSessionUUID(s) {
+		return true
+	}
+	prefix := ""
+	switch {
+	case strings.HasPrefix(s, "ses_"):
+		prefix = "ses_"
+	case strings.HasPrefix(s, "session-"):
+		prefix = "session-"
+	default:
+		return false
+	}
+	if len(s) <= len(prefix)+3 || len(s) > 128 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		alnum := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+		if !alnum && c != '-' && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func claudeFamilyProjectsRoots(kind string) []string {
+	cfgKey := kind
+	if kind == "claude" {
+		cfgKey = "claude-code"
+	}
+	cfg, ok := claudeFamilyConfigs()[cfgKey]
+	if !ok {
+		return nil
+	}
+	roots := []string{cfg.projectsDir()}
+	if kind == "codebuddy" {
+		fallback := filepath.Join(expandHome("~"), ".claude", "projects")
+		if fallback != roots[0] {
+			roots = append(roots, fallback)
+		}
+	}
+	return roots
+}
+
+func findPlainProjectTrajectory(roots []string, sessionID string) ([]byte, bool) {
+	name := sessionID + ".jsonl"
 	for _, root := range roots {
-		candidates := []string{filepath.Join(root, sessionID+".jsonl")}
-		entries, err := os.ReadDir(root)
-		if err == nil {
+		candidates := []string{filepath.Join(root, name)}
+		if entries, err := os.ReadDir(root); err == nil {
 			for _, entry := range entries {
 				if entry.IsDir() {
-					candidates = append(candidates, filepath.Join(root, entry.Name(), sessionID+".jsonl"))
+					candidates = append(candidates, filepath.Join(root, entry.Name(), name))
 				}
 			}
 		}
 		for _, path := range candidates {
-			if data, ok := readTailBounded(path, maxTrajectoryBytes); ok {
-				return string(data), nil
+			if data, ok := readTailBounded(path, maxTrajectoryBytes); ok && len(data) > 0 {
+				return data, true
 			}
 		}
 	}
-	return "", nil
+	return nil, false
+}
+
+func findPiTrajectory(root, sessionID string) ([]byte, bool) {
+	var found []byte
+	ok := false
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		name := d.Name()
+		if !strings.HasSuffix(name, ".jsonl") {
+			return nil
+		}
+		stem := strings.TrimSuffix(name, ".jsonl")
+		if stem != sessionID && !strings.HasSuffix(stem, "_"+sessionID) {
+			return nil
+		}
+		if data, readOK := readTailBounded(path, maxTrajectoryBytes); readOK && len(data) > 0 {
+			found = data
+			ok = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return found, ok
+}
+
+func findCodexTrajectory(sessionID string) ([]byte, bool) {
+	roots := []string{codexSessionsDir(), filepath.Join(codexBaseDir(), "archived_sessions")}
+	for _, root := range roots {
+		var found []byte
+		ok := false
+		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			name := d.Name()
+			trimmed := strings.TrimSuffix(strings.TrimSuffix(name, ".zstd"), ".zst")
+			if !strings.HasSuffix(trimmed, ".jsonl") {
+				return nil
+			}
+			stem := strings.TrimSuffix(trimmed, ".jsonl")
+			if stem != sessionID && !strings.HasSuffix(stem, "-"+sessionID) {
+				return nil
+			}
+			var data []byte
+			var readOK bool
+			if strings.HasSuffix(name, ".zstd") || strings.HasSuffix(name, ".zst") {
+				data, readOK = readTailZstdBounded(path, maxTrajectoryBytes)
+			} else {
+				data, readOK = readTailBounded(path, maxTrajectoryBytes)
+			}
+			if readOK && len(data) > 0 {
+				found = data
+				ok = true
+				return fs.SkipAll
+			}
+			return nil
+		})
+		if ok {
+			return found, true
+		}
+	}
+	return nil, false
+}
+
+func readTailZstdBounded(path string, maxBytes int64) ([]byte, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
+		return nil, false
+	}
+	dec, err := zstd.NewReader(f)
+	if err != nil {
+		return nil, false
+	}
+	defer dec.Close()
+	tail := make([]byte, 0, maxBytes)
+	buf := make([]byte, 32*1024)
+	truncated := false
+	for {
+		n, readErr := dec.Read(buf)
+		if n > 0 {
+			chunk := buf[:n]
+			if int64(len(chunk)) >= maxBytes {
+				truncated = true
+				tail = append(tail[:0], chunk[len(chunk)-int(maxBytes):]...)
+			} else {
+				if int64(len(tail)+len(chunk)) > maxBytes {
+					drop := int64(len(tail)+len(chunk)) - maxBytes
+					tail = tail[drop:]
+					truncated = true
+				}
+				tail = append(tail, chunk...)
+			}
+		}
+		if readErr != nil {
+			if readErr == io.EOF {
+				break
+			}
+			return nil, false
+		}
+	}
+	if truncated && len(tail) > 0 {
+		if idx := bytes.IndexByte(tail, '\n'); idx >= 0 {
+			tail = tail[idx+1:]
+		}
+	}
+	return tail, true
+}
+
+func dshSessionsDir() string {
+	if env := strings.TrimSpace(os.Getenv("DSH_HOME")); env != "" {
+		return filepath.Join(expandHome(env), "sessions")
+	}
+	return filepath.Join(expandHome("~"), ".dsh", "sessions")
+}
+
+func dshLogVersion(name string) (int, bool) {
+	trimmed := strings.TrimSuffix(strings.TrimSuffix(name, ".zstd"), ".zst")
+	if !strings.HasPrefix(trimmed, "session.v") || !strings.HasSuffix(trimmed, ".jsonl") {
+		return 0, false
+	}
+	mid := strings.TrimSuffix(strings.TrimPrefix(trimmed, "session.v"), ".jsonl")
+	if mid == "" {
+		return 0, false
+	}
+	v, err := strconv.Atoi(mid)
+	if err != nil || v <= 0 {
+		return 0, false
+	}
+	return v, true
+}
+
+func readDshSessionDir(dir string) ([]byte, bool) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, false
+	}
+	type candidate struct {
+		path    string
+		version int
+		zstd    bool
+	}
+	var candidates []candidate
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		version, ok := dshLogVersion(name)
+		if !ok {
+			continue
+		}
+		candidates = append(candidates, candidate{
+			path:    filepath.Join(dir, name),
+			version: version,
+			zstd:    strings.HasSuffix(name, ".zstd") || strings.HasSuffix(name, ".zst"),
+		})
+	}
+	slices.SortFunc(candidates, func(a, b candidate) int {
+		if a.version != b.version {
+			if a.version > b.version {
+				return -1
+			}
+			return 1
+		}
+		if a.zstd != b.zstd {
+			if a.zstd {
+				return -1
+			}
+			return 1
+		}
+		return 0
+	})
+	for _, c := range candidates {
+		var data []byte
+		var ok bool
+		if c.zstd {
+			data, ok = readTailZstdBounded(c.path, maxTrajectoryBytes)
+		} else {
+			data, ok = readTailBounded(c.path, maxTrajectoryBytes)
+		}
+		if ok && len(data) > 0 {
+			return data, true
+		}
+	}
+	return nil, false
+}
+
+func findDshTrajectory(sessionID string) ([]byte, bool) {
+	targets := map[string]bool{sessionID: true}
+	if strings.HasPrefix(sessionID, "session-") {
+		targets[strings.TrimPrefix(sessionID, "session-")] = true
+	} else {
+		targets["session-"+sessionID] = true
+	}
+	root := dshSessionsDir()
+	var found []byte
+	ok := false
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() || path == root {
+			return nil
+		}
+		if !targets[d.Name()] {
+			return nil
+		}
+		if data, hit := readDshSessionDir(path); hit {
+			found = data
+			ok = true
+			return fs.SkipAll
+		}
+		return fs.SkipDir
+	})
+	return found, ok
+}
+
+func findGrokTrajectory(sessionID string) (string, bool) {
+	root := grokSessionsDir()
+	var dir string
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() || path == root {
+			return nil
+		}
+		if d.Name() == sessionID {
+			dir = path
+			return fs.SkipAll
+		}
+		return nil
+	})
+	if dir == "" {
+		return "", false
+	}
+	updates, ok := readTailBounded(filepath.Join(dir, "updates.jsonl"), maxTrajectoryBytes)
+	if !ok || len(bytes.TrimSpace(updates)) == 0 {
+		return "", false
+	}
+	var sb strings.Builder
+	if summary, ok := readFileBounded(filepath.Join(dir, "summary.json"), 1<<20); ok {
+		trimmed := bytes.TrimSpace(summary)
+		if len(trimmed) > 0 && json.Valid(trimmed) {
+			sb.WriteString(`{"type":"grok-summary","summary":`)
+			sb.Write(trimmed)
+			sb.WriteString("}\n")
+		}
+	}
+	if sysPrompt, ok := readFileBounded(filepath.Join(dir, "system_prompt.txt"), 1<<20); ok {
+		if len(bytes.TrimSpace(sysPrompt)) > 0 {
+			line, err := json.Marshal(map[string]string{"type": "grok-system", "text": string(sysPrompt)})
+			if err == nil {
+				sb.Write(line)
+				sb.WriteByte('\n')
+			}
+		}
+	}
+	sb.Write(updates)
+	return sb.String(), true
+}
+
+func opencodeLegacyTrajectory(sessionID string) (string, bool) {
+	storageDir := opencodeStorageDir()
+	sessionRoot := filepath.Join(storageDir, "session")
+	name := sessionID + ".json"
+	var sessionRaw []byte
+	tryPath := func(path string) bool {
+		if strings.HasSuffix(path, ".json") && filepath.Base(path) != name {
+			return false
+		}
+		raw, ok := readFileBounded(path, 4<<20)
+		if !ok || !json.Valid(raw) {
+			return false
+		}
+		var sf struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(raw, &sf) == nil && sf.ID != "" && sf.ID != sessionID {
+			return false
+		}
+		sessionRaw = raw
+		return true
+	}
+	candidates := []string{filepath.Join(sessionRoot, name)}
+	if entries, err := os.ReadDir(sessionRoot); err == nil {
+		for _, entry := range entries {
+			if entry.IsDir() {
+				candidates = append(candidates, filepath.Join(sessionRoot, entry.Name(), name))
+			}
+		}
+	}
+	for _, path := range candidates {
+		if tryPath(path) {
+			break
+		}
+	}
+	if sessionRaw == nil {
+		_ = filepath.WalkDir(sessionRoot, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || d.Name() != name {
+				return nil
+			}
+			if tryPath(path) {
+				return fs.SkipAll
+			}
+			return nil
+		})
+	}
+	if sessionRaw == nil {
+		return "", false
+	}
+
+	messageDir := filepath.Join(storageDir, "message", sessionID)
+	entries, err := os.ReadDir(messageDir)
+	if err != nil {
+		return "", false
+	}
+	type messageEntry struct {
+		id      string
+		created int64
+		raw     json.RawMessage
+	}
+	var messages []messageEntry
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		raw, ok := readFileBounded(filepath.Join(messageDir, entry.Name()), 4<<20)
+		if !ok || !json.Valid(raw) {
+			continue
+		}
+		var meta struct {
+			ID   string `json:"id"`
+			Time struct {
+				Created int64 `json:"created"`
+			} `json:"time"`
+		}
+		_ = json.Unmarshal(raw, &meta)
+		if meta.ID == "" {
+			meta.ID = strings.TrimSuffix(entry.Name(), ".json")
+		}
+		messages = append(messages, messageEntry{id: meta.ID, created: meta.Time.Created, raw: json.RawMessage(raw)})
+	}
+	if len(messages) == 0 {
+		return "", false
+	}
+	slices.SortFunc(messages, func(a, b messageEntry) int {
+		if a.created != b.created {
+			if a.created < b.created {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.id, b.id)
+	})
+	type docMessage struct {
+		Message json.RawMessage   `json:"message"`
+		Parts   []json.RawMessage `json:"parts"`
+	}
+	budget := maxTrajectoryBytes - len(sessionRaw) - 256
+	if budget < 1024 {
+		budget = 1024
+	}
+	selected := make([]docMessage, 0, 16)
+	for i := len(messages) - 1; i >= 0; i-- {
+		msg := messages[i]
+		partDir := filepath.Join(storageDir, "part", msg.id)
+		partFiles, _ := os.ReadDir(partDir)
+		slices.SortFunc(partFiles, func(a, b fs.DirEntry) int {
+			return strings.Compare(a.Name(), b.Name())
+		})
+		var parts []json.RawMessage
+		size := len(msg.raw) + 128
+		for _, pf := range partFiles {
+			if pf.IsDir() || !strings.HasSuffix(pf.Name(), ".json") {
+				continue
+			}
+			raw, ok := readFileBounded(filepath.Join(partDir, pf.Name()), 4<<20)
+			if !ok || !json.Valid(raw) {
+				continue
+			}
+			if size+len(raw) > budget && len(selected) > 0 {
+				continue
+			}
+			parts = append(parts, json.RawMessage(raw))
+			size += len(raw)
+		}
+		if size > budget && len(selected) > 0 {
+			break
+		}
+		selected = append(selected, docMessage{Message: msg.raw, Parts: parts})
+		budget -= size
+		if budget <= 0 {
+			break
+		}
+	}
+	slices.Reverse(selected)
+	doc := struct {
+		Session  json.RawMessage `json:"session"`
+		Messages []docMessage    `json:"messages"`
+	}{Session: sessionRaw, Messages: selected}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return "", false
+	}
+	return string(out), true
+}
+
+func opencodeSQLiteTrajectory(a *API, sessionID string) string {
+	dbPath := filepath.Join(filepath.Dir(opencodeStorageDir()), "opencode.db")
+	if info, err := os.Stat(dbPath); err != nil || info.IsDir() {
+		return ""
+	}
+	if a == nil || a.h == nil {
+		return ""
+	}
+	sc := a.h.aliveSidecar()
+	if sc == nil {
+		var err error
+		sc, err = a.h.sidecar()
+		if err != nil {
+			return ""
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	var out string
+	if err := sc.call(ctx, "sessionTrajectory", map[string]any{
+		"sessionId": sessionID,
+		"dbPath":    dbPath,
+	}, &out); err != nil {
+		return ""
+	}
+	return out
 }
 
 // SessionPromptPayload returns the raw CodeBuddy trace payload (the recorded

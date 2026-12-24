@@ -27,6 +27,18 @@ export interface ToolCall {
   parentToolCallId?: string;
 }
 
+export interface PlanEntry {
+  content: string;
+  priority: "high" | "medium" | "low";
+  status: "pending" | "in_progress" | "completed";
+}
+
+export interface PermissionOption {
+  optionId: string;
+  name: string;
+  kind: string;
+}
+
 export interface TrajectoryRecord {
   id: string;
   kind: TrajectoryRecordKind;
@@ -38,6 +50,12 @@ export interface TrajectoryRecord {
   text?: string;
   toolCall?: ToolCall;
   parentToolCallId?: string;
+  permission?: {
+    requestId: string;
+    options: PermissionOption[];
+    resolved?: { optionId: string | null; auto?: boolean };
+  };
+  plan?: PlanEntry[];
   usage?: Record<string, unknown>;
   level?: "info" | "warn" | "error";
   source: string;

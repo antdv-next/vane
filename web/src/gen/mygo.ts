@@ -1810,10 +1810,10 @@ export const Host = {
    */
   sessionPromptPayload: bind<[string, string], string>("Host.SessionPromptPayload", (agentID: string, sessionID: string) => [agentID, sessionID]),
   /**
-   * SessionTrajectory returns the tail of an agent's own session JSONL for the
-   * given ACP session id: Claude Code lives under ~/.claude/projects, CodeBuddy
-   * under ~/.codebuddy/projects. Parsing happens in packages/claude-trajectory on
-   * the frontend; the host only reads the file (bounded, UUID-only).
+   * SessionTrajectory returns the tail of an agent's own session log for the
+   * given ACP session id. Each agent has a different on-disk layout; the host
+   * only locates and reads the bounded log (and decompresses zstd frames),
+   * while parsing happens in packages/claude-trajectory on the frontend.
    */
   sessionTrajectory: bind<[string, string], string>("Host.SessionTrajectory", (agentID: string, sessionID: string) => [agentID, sessionID]),
   /** SetConfig changes a session config option, such as the model. */

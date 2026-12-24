@@ -2469,6 +2469,71 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
     return { ok: true };
   },
 
+  async sessionTrajectory(params) {
+    const sessionId = typeof params?.sessionId === "string" ? params.sessionId : "";
+    if (!sessionId || sessionId.length > 128) return "";
+    const explicitDb =
+      typeof params?.dbPath === "string" && params.dbPath.trim() ? expandTilde(params.dbPath.trim()) : "";
+    const dataHome = process.env.XDG_DATA_HOME?.trim();
+    const base = dataHome ? expandTilde(dataHome) : join(homedir(), ".local", "share");
+    const dbPath = explicitDb || join(base, "opencode", "opencode.db");
+    if (!existsSync(dbPath)) return "";
+    try {
+      const { DatabaseSync } = await import("node:sqlite");
+      const db = new DatabaseSync(dbPath);
+      try {
+        const session = db.prepare("SELECT * FROM session_v2 WHERE id = ?").get(sessionId) as
+          | Record<string, unknown>
+          | undefined;
+        if (!session) return "";
+        const messageRows = db
+          .prepare(
+            "SELECT * FROM session_message WHERE session_id = ? ORDER BY seq ASC, time_created ASC, id ASC",
+          )
+          .all(sessionId) as Record<string, unknown>[];
+        const partRows = db
+          .prepare(
+            "SELECT * FROM session_part WHERE session_id = ? ORDER BY message_id ASC, ordinal ASC, time_created ASC",
+          )
+          .all(sessionId) as Record<string, unknown>[];
+        const partsByMessage = new Map<string, Record<string, unknown>[]>();
+        for (const row of partRows) {
+          const messageId = String(row.message_id ?? "");
+          if (!messageId) continue;
+          const list = partsByMessage.get(messageId);
+          if (list) list.push(row);
+          else partsByMessage.set(messageId, [row]);
+        }
+        const maxBytes = 8 * 1024 * 1024;
+        let budget = maxBytes;
+        const selected: { message: Record<string, unknown>; parts: Record<string, unknown>[] }[] = [];
+        for (let i = messageRows.length - 1; i >= 0; i--) {
+          const message = messageRows[i]!;
+          const messageId = String(message.id ?? "");
+          const allParts = partsByMessage.get(messageId) ?? [];
+          let size = JSON.stringify(message).length + 128;
+          const parts: Record<string, unknown>[] = [];
+          for (const part of allParts) {
+            const partSize = JSON.stringify(part).length + 16;
+            if (size + partSize > budget && selected.length > 0) continue;
+            parts.push(part);
+            size += partSize;
+          }
+          if (size > budget && selected.length > 0) break;
+          selected.push({ message, parts });
+          budget -= size;
+          if (budget <= 0) break;
+        }
+        selected.reverse();
+        return JSON.stringify({ session, messages: selected });
+      } finally {
+        db.close();
+      }
+    } catch {
+      return "";
+    }
+  },
+
   async close(params) {
     const key = String(params?.key ?? "");
     invalidateOpen(key);

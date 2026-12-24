@@ -6,6 +6,13 @@ import {
   extractCodebuddySystemPrompts,
   parseClaudeJsonl,
   parseCodebuddyJsonl,
+  parseCodexJsonl,
+  parseCommandCodeJsonl,
+  parseDshJsonl,
+  parseGrokJsonl,
+  parseOpenCodeJsonl,
+  parsePiJsonl,
+  parseQoderJsonl,
   type ClaudeTrajectory,
 } from "../../../packages/claude-trajectory/src/index";
 import { api } from "../api";
@@ -51,17 +58,64 @@ const trajectory = computed(() =>
 const stats = computed(() => (trajectory.value ? trajectoryStats(trajectory.value) : null));
 
 const activeMeta = computed(() => (store.activeId ? store.metas[store.activeId] ?? null : null));
-const logAgentKind = computed<"codebuddy" | "claude" | "">(() => {
+type LogAgentKind =
+  | "codebuddy"
+  | "claude"
+  | "qoder"
+  | "codex"
+  | "pi"
+  | "oh-my-pi"
+  | "command-code"
+  | "dsh"
+  | "grok"
+  | "opencode";
+
+const LOG_BADGES: Record<LogAgentKind, string> = {
+  codebuddy: "CodeBuddy 日志",
+  claude: "Claude Code 日志",
+  qoder: "Qoder 日志",
+  codex: "Codex 日志",
+  pi: "Pi 日志",
+  "oh-my-pi": "Oh My Pi 日志",
+  "command-code": "Command Code 日志",
+  dsh: "DSH 日志",
+  grok: "Grok 日志",
+  opencode: "OpenCode 日志",
+};
+
+function detectLogAgentKind(agentId: string, agentName: string): LogAgentKind | "" {
+  const id = agentId.trim().toLowerCase();
+  if (id.includes("codebuddy")) return "codebuddy";
+  if (id.includes("qoder")) return "qoder";
+  if (id.includes("command") && id.includes("code")) return "command-code";
+  if (id.includes("claude")) return "claude";
+  if (id.includes("oh-my-pi") || id.includes("ohmy") || id === "omp") return "oh-my-pi";
+  if (id === "pi" || id.startsWith("pi-")) return "pi";
+  if (id.includes("codex")) return "codex";
+  if (id === "dsh" || id.startsWith("dsh-")) return "dsh";
+  if (id.includes("grok")) return "grok";
+  if (id.includes("opencode")) return "opencode";
+
+  const s = `${agentId} ${agentName}`.toLowerCase();
+  if (s.includes("codebuddy")) return "codebuddy";
+  if (s.includes("qoder")) return "qoder";
+  if (s.includes("command code") || s.includes("command-code")) return "command-code";
+  if (s.includes("claude")) return "claude";
+  if (s.includes("oh-my-pi") || s.includes("oh my pi")) return "oh-my-pi";
+  if (/(^|[^a-z])pi([^a-z]|$)/.test(s)) return "pi";
+  if (s.includes("codex")) return "codex";
+  if (s.includes("dsh")) return "dsh";
+  if (s.includes("grok")) return "grok";
+  if (s.includes("opencode")) return "opencode";
+  return "";
+}
+
+const logAgentKind = computed<LogAgentKind | "">(() => {
   const m = activeMeta.value;
   if (!m || !m.acpSessionId) return "";
-  const s = `${m.agentId} ${m.agentName}`.toLowerCase();
-  if (s.includes("codebuddy")) return "codebuddy";
-  if (s.includes("claude")) return "claude";
-  return "";
+  return detectLogAgentKind(m.agentId ?? "", m.agentName ?? "");
 });
-const logBadge = computed(() =>
-  logAgentKind.value === "codebuddy" ? "CodeBuddy 日志" : logAgentKind.value === "claude" ? "Claude Code 日志" : "",
-);
+const logBadge = computed(() => (logAgentKind.value ? LOG_BADGES[logAgentKind.value] : ""));
 
 let logLoadSeq = 0;
 async function loadAgentTrajectory() {
@@ -85,8 +139,28 @@ async function loadAgentTrajectory() {
       }
       if (generation !== logLoadSeq) return;
       parsed = parseCodebuddyJsonl(raw, { systemPrompt });
-    } else {
+    } else if (kind === "claude") {
       parsed = parseClaudeJsonl(raw);
+    } else if (kind === "qoder") {
+      parsed = parseQoderJsonl(raw);
+    } else if (kind === "codex") {
+      parsed = parseCodexJsonl(raw);
+    } else if (kind === "pi" || kind === "oh-my-pi") {
+      parsed = parsePiJsonl(raw);
+    } else if (kind === "command-code") {
+      parsed = parseCommandCodeJsonl(raw);
+    } else if (kind === "dsh") {
+      parsed = parseDshJsonl(raw);
+    } else if (kind === "grok") {
+      parsed = parseGrokJsonl(raw);
+    } else if (kind === "opencode") {
+      parsed = parseOpenCodeJsonl(raw);
+    } else {
+      return;
+    }
+    if (!parsed.turns.length) {
+      // Unreadable or still-empty session log: keep the ACP event-level trajectory.
+      return;
     }
     logTrajectory.value = parsed;
     logMeta.value = {
@@ -456,8 +530,9 @@ function recSummary(rec: TrajectoryRecord): string {
     return s ? s.slice(0, 140) : (stringify(rec.toolCall?.rawInput).replace(/\s+/g, " ").trim().slice(0, 140) || "");
   }
   if (rec.kind === "permission") {
-    const chosen = rec.permission?.resolved?.optionId;
-    return chosen ? `已选择 ${chosen}` : "等待确认";
+    if (!rec.permission?.resolved) return "等待确认";
+    const chosen = rec.permission.resolved.optionId;
+    return chosen ? `已选择 ${chosen}` : "已拒绝";
   }
   if (rec.kind === "plan") {
     return `${rec.plan?.length ?? 0} 项`;
@@ -921,7 +996,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <div v-else-if="selected.permission" class="flex flex-col gap-1">
-            <div>状态：{{ selected.permission.resolved ? `已选择 ${selected.permission.resolved.optionId}` : "等待确认" }}</div>
+            <div>状态：{{ selected.permission.resolved ? (selected.permission.resolved.optionId ? `已选择 ${selected.permission.resolved.optionId}` : "已拒绝") : "等待确认" }}</div>
             <div v-for="opt in selected.permission.options" :key="opt.optionId" class="text-ink-2">
               · {{ opt.name }} <span class="font-mono text-ink-3">({{ opt.optionId }})</span>
             </div>
