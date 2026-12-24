@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.4
+
+### English
+
+- **Windows legacy migration & lock resilience**: fixed startup failures when migrating legacy `x-chat` data directories (`Access is denied.` on `bots` / subdirectories) by retrying transient Windows locks and falling back to safe recursive copy + best-effort cleanup (clearing read-only attributes and handling non-developer-mode symlinks); added bounded wait-and-retry on `x-chat.lock` / `vane.lock` so in-app update relaunches and concurrent launches no longer fail immediately, skipped locking `legacyData` on cache-only retries, acquired `vane.lock` in desktop mode (released before `Relaunch()`), and added Windows transient-lock retry to atomic file replacement (`renameReplace`).
+- **Transfer session preview polish & CLI resume commands**: fixed missing modal padding in the Import/Export session preview dialog, separated tool calls into compact chips and `<thinking>` / `<think>` / `thought_delta` blocks into collapsible native `<details>` sections, rendered assistant replies as Markdown via `TextBlock`, and added a sticky one-click copyable CLI resume command bar (with working-directory `cd` and reveal-file button) for Claude Code, CodeBuddy, Qoder, Command Code, Pi, Oh My Pi, Codex, OpenCode, Gemini CLI, and Grok.
+- **Workspace image preview pan & wheel zoom**: upgraded the right-panel image/SVG preview to a 2D pan-and-zoom canvas supporting pointer drag panning with viewport bounds, direct cursor-anchored mouse-wheel / pinch zooming (`5%`–`1200%`) starting from the true fitted scale, double-click zoom/reset, and one-click view reset.
+
+### 简体中文
+
+- **Windows 旧数据迁移与文件锁加固**：修复 Windows 升级启动时迁移旧 `x-chat` 目录（如 `bots`）报 `Access is denied.` 导致无法启动的问题，支持瞬时锁退避重试并自动回退为安全递归复制与尽力清理（含只读属性清理与符号链接权限回退）；为 `x-chat.lock` / `vane.lock` 增加 3 秒轮询等待避免更新重启（`Relaunch`）或并发启动误报占用，仅缓存待迁移时不再阻断启动，桌面端补齐 `vane.lock` 并在退出重拉前释放，同时为原子写文件替换增加 Windows 杀软扫描重试。
+- **导入导出会话预览优化与 Resume 命令**：修复会话预览弹窗贴边无内边距的问题；将工具操作改为紧凑标签、将 `<thinking>` / `<think>` 与 `thought_delta` 拆分为原生可折叠思考块，并用 Markdown 渲染助手正文；顶部新增固定「Resume 命令」栏，自动生成带工作目录切换的终端恢复命令（覆盖 Claude Code、CodeBuddy、Qoder、Command Code、Pi、Oh My Pi、Codex、OpenCode、Gemini CLI、Grok），支持一键复制与定位会话文件。
+- **右侧面板图片预览拖拽与滚轮缩放**：将工作区右侧图片/SVG 预览升级为自由平移缩放画布，支持左键/中键任意拖动看图（带边界保护）、直接滚轮/触控板捏合以鼠标位置为锚点平滑缩放（`5%`–`1200%`）、基于真实适应比例缩放以及双击快速切换/复原。
+
 ## 0.1.3
 
 ### English
