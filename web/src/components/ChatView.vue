@@ -54,7 +54,6 @@ import { findModelOption } from "../modelOptions";
 import { stripInjectedContext } from "../promptContext";
 import { userText, type Turn } from "../transcript";
 import { getBotPreset, resolveBotAvatar, stateForLiveStatus } from "../botAvatar";
-import { openSingletonTab, workspaceTabs } from "../workspaceTabs";
 import type { Block, PermissionOption, WorktreeStatus } from "../types";
 import { useDelayedFlag } from "../useDelayedFlag";
 import BotAvatar from "./BotAvatar.vue";
@@ -587,15 +586,6 @@ async function copySessionId() {
   }
 }
 
-const trajectoryTabActive = computed(
-  () => store.workspaceOpen && workspaceTabs.tabs.find((t) => t.id === workspaceTabs.activeId)?.kind === "trajectory",
-);
-
-function openTrajectoryPanel() {
-  store.workspaceOpen = true;
-  openSingletonTab("trajectory");
-}
-
 const menu = computed(() => ({
   items: [
     { key: "rename", label: "重命名" },
@@ -868,28 +858,6 @@ async function changeDir(path: string) {
             <button class="icon-btn text-[14px]" :class="{ 'text-ink': meta.pinned }" @click="pin(meta.id, !meta.pinned)">
               <PushpinFilled v-if="meta.pinned" />
               <PushpinOutlined v-else />
-            </button>
-          </Tooltip>
-          <Tooltip title="调用轨迹" :mouse-enter-delay="0.4">
-            <button
-              class="icon-btn text-[14px]"
-              :class="{ 'text-ink': trajectoryTabActive }"
-              aria-label="打开调用轨迹"
-              @click="openTrajectoryPanel"
-            >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.85"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                class="w-[15px] h-[15px] block"
-              >
-                <circle cx="6" cy="19" r="3" />
-                <path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15" />
-                <circle cx="18" cy="5" r="3" />
-              </svg>
             </button>
           </Tooltip>
           <Tooltip :title="`工作区面板 (${isMac ? '⌘' : 'Ctrl'} J)`" :mouse-enter-delay="0.4">
