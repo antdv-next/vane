@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.3
+
+### English
+
+- **Rail jump & scroll blank-screen fixes**: fixed blank white viewports when clicking rail items (especially the last item) across the Collaboration Space feed, Bot detail modal, Chat feed, and Call Trajectory panel; stabilized virtual scroller jump settling, integer spacer rounding, and viewport-coverage checks; avoided macOS WKWebView smooth-scroll tile-drop blanking, scrollport `backdrop-filter` layers, and `TurnView` `content-visibility: auto` paint skips.
+- **Collaboration Space message delivery & queued visibility**: prevented streaming shard cursors from skipping newly pushed user messages via a `pendingSeqs` resume floor and rebuilt index summaries on summary-only resume responses; tracked `messageId`, `triggerMessageId`, and cancellation metadata so queued or cancelled user messages stay out of the feed until a member starts them; preserved and merged queued metadata across partial summary updates.
+- **Sidebar status dot alignment**: fixed misaligned running/status dots before space session rows by switching `@keyframes xc-pulse` to CSS individual `scale` and centering dots cleanly with `inset-y-0 my-auto`.
+
+### 简体中文
+
+- **Rail 跳转与滚动白屏修复**：修复协作空间主列表、Bot 执行详情弹窗、单聊列表及调用轨迹面板点击侧边 Rail（尤其是最后一项）时出现白屏的问题；加固虚拟滚动跳转收敛、spacer 整数取整与视口覆盖兜底，并在 macOS WKWebView 下禁用会丢块的原生平滑滚动、补齐 `isolation: isolate`、移除滚动内容区的 `backdrop-filter` 与 `TurnView` 的 `content-visibility: auto`。
+- **协作空间消息防吞与排队可见性**：新增 `pendingSeqs` 游标回退避免流式分片跳过新发出的用户消息，修复仅返回 summary 时未刷新 `state.index` 及部分合并丢失 metadata 的问题；补齐 `messageId`、`triggerMessageId` 与取消关联元数据，确保排队中或启动前已取消的消息不会提前混入消息流。
+- **侧栏运行中状态点对齐**：将 `@keyframes xc-pulse` 改为独立 CSS `scale` 属性避免覆盖位移，并将协作空间活跃/归档会话行的状态点改为 `inset-y-0 my-auto` 精确垂直居中（同时修复无效的 `top-[50%_-_3px]`）。
+
 ## 0.1.2
 
 ### English
