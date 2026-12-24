@@ -3361,7 +3361,7 @@ watch(
                     >
                       <span
                         v-if="spaceSessionStatusDot(s)"
-                        class="absolute left-[3px] top-1/2 -translate-y-1/2 w-[6px] h-[6px] rounded-full pointer-events-none"
+                        class="absolute left-[3px] top-[50%_-_3px] -translate-y-1/2 w-[6px] h-[6px] rounded-full pointer-events-none"
                         :class="spaceSessionStatusDot(s)?.dot"
                         :title="spaceSessionStatusDot(s)?.label"
                       />
