@@ -325,6 +325,33 @@ describe("Space load selection and lifetime", () => {
     expect(mocks.api.sendSpace).toHaveBeenLastCalledWith("B", "B-session", [{ type: "text", text: "test" }], expect.any(String));
   });
 
+  it("switches activeWorkspaceCwd and activeSpaceSessionDir per session when unbound, and prefers sp.cwd when bound", async () => {
+    mod.store.navMode = "space";
+    mod.store.spaces.A = {
+      ...mod.store.spaces.A,
+      dir: "/spaces/A",
+      cwd: "",
+      workspaceDir: "/spaces/A/sessions/s1/workspace",
+      activeSessionId: "s1",
+      sessions: [
+        { id: "s1", name: "会话 1", createdAt: 1, updatedAt: 1, dir: "/spaces/A/sessions/s1", workspaceDir: "/spaces/A/sessions/s1/workspace" },
+        { id: "s2", name: "会话 2", createdAt: 2, updatedAt: 2, dir: "/spaces/A/sessions/s2", workspaceDir: "/spaces/A/sessions/s2/workspace" },
+      ],
+    };
+    mod.store.activeSpaceId = "A";
+    mod.store.activeSpaceSessionId = "s1";
+    expect(mod.activeWorkspaceCwd.value).toBe("/spaces/A/sessions/s1/workspace");
+    expect(mod.activeSpaceSessionDir.value).toBe("/spaces/A/sessions/s1");
+
+    mod.store.activeSpaceSessionId = "s2";
+    expect(mod.activeWorkspaceCwd.value).toBe("/spaces/A/sessions/s2/workspace");
+    expect(mod.activeSpaceSessionDir.value).toBe("/spaces/A/sessions/s2");
+
+    mod.store.spaces.A = { ...mod.store.spaces.A, cwd: "/projects/repo" };
+    expect(mod.activeWorkspaceCwd.value).toBe("/projects/repo");
+    expect(mod.activeSpaceSessionDir.value).toBe("/spaces/A/sessions/s2");
+  });
+
   it("rechecks selection after a warm resume, including switches within the same space", async () => {
     await mod.selectSpaceSession("A", "old");
     mod.store.spaceTranscriptSessions.old.state.latestSeq = 1;

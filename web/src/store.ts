@@ -180,8 +180,8 @@ export const store = reactive({
   ),
   workspaceExpanded: localStorage.getItem("x-chat.workspaceExpanded") === "1",
   workspaceFileMode: "tree" as WorkspaceFileMode,
-  /** In space mode, toggles the right Files pane between the working directory and space metadata directory. */
-  spaceFileScope: "workspace" as "workspace" | "meta",
+  /** In space mode, toggles the right Files pane between the working directory, active session directory, and space metadata directory. */
+  spaceFileScope: "workspace" as "workspace" | "session" | "meta",
   workspaceSearchFocusSeq: 0,
   /** Pending file to reveal and highlight in the WorkspacePanel file tree. */
   workspaceReveal: null as { path: string[]; seq: number } | null,
@@ -751,6 +751,9 @@ export const activeSpaceSession = computed(() => {
   if (!sp || !store.activeSpaceSessionId) return null;
   return sp.sessions?.find((s) => s.id === store.activeSpaceSessionId) ?? null;
 });
+export const activeSpaceSessionDir = computed(() =>
+  store.navMode === "space" ? activeSpaceSession.value?.dir || "" : "",
+);
 export const LEADER_BOT_ID = "__leader__";
 
 // Live member rows for the active space; falls back to a static roster derived
@@ -798,8 +801,8 @@ export const activeSpaceNumberedBots = computed(() =>
 export const activeWorkspaceCwd = computed(() => {
   if (store.navMode === "space") {
     const sp = activeSpace.value;
-    if (sp) return sp.cwd || sp.workspaceDir || sp.dir || "";
-    return "";
+    if (!sp) return "";
+    return sp.cwd || activeSpaceSession.value?.workspaceDir || sp.workspaceDir || sp.dir || "";
   }
   if (activeMeta.value) return activeMeta.value.cwd || "";
   if (store.cwdInitialized) return store.currentCwd || "";

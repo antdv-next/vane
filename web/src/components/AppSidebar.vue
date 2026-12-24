@@ -3737,7 +3737,7 @@ watch(
       @cancel="spaceToDelete = null"
     >
       <p class="m-0 text-[13px] text-ink-2">
-        将删除「{{ spaceToDelete?.name }}」的聊天记录与空间资料目录（SOUL.md / MEMORY.md / ROSTER.md）<template v-if="!spaceToDelete?.cwd">，以及空间独立工作区（workspace/）中的全部文件</template>，各个 Bot 本身不受影响。
+        将删除「{{ spaceToDelete?.name }}」的全部会话、聊天记录与空间资料目录（SOUL.md / MEMORY.md / ROSTER.md）<template v-if="!spaceToDelete?.cwd">，以及各会话独立工作区中的全部文件</template>，各个 Bot 本身不受影响。
       </p>
       <p v-if="spaceToDelete?.cwd" class="m-0 mt-2 text-[12px] text-ink-3">
         已绑定的工作目录 <code class="font-mono text-ink-2">{{ spaceToDelete.cwd }}</code> 不会被删除。
@@ -3771,7 +3771,7 @@ watch(
       @cancel="spaceSessionToDelete = null"
     >
       <p class="m-0 text-[13px] text-ink-2">
-        将删除会话「{{ spaceSessionToDelete?.name }}」及其全部聊天记录，空间成员与共享记忆（MEMORY.md）不受影响。
+        将删除会话「{{ spaceSessionToDelete?.name }}」及其聊天记录、会话记忆（MEMORY.md）与会话独立工作区中的文件，空间成员与空间总记忆不受影响。
       </p>
     </Modal>
 

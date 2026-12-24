@@ -1494,13 +1494,13 @@ function submit() {
             <template v-else-if="activeTab === 'memory'">
               <div class="flex flex-col gap-2 flex-1">
                 <div class="text-[11.5px] text-ink-3">
-                  空间共享长期记忆：由空间超管统一维护，你也可以直接在这里编辑。
+                  空间总记忆（跨会话大体总结与长期共识）：由空间超管统一维护，你也可以直接在这里编辑。单个会话的具体进展与产物记录在各自会话的 MEMORY.md 中。
                 </div>
                 <Input.TextArea
                   v-model:value="draftMemory"
                   :rows="14"
                   class="font-mono !text-[12px]"
-                  placeholder="# 共享长期记忆"
+                  placeholder="# 空间总记忆"
                 />
               </div>
             </template>

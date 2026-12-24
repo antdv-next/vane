@@ -702,7 +702,7 @@ export interface Space {
   cwd?: string;
   /** on-disk space metadata directory (~/.config/x-chat/spaces/<id>) */
   dir?: string;
-  /** derived effective working directory (Cwd when bound, otherwise Dir/workspace) */
+  /** derived effective working directory (Cwd when bound, otherwise active session's Dir/workspace) */
   workspaceDir?: string;
   /** "agent" (space super-admin Leader Bot) | "bot" (an existing member Bot) */
   leaderMode?: string;
@@ -1016,9 +1016,9 @@ export interface SpaceSendOptions {
 }
 
 /**
- * SpaceSession is one collaboration thread inside a space: its own transcript
- * and fresh member agent contexts, while the space's members / SOUL / MEMORY
- * stay shared.
+ * SpaceSession is one collaboration thread inside a space: its own transcript,
+ * session-local memory, isolated workspace directory, and fresh member agent
+ * contexts, while the space's members / SOUL / top-level summary MEMORY stay shared.
  */
 export interface SpaceSession {
   id: string;
@@ -1027,6 +1027,9 @@ export interface SpaceSession {
   archived?: boolean;
   createdAt: number;
   updatedAt: number;
+  /** Derived on-disk directories (not persisted in sessions.json): */
+  dir?: string;
+  workspaceDir?: string;
 }
 
 /** SpaceSessionDone reports that a space session has settled to idle after a run chain. */
@@ -1036,6 +1039,16 @@ export interface SpaceSessionDone {
   botId?: string;
   botName?: string;
   error?: string;
+}
+
+/** SpaceSessionFiles holds a single session's on-disk MEMORY.md and workspace paths. */
+export interface SpaceSessionFiles {
+  spaceId: string;
+  sessionId: string;
+  dir: string;
+  workspaceDir: string;
+  memory: string;
+  memoryPath: string;
 }
 
 /** SpaceSessionManifest is the small, authoritative entry point for a v2 session. */
@@ -1604,6 +1617,8 @@ export const Host = {
   getSpaceFiles: bind<[string], SpaceFiles>("Host.GetSpaceFiles", (id: string) => [id]),
   getSpaceIndexPage: bind<[string, string, string], SpaceIndexPageResult>("Host.GetSpaceIndexPage", (id: string, sessionID: string, pageID: string) => [id, sessionID, pageID]),
   getSpaceIndexPageBySeq: bind<[string, string, number], SpaceIndexPageResult>("Host.GetSpaceIndexPageBySeq", (id: string, sessionID: string, beforeSeq: number) => [id, sessionID, beforeSeq]),
+  /** GetSpaceSessionFiles returns one session's on-disk MEMORY.md and workspace paths. */
+  getSpaceSessionFiles: bind<[string, string], SpaceSessionFiles>("Host.GetSpaceSessionFiles", (id: string, sessionID: string) => [id, sessionID]),
   getSpaceShard: bind<[string, string, string], SpaceShard>("Host.GetSpaceShard", (id: string, sessionID: string, itemID: string) => [id, sessionID, itemID]),
   getSpaceToolDetail: bind<[string, string, string], SpaceToolDetail>("Host.GetSpaceToolDetail", (id: string, sessionID: string, toolCallID: string) => [id, sessionID, toolCallID]),
   /** GitCheckout switches the git repository at path to branch and returns updated info. */
@@ -1785,6 +1800,8 @@ export const Host = {
   saveSettings: bind<[Settings], Settings>("Host.SaveSettings", (s: Settings) => [s]),
   /** SaveSpaceFiles saves edits to a space's SOUL.md, MEMORY.md, and LEADER.md. */
   saveSpaceFiles: bind<[string, string, string, string], SpaceFiles>("Host.SaveSpaceFiles", (id: string, soul: string, memory: string, leader: string) => [id, soul, memory, leader]),
+  /** SaveSpaceSessionMemory saves edits to one session's on-disk MEMORY.md. */
+  saveSpaceSessionMemory: bind<[string, string, string], SpaceSessionFiles>("Host.SaveSpaceSessionMemory", (id: string, sessionID: string, memory: string) => [id, sessionID, memory]),
   /**
    * SaveTransferArchive writes a finished export to the path chosen in the
    * native save dialog. It returns the selected absolute path for the result UI.
