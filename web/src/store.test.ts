@@ -913,6 +913,7 @@ describe("btw ephemeral side chats", () => {
     expect(mod.store.btwThreads.chat).toBeUndefined();
     expect(mod.store.metas["btw-1"]).toBeUndefined();
     expect(mod.store.transcripts["btw-1"]).toBeUndefined();
+    expect(mod.store.trajectories["btw-1"]).toBeUndefined();
 
     // The next send opens a fresh ephemeral thread.
     const nextMeta: Meta = { ...btwMeta, id: "btw-2" };

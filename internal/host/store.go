@@ -823,6 +823,7 @@ func (st *streamCompactState) compact(ev []Event, e Event, scopedByRun bool) []E
 	case "tool_call_update", "tool_call":
 		call, _ := e["toolCall"].(map[string]any)
 		id, _ := call["toolCallId"].(string)
+		et := eventInt(e["t"])
 		if id != "" {
 			key := id
 			if scopedByRun {
@@ -846,6 +847,7 @@ func (st *streamCompactState) compact(ev []Event, e Event, scopedByRun bool) []E
 			}
 			if idx >= 0 {
 				prev, _ := ev[idx]["toolCall"].(map[string]any)
+				call = withToolCallTiming(call, prev, ev[idx], et)
 				if st.mutableIdx == idx && prev != nil {
 					for k, v := range call {
 						prev[k] = v
@@ -877,11 +879,11 @@ func (st *streamCompactState) compact(ev []Event, e Event, scopedByRun bool) []E
 			added["type"] = "tool_call"
 		}
 		if call != nil {
-			cpCall := make(map[string]any, len(call))
+			cpCall := make(map[string]any, len(call)+3)
 			for k, v := range call {
 				cpCall[k] = v
 			}
-			added["toolCall"] = cpCall
+			added["toolCall"] = withToolCallTiming(cpCall, nil, e, et)
 		}
 		ev = append(ev, added)
 		st.mutableIdx = len(ev) - 1
@@ -978,6 +980,60 @@ func findToolCallBackward(ev []Event, id, runID string, scopedByRun bool) int {
 		}
 	}
 	return -1
+}
+
+// eventInt reads a numeric event field regardless of whether it came from a
+// live Go map or a JSON-decoded archive (which yields float64).
+func eventInt(v any) int64 {
+	switch n := v.(type) {
+	case int64:
+		return n
+	case int:
+		return int64(n)
+	case float64:
+		if math.IsNaN(n) || math.IsInf(n, 0) {
+			return 0
+		}
+		return int64(n)
+	case json.Number:
+		if i, err := n.Int64(); err == nil {
+			return i
+		}
+		if f, err := n.Float64(); err == nil {
+			return int64(f)
+		}
+	}
+	return 0
+}
+
+// withToolCallTiming stamps start/end timestamps on a tool-call snapshot so
+// folded archive transcripts retain the same timing as the live event stream.
+func withToolCallTiming(call, prev map[string]any, event Event, et int64) map[string]any {
+	if call == nil || et <= 0 {
+		return call
+	}
+	out := make(map[string]any, len(call)+3)
+	for k, v := range call {
+		out[k] = v
+	}
+	startedAt := eventInt(out["startedAt"])
+	if startedAt <= 0 && prev != nil {
+		startedAt = eventInt(prev["startedAt"])
+	}
+	if startedAt <= 0 {
+		startedAt = eventInt(event["t"])
+	}
+	if startedAt <= 0 {
+		startedAt = et
+	}
+	out["startedAt"] = startedAt
+	if status, _ := out["status"].(string); status == "completed" || status == "failed" || status == "cancelled" {
+		out["endedAt"] = et
+		if et >= startedAt {
+			out["durationMs"] = et - startedAt
+		}
+	}
+	return out
 }
 
 // compact appends e to a transcript, merging it into what it updates within

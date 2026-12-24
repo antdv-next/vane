@@ -67,6 +67,7 @@ const BotWorkspacePanel = defineSkeletonAsyncComponent(() => import("./BotWorksp
 const FloatingCodeWindow = defineAsyncComponent(() => import("./FloatingCodeWindow.vue"));
 const SingleTerminalPane = defineSkeletonAsyncComponent(() => import("./SingleTerminalPane.vue"), "panel");
 const SpaceBotList = defineSkeletonAsyncComponent(() => import("./SpaceBotList.vue"), "panel");
+const TrajectoryPanel = defineSkeletonAsyncComponent(() => import("./TrajectoryPanel.vue"), "panel");
 const WorkspaceChangesPane = defineSkeletonAsyncComponent(() => import("./WorkspaceChangesPane.vue"), "panel");
 const WorkspaceSearchPane = defineSkeletonAsyncComponent(() => import("./WorkspaceSearchPane.vue"), "panel");
 const NotificationPanel = defineSkeletonAsyncComponent(() => import("./NotificationPanel.vue"), "panel");
@@ -127,6 +128,9 @@ const hasSearchTab = computed(() => workspaceTabs.tabs.some((t) => t.kind === "s
 const hasChangesTab = computed(() => workspaceTabs.tabs.some((t) => t.kind === "changes"));
 const hasNotificationsTab = computed(() => workspaceTabs.tabs.some((t) => t.kind === "notifications"));
 const hasBtwTab = computed(() => workspaceTabs.tabs.some((t) => t.kind === "btw"));
+const hasTrajectoryTab = computed(
+  () => store.navMode === "chat" && workspaceTabs.tabs.some((t) => t.kind === "trajectory"),
+);
 const hasBotsTab = computed(() => store.navMode === "space" && workspaceTabs.tabs.some((t) => t.kind === "bots"));
 const hasBotPanelTab = computed(() => store.navMode === "bot" && workspaceTabs.tabs.some((t) => t.kind === "botPanel"));
 
@@ -231,6 +235,8 @@ function panelTabLabel(tab: WorkspacePanelTab): string {
       return "通知";
     case "btw":
       return "旁聊";
+    case "trajectory":
+      return "调用轨迹";
     case "bots":
       return "成员 Bot";
     case "botPanel":
@@ -1287,6 +1293,13 @@ async function refreshFiles() {
                 :class="globalPendingCount > 0 ? 'text-warn' : ''"
               />
               <Icon
+                v-else-if="tab.kind === 'trajectory'"
+                icon="lucide:route"
+                :width="13.5"
+                :height="13.5"
+                class="flex-none opacity-80"
+              />
+              <Icon
                 v-else-if="tab.kind === 'bots'"
                 icon="lucide:bot"
                 :width="13.5"
@@ -1403,6 +1416,11 @@ async function refreshFiles() {
           @open-file="onLauncherOpenFile"
           @ensure-tree="loadTree"
         />
+
+        <!-- Trajectory Tab (chat mode only) -->
+        <div v-if="hasTrajectoryTab" v-show="activeTab?.kind === 'trajectory'" class="flex-1 min-h-0 flex flex-col">
+          <TrajectoryPanel :open="props.open && activeTab?.kind === 'trajectory'" />
+        </div>
 
         <!-- Bots Tab (space mode only) -->
         <div v-if="hasBotsTab" v-show="activeTab?.kind === 'bots'" class="flex-1 min-h-0 flex flex-col">

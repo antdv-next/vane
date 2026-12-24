@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, type Plugin } from "vitest/config";
 import vue from "@vitejs/plugin-vue";
 import UnoCSS from "unocss/vite";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -141,6 +141,9 @@ export default defineConfig({
     host: "127.0.0.1",
     // `pnpm dev:web` alone (no window): proxy the API to `x-chat serve -no-auth`.
     proxy: { "/api": { target: "http://127.0.0.1:4311", changeOrigin: true } },
+  },
+  test: {
+    include: ["src/**/*.test.ts", "../packages/*/src/**/*.test.ts"],
   },
   build: {
     outDir,

@@ -192,6 +192,15 @@ const cards = computed<LauncherCard[]>(() => {
       onClick: () => emit("openTool", "search"),
     },
   ];
+  if (store.navMode === "chat") {
+    list.push({
+      key: "trajectory",
+      label: "调用轨迹",
+      icon: "lucide:route",
+      hint: "Turn / Tool / Timing",
+      onClick: () => emit("openTool", "trajectory"),
+    });
+  }
   if (store.navMode === "space") {
     list.push({
       key: "bots",

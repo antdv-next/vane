@@ -148,4 +148,12 @@ describe("workspaceTabs", () => {
     const extraNew = openNewTab();
     expect(ensureVisibleTabForMode("bot").id).toBe(extraNew.id);
   });
+
+  it("keeps the trajectory tab visible only in chat mode", () => {
+    const tab = openSingletonTab("trajectory", workspaceTabs.activeId);
+    expect(getVisiblePanelTabs("chat").map((t) => t.kind)).toEqual(["trajectory"]);
+    expect(getVisiblePanelTabs("bot")).toHaveLength(0);
+    expect(getVisiblePanelTabs("space")).toHaveLength(0);
+    expect(ensureVisibleTabForMode("chat").id).toBe(tab.id);
+  });
 });
