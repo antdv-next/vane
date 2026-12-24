@@ -51,6 +51,15 @@ function toolKind(name: string): string {
   return "tool";
 }
 
+function contextKind(blob: Json, body: string): "context" | "system" | null {
+  const role = typeof blob.role === "string" ? blob.role : "";
+  if (role === "system") return "system";
+  if (role !== "user") return null;
+  if (body.trimStart().startsWith("<system-reminder>")) return "context";
+  if (/CLAUDE\.md|You are Claude Code/i.test(body)) return "context";
+  return null;
+}
+
 function addRecord(
   tr: ClaudeTrajectory,
   turn: TrajectoryTurn,
@@ -164,6 +173,7 @@ export function parseClaudeLines(lines: Iterable<string>): ClaudeTrajectory {
   };
   const toolByCallId = new Map<string, TrajectoryRecord>();
   const pendingContext: { startedAt: number; text: string; kind: "context" | "system" }[] = [];
+  const seenContext = new Set<string>();
   let fallbackTime = Date.now();
 
   for (const row of rows) {
@@ -177,17 +187,30 @@ export function parseClaudeLines(lines: Iterable<string>): ClaudeTrajectory {
         const params = row.params ?? {};
         if (typeof params.model === "string") tr.meta.model = params.model;
         const tail = Array.isArray(row.tail) ? row.tail : [];
+        const lastTurn = tr.turns[tr.turns.length - 1];
+        const openTurn = lastTurn && lastTurn.endedAt === undefined ? lastTurn : null;
         for (const hash of tail) {
-          const blob = blobs.get(String(hash));
+          const key = String(hash);
+          if (seenContext.has(key)) continue;
+          const blob = blobs.get(key);
           if (!blob) continue;
           const body = textOf(blob.content ?? blob);
           if (!body) continue;
-          const isSystem = /<system-reminder>|CLAUDE\.md|You are Claude Code/i.test(body);
-          pendingContext.push({
-            startedAt: t,
-            text: body,
-            kind: isSystem ? "context" : "system",
-          });
+          const kind = contextKind(blob, body);
+          if (!kind) continue;
+          seenContext.add(key);
+          if (openTurn) {
+            const step = currentStep(openTurn, t);
+            addRecord(tr, openTurn, step, {
+              kind,
+              startedAt: t,
+              endedAt: t,
+              text: body,
+              source: kind,
+            });
+          } else {
+            pendingContext.push({ startedAt: t, text: body, kind });
+          }
         }
         break;
       }

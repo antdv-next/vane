@@ -2105,6 +2105,7 @@ function dropBtwThreadState(id: string) {
   forgetChatStream(id);
   delete store.metas[id];
   delete store.transcripts[id];
+  delete store.trajectories[id];
   delete store.lives[id];
   delete store.drafts[id];
   delete store.draftAttachments[id];

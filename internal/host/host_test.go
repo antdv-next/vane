@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -205,6 +206,146 @@ func TestCompactPreservesToolTimingAndTurnUsage(t *testing.T) {
 	if usage["totalTokens"] != 42 {
 		t.Fatalf("turn usage lost: %v", usage)
 	}
+}
+
+func TestCompactPreservesToolTimingFromJSONDecodedEvents(t *testing.T) {
+	var ev []Event
+	for _, e := range []Event{
+		{
+			"type":     "tool_call",
+			"toolCall": map[string]any{"toolCallId": "tc1", "status": "in_progress", "startedAt": float64(1000)},
+			"t":        float64(1000),
+		},
+		{
+			"type":     "tool_call_update",
+			"toolCall": map[string]any{"toolCallId": "tc1", "status": "completed", "rawOutput": "ok"},
+			"t":        float64(1250),
+		},
+	} {
+		ev = compact(ev, e)
+	}
+	if len(ev) != 1 {
+		t.Fatalf("events = %d, want 1", len(ev))
+	}
+	call := ev[0]["toolCall"].(map[string]any)
+	if call["startedAt"] != int64(1000) || call["endedAt"] != int64(1250) || call["durationMs"] != int64(250) {
+		t.Fatalf("tool timing lost for JSON-decoded events: %v", call)
+	}
+}
+
+func TestSessionTrajectoryLocatesRootAndNestedLogs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	sid := "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+	api := &API{}
+
+	claudeLog := filepath.Join(home, ".claude", "projects", "-proj", sid+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(claudeLog), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(claudeLog, []byte("{\"type\":\"user\"}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := api.SessionTrajectory("claude-code", sid); err != nil || got != "{\"type\":\"user\"}\n" {
+		t.Fatalf("nested claude log = %q, err = %v", got, err)
+	}
+
+	codebuddyLog := filepath.Join(home, ".codebuddy", "projects", sid+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(codebuddyLog), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(codebuddyLog, []byte("{\"type\":\"message\"}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := api.SessionTrajectory("codebuddy", sid); err != nil || got != "{\"type\":\"message\"}\n" {
+		t.Fatalf("root codebuddy log = %q, err = %v", got, err)
+	}
+
+	for _, bad := range []string{"", "../" + sid, strings.ToUpper(sid) + "x"} {
+		if got, err := api.SessionTrajectory("codebuddy", bad); err != nil || got != "" {
+			t.Fatalf("invalid session %q returned %q, err = %v", bad, got, err)
+		}
+	}
+}
+
+func TestSessionPromptPayloadReadsTraceAndRejectsTraversal(t *testing.T) {
+	writeTrace := func(t *testing.T, home, sid, toolInput string, payload []byte) {
+		t.Helper()
+		worker := filepath.Join(home, ".codebuddy", "traces", "123")
+		if err := os.MkdirAll(filepath.Join(worker, "payloads"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if payload != nil {
+			if err := os.WriteFile(filepath.Join(worker, "payloads", strings.Repeat("a", 64)), payload, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		start, err := json.Marshal(map[string]any{
+			"type":  "trace_start",
+			"trace": map[string]any{"agent": map[string]any{"sessionId": sid}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		span, err := json.Marshal(map[string]any{
+			"type": "span_end",
+			"span": map[string]any{"type": "generation", "toolInput": toolInput},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := string(start) + "\n" + string(span) + "\n"
+		if err := os.WriteFile(filepath.Join(worker, "trace_test.jsonl"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("reads referenced payload", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		sid := "01a2644f-3b1c-7f2f-9c5d-1a2b3c4d5e6f"
+		hash := strings.Repeat("a", 64)
+		writeTrace(t, home, sid, "__WBTPREF1__:"+hash+":13", []byte("system prompt"))
+		got, err := (&API{}).SessionPromptPayload("codebuddy", sid)
+		if err != nil || got != "system prompt" {
+			t.Fatalf("payload = %q, err = %v", got, err)
+		}
+	})
+
+	t.Run("rejects non-hex payload names", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		sid := "01a2644f-3b1c-7f2f-9c5d-1a2b3c4d5e6f"
+		secret := filepath.Join(home, ".codebuddy", "traces", "123", "secret")
+		if err := os.MkdirAll(filepath.Dir(secret), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(secret, []byte("leaked"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		writeTrace(t, home, sid, "__WBTPREF1__:../secret:6", nil)
+		got, err := (&API{}).SessionPromptPayload("codebuddy", sid)
+		if err != nil || got != "" {
+			t.Fatalf("traversal payload = %q, err = %v", got, err)
+		}
+	})
+
+	t.Run("returns inline payload and ignores other sessions", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		sid := "01a2644f-3b1c-7f2f-9c5d-1a2b3c4d5e6f"
+		writeTrace(t, home, sid, "[{\"role\":\"system\"}]", nil)
+		got, err := (&API{}).SessionPromptPayload("codebuddy", sid)
+		if err != nil || got != "[{\"role\":\"system\"}]" {
+			t.Fatalf("inline payload = %q, err = %v", got, err)
+		}
+		if got, err := (&API{}).SessionPromptPayload("codebuddy", "11111111-2222-4333-8444-555555555555"); err != nil || got != "" {
+			t.Fatalf("other session payload = %q, err = %v", got, err)
+		}
+		if got, err := (&API{}).SessionPromptPayload("claude-code", sid); err != nil || got != "" {
+			t.Fatalf("non-codebuddy payload = %q, err = %v", got, err)
+		}
+	})
 }
 
 func TestSidecarAgentCatalog(t *testing.T) {

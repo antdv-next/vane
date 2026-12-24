@@ -202,6 +202,16 @@ function nextStep(turn: TrajectoryTurn, t: number): TrajectoryStep {
   return step;
 }
 
+function pickTokens(...values: unknown[]): number | undefined {
+  let zero: number | undefined;
+  for (const v of values) {
+    if (typeof v !== "number" || !Number.isFinite(v)) continue;
+    if (v > 0) return v;
+    if (zero === undefined) zero = v;
+  }
+  return zero;
+}
+
 function mergeRawUsage(turn: TrajectoryTurn, raw: Json | undefined) {
   if (!raw || typeof raw !== "object") return;
   const u = (turn.usage ?? {}) as Record<string, unknown>;
@@ -213,8 +223,19 @@ function mergeRawUsage(turn: TrajectoryTurn, raw: Json | undefined) {
   add("input_tokens", raw.prompt_tokens);
   add("output_tokens", raw.completion_tokens);
   add("total_tokens", raw.total_tokens);
-  add("cache_read_input_tokens", raw.cache_read_input_tokens ?? raw.cached_tokens);
-  add("reasoning_tokens", raw.completion_thinking_tokens);
+  add(
+    "cache_read_input_tokens",
+    pickTokens(
+      raw.cache_read_input_tokens,
+      raw.cached_tokens,
+      raw.prompt_tokens_details?.cached_tokens,
+      raw.prompt_cache_hit_tokens,
+    ),
+  );
+  add(
+    "reasoning_tokens",
+    pickTokens(raw.completion_thinking_tokens, raw.completion_tokens_details?.reasoning_tokens),
+  );
   if (typeof raw.credit === "number") add("credits", raw.credit);
   const calls = Array.isArray(raw.model_calls) ? raw.model_calls : [];
   for (const call of calls) {
@@ -284,6 +305,7 @@ export function parseCodebuddyLines(lines: Iterable<string>): ClaudeTrajectory {
         } else if (role === "assistant") {
           const turn = currentTurn(tr, t);
           const step = currentStep(turn, t);
+          mergeRawUsage(turn, row.providerData?.rawUsage);
           const error = row.providerData?.error;
           if (text && !row.providerData?.skipRun) {
             addRecord(tr, turn, step, {

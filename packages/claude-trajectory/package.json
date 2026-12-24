@@ -1,9 +1,0 @@
-{
-  "name": "@x-chat/claude-trajectory",
-  "version": "0.0.0",
-  "private": true,
-  "type": "module",
-  "description": "Internal parsers for agent session JSONL (Claude Code, CodeBuddy) into x-chat's trajectory model",
-  "main": "./src/index.ts",
-  "types": "./src/index.ts"
-}

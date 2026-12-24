@@ -108,6 +108,49 @@ describe("codebuddy-trajectory parser", () => {
     expect(tr.turns[0].steps[0].recordIds[0]).toBe(first.id);
   });
 
+  it("merges assistant message rawUsage including nested token details", () => {
+    const tr = parseCodebuddyJsonl(
+      [
+        {
+          type: "message",
+          role: "user",
+          timestamp: 1000,
+          content: [{ type: "input_text", text: "hi" }],
+        },
+        {
+          type: "message",
+          role: "assistant",
+          timestamp: 2000,
+          content: [{ type: "output_text", text: "hello" }],
+          providerData: {
+            rawUsage: {
+              prompt_tokens: 1000,
+              completion_tokens: 80,
+              total_tokens: 1080,
+              cache_read_input_tokens: 0,
+              cached_tokens: 0,
+              prompt_cache_hit_tokens: 640,
+              prompt_tokens_details: { cached_tokens: 640 },
+              completion_thinking_tokens: 0,
+              completion_tokens_details: { reasoning_tokens: 25 },
+              credit: 0.25,
+            },
+          },
+        },
+      ]
+        .map((row) => JSON.stringify(row))
+        .join("\n"),
+    );
+    expect(tr.turns[0].usage).toMatchObject({
+      input_tokens: 1000,
+      output_tokens: 80,
+      total_tokens: 1080,
+      cache_read_input_tokens: 640,
+      reasoning_tokens: 25,
+      credits: 0.25,
+    });
+  });
+
   it("ignores malformed lines and records assistant errors as notices", () => {
     const tr = parseCodebuddyJsonl(
       "not json\n" +

@@ -16,6 +16,7 @@
   "include": [
     "web/src/**/*.ts",
     "web/src/**/*.vue",
-    "web/src/**/*.d.ts"
+    "web/src/**/*.d.ts",
+    "packages/*/src/**/*.ts"
   ]
 }

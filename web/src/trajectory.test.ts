@@ -107,6 +107,27 @@ describe("trajectory projection", () => {
     });
   });
 
+  it("applies late usage updates to the last turn without creating a phantom turn", () => {
+    const tr = buildTrajectory([
+      { type: "user_message", id: "u1", blocks: [{ type: "text", text: "hi" }], t: 1000 },
+      { type: "turn_end", stopReason: "end_turn", t: 1500 },
+      {
+        type: "usage",
+        usage: { contextWindow: { used: 5000, total: 128000 }, costUsd: 0.02 },
+        t: 1600,
+      },
+    ]);
+    expect(tr.turns).toHaveLength(1);
+    expect(tr.turns[0].endedAt).toBe(1500);
+    expect(tr.turns[0].usage).toMatchObject({ costUsd: 0.02 });
+    expect(trajectoryStats(tr)).toMatchObject({
+      turns: 1,
+      contextUsed: 5000,
+      contextSize: 128000,
+      costUsd: 0.02,
+    });
+  });
+
   it("resolves permissions and steps across multiple turns", () => {
     const tr = buildTrajectory([
       { type: "user_message", id: "u1", blocks: [{ type: "text", text: "one" }], t: 2000 },

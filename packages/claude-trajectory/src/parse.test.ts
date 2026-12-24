@@ -3,11 +3,10 @@ import { parseClaudeJsonl } from "./parse";
 
 const sample = [
   JSON.stringify({
-    type: "api-request",
-    id: "req1",
-    timestamp: "2026-11-26T16:18:05.001Z",
-    params: { model: "claude-sonnet-4-6" },
-    tail: ["blob1"],
+    type: "user",
+    uuid: "u1",
+    timestamp: "2026-11-26T16:18:04.915Z",
+    message: { role: "user", content: [{ type: "text", text: "你怎么开启 worktree？" }] },
   }),
   JSON.stringify({
     type: "api-request-blob",
@@ -15,10 +14,26 @@ const sample = [
     message: { role: "user", content: [{ type: "text", text: "<system-reminder>CLAUDE.md instructions</system-reminder>" }] },
   }),
   JSON.stringify({
-    type: "user",
-    uuid: "u1",
-    timestamp: "2026-11-26T16:18:04.915Z",
-    message: { role: "user", content: [{ type: "text", text: "你怎么开启 worktree？" }] },
+    type: "api-request-blob",
+    hash: "blob2",
+    message: { role: "system", content: "# Environment\nPrimary working directory: /repo" },
+  }),
+  JSON.stringify({
+    type: "api-request-blob",
+    hash: "blob3",
+    message: { role: "assistant", content: "上一轮的回复，不应被当作上下文" },
+  }),
+  JSON.stringify({
+    type: "api-request-blob",
+    hash: "blob4",
+    message: { role: "user", content: "与用户记录重复的普通提问" },
+  }),
+  JSON.stringify({
+    type: "api-request",
+    id: "req1",
+    timestamp: "2026-11-26T16:18:05.001Z",
+    params: { model: "claude-sonnet-4-6" },
+    tail: ["blob1", "blob2", "blob3", "blob4"],
   }),
   JSON.stringify({
     type: "assistant",
@@ -58,8 +73,9 @@ describe("claude-trajectory parser", () => {
     expect(tr.turns).toHaveLength(1);
 
     const recs = tr.order.map((id) => tr.records[id]);
-    expect(recs.map((r) => r.kind)).toContain("context");
     expect(recs.find((r) => r.kind === "context")?.text).toContain("CLAUDE.md");
+    expect(recs.find((r) => r.kind === "system")?.text).toContain("# Environment");
+    expect(recs.filter((r) => r.kind === "context" || r.kind === "system")).toHaveLength(2);
     expect(recs.find((r) => r.kind === "user")?.text).toBe("你怎么开启 worktree？");
     expect(recs.find((r) => r.kind === "thought")).toMatchObject({
       text: "先查一下文档",
@@ -81,6 +97,89 @@ describe("claude-trajectory parser", () => {
       cache_read_input_tokens: 768,
       totalCostUSD: 1.899767,
     });
+  });
+
+  it("attaches context to the current turn and dedupes repeated tail blobs across turns", () => {
+    const rows = [
+      {
+        type: "user",
+        timestamp: "2026-11-26T16:00:00.000Z",
+        message: { role: "user", content: "第一轮" },
+      },
+      {
+        type: "api-request-blob",
+        hash: "env",
+        message: { role: "system", content: "# Environment" },
+      },
+      {
+        type: "api-request-blob",
+        hash: "rules",
+        message: { role: "user", content: "<system-reminder>rules v1</system-reminder>" },
+      },
+      {
+        type: "api-request",
+        timestamp: "2026-11-26T16:00:00.100Z",
+        params: { model: "claude-sonnet-4-6" },
+        tail: ["env", "rules"],
+      },
+      {
+        type: "assistant",
+        timestamp: "2026-11-26T16:00:05.000Z",
+        message: { role: "assistant", content: [{ type: "text", text: "回答一" }] },
+      },
+      {
+        type: "user",
+        timestamp: "2026-11-26T16:00:10.000Z",
+        message: { role: "user", content: "第二轮" },
+      },
+      {
+        type: "api-request-blob",
+        hash: "rules2",
+        message: { role: "user", content: "<system-reminder>rules v2</system-reminder>" },
+      },
+      {
+        type: "api-request",
+        timestamp: "2026-11-26T16:00:10.100Z",
+        params: { model: "claude-sonnet-4-6" },
+        tail: ["env", "rules", "rules2"],
+      },
+      {
+        type: "assistant",
+        timestamp: "2026-11-26T16:00:12.000Z",
+        message: { role: "assistant", content: [{ type: "text", text: "回答二" }] },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join("\n");
+
+    const tr = parseClaudeJsonl(rows);
+    expect(tr.turns).toHaveLength(2);
+
+    const kindOf = (turnIndex: number) =>
+      tr.turns[turnIndex].recordIds.map((id) => tr.records[id]).map((r) => r.kind);
+    expect(kindOf(0)).toEqual(["user", "system", "context", "assistant"]);
+    expect(kindOf(1)).toEqual(["user", "context", "assistant"]);
+
+    const turn1 = tr.turns[0];
+    const turn2 = tr.turns[1];
+    expect(turn1.startedAt).toBe(Date.parse("2026-11-26T16:00:00.000Z"));
+    expect(turn1.durationMs).toBe(5000);
+    for (const id of turn1.recordIds.slice(1, 3)) {
+      expect(tr.records[id].startedAt).toBe(Date.parse("2026-11-26T16:00:00.100Z"));
+    }
+    expect(turn2.startedAt).toBe(Date.parse("2026-11-26T16:00:10.000Z"));
+    expect(turn2.durationMs).toBe(2000);
+    expect(tr.records[turn2.recordIds[1]].text).toBe(
+      "<system-reminder>rules v2</system-reminder>",
+    );
+    for (const id of turn2.recordIds) {
+      expect(tr.records[id].startedAt).toBeGreaterThanOrEqual(turn2.startedAt);
+    }
+
+    const contextRecs = tr.order
+      .map((id) => tr.records[id])
+      .filter((r) => r.kind === "context" || r.kind === "system");
+    expect(contextRecs).toHaveLength(3);
   });
 
   it("ignores malformed lines and missing tool results", () => {

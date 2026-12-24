@@ -36,8 +36,17 @@ const OVERSCAN = 10;
 
 const logTrajectory = ref<ClaudeTrajectory | null>(null);
 const logMeta = ref<{ model?: string; totalCostUSD?: number; totalDuration?: number } | null>(null);
+const liveRunning = computed(
+  () => (store.activeId ? store.lives[store.activeId]?.status === "running" : false),
+);
+const liveTrajectory = computed(() =>
+  store.activeId ? store.trajectories[store.activeId] ?? null : null,
+);
+const usingLog = computed(
+  () => Boolean(logTrajectory.value) && (!liveRunning.value || !liveTrajectory.value),
+);
 const trajectory = computed(() =>
-  logTrajectory.value ?? (store.activeId ? store.trajectories[store.activeId] ?? null : null),
+  usingLog.value ? logTrajectory.value : liveTrajectory.value ?? logTrajectory.value,
 );
 const stats = computed(() => (trajectory.value ? trajectoryStats(trajectory.value) : null));
 
@@ -172,8 +181,7 @@ const hasFilter = computed(
   () =>
     Boolean(query.value.trim()) ||
     sourceFilter.value !== "all" ||
-    Boolean(selection.value) ||
-    Boolean(domain.value),
+    Boolean(selection.value),
 );
 
 function clearFilters() {
@@ -603,6 +611,10 @@ watch(
   },
 );
 
+watch(usingLog, () => {
+  selectedId.value = null;
+});
+
 watch(
   () => store.activeId,
   () => {
@@ -713,7 +725,7 @@ onBeforeUnmount(() => {
         <Icon icon="lucide:route" :width="14" :height="14" class="flex-none text-ink-2" />
         <span class="text-[12px] fw-600 truncate">调用轨迹</span>
         <span
-          v-if="logTrajectory"
+          v-if="usingLog"
           class="px-1.5 py-[1px] rounded-full bg-accent-soft text-accent-text text-[9.5px] fw-500 flex-none"
           :title="logMeta?.model ? `模型 ${logMeta.model}` : `${logBadge}`"
         >
@@ -959,7 +971,7 @@ onBeforeUnmount(() => {
       <!-- Virtual sticky Turn header: shown once the real header scrolls out -->
       <div
         v-if="stickyTurn"
-        class="flex-none relative flex items-center gap-1.5 px-2.5 border-0 border-b border-solid border-line-strong bg-surface-2 z-[2]"
+        class="absolute inset-x-0 top-0 flex items-center gap-1.5 px-2.5 border-0 border-b border-solid border-line-strong bg-surface-2 z-[2]"
         :style="{ height: `${ROW_H}px` }"
       >
         <button

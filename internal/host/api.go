@@ -1,11 +1,13 @@
 package host
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/url"
 	"os"
@@ -1559,20 +1561,88 @@ func (a *API) RemoteTestWebhook(ctx context.Context, w RemoteWebhook) error {
 	return a.h.remote.TestWebhook(ctx, w)
 }
 
-// SessionTrajectory returns the tail of an agent's own session JSONL for the
-// given ACP session id: Claude Code lives under ~/.claude/projects, CodeBuddy
-// under ~/.codebuddy/projects. Parsing happens in the internal trajectory
-// package on the frontend; the host only reads the file (bounded, UUID-only).
-func (a *API) SessionTrajectory(agentID, sessionID string) (string, error) {
-	if len(sessionID) != 36 {
-		return "", nil
+const maxTrajectoryBytes = 8 << 20
+
+func isSessionUUID(s string) bool {
+	if len(s) != 36 {
+		return false
 	}
-	for i, c := range sessionID {
+	for i, c := range s {
 		hex := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 		dash := c == '-' && (i == 8 || i == 13 || i == 18 || i == 23)
 		if !hex && !dash {
-			return "", nil
+			return false
 		}
+	}
+	return true
+}
+
+func readTailBounded(path string, maxBytes int64) ([]byte, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
+		return nil, false
+	}
+	offset := int64(0)
+	if info.Size() > maxBytes {
+		offset = info.Size() - maxBytes
+	}
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return nil, false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes))
+	if err != nil {
+		return nil, false
+	}
+	if offset > 0 {
+		if idx := bytes.IndexByte(data, '\n'); idx >= 0 {
+			data = data[idx+1:]
+		}
+	}
+	return data, true
+}
+
+func readFileBounded(path string, maxBytes int64) ([]byte, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.IsDir() || info.Size() > maxBytes {
+		return nil, false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil || int64(len(data)) > maxBytes {
+		return nil, false
+	}
+	return data, true
+}
+
+func safePayloadName(name string) bool {
+	if len(name) == 0 || len(name) > 128 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+// SessionTrajectory returns the tail of an agent's own session JSONL for the
+// given ACP session id: Claude Code lives under ~/.claude/projects, CodeBuddy
+// under ~/.codebuddy/projects. Parsing happens in packages/claude-trajectory on
+// the frontend; the host only reads the file (bounded, UUID-only).
+func (a *API) SessionTrajectory(agentID, sessionID string) (string, error) {
+	if !isSessionUUID(sessionID) {
+		return "", nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -1582,27 +1652,20 @@ func (a *API) SessionTrajectory(agentID, sessionID string) (string, error) {
 	if strings.Contains(strings.ToLower(agentID), "codebuddy") {
 		roots = []string{filepath.Join(home, ".codebuddy", "projects"), filepath.Join(home, ".claude", "projects")}
 	}
-	const maxBytes = 8 << 20
 	for _, root := range roots {
+		candidates := []string{filepath.Join(root, sessionID+".jsonl")}
 		entries, err := os.ReadDir(root)
-		if err != nil {
-			continue
-		}
-		for _, entry := range entries {
-			if !entry.IsDir() {
-				continue
-			}
-			data, err := os.ReadFile(filepath.Join(root, entry.Name(), sessionID+".jsonl"))
-			if err != nil {
-				continue
-			}
-			if len(data) > maxBytes {
-				data = data[len(data)-maxBytes:]
-				if idx := bytes.IndexByte(data, '\n'); idx >= 0 {
-					data = data[idx+1:]
+		if err == nil {
+			for _, entry := range entries {
+				if entry.IsDir() {
+					candidates = append(candidates, filepath.Join(root, entry.Name(), sessionID+".jsonl"))
 				}
 			}
-			return string(data), nil
+		}
+		for _, path := range candidates {
+			if data, ok := readTailBounded(path, maxTrajectoryBytes); ok {
+				return string(data), nil
+			}
 		}
 	}
 	return "", nil
@@ -1612,18 +1675,8 @@ func (a *API) SessionTrajectory(agentID, sessionID string) (string, error) {
 // model request, which carries the system prompt) for the given ACP session id.
 // Claude Code exposes context injections in its own JSONL, so it returns "".
 func (a *API) SessionPromptPayload(agentID, sessionID string) (string, error) {
-	if !strings.Contains(strings.ToLower(agentID), "codebuddy") {
+	if !strings.Contains(strings.ToLower(agentID), "codebuddy") || !isSessionUUID(sessionID) {
 		return "", nil
-	}
-	if len(sessionID) != 36 {
-		return "", nil
-	}
-	for i, c := range sessionID {
-		hex := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
-		dash := c == '-' && (i == 8 || i == 13 || i == 18 || i == 23)
-		if !hex && !dash {
-			return "", nil
-		}
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -1648,35 +1701,63 @@ func (a *API) SessionPromptPayload(agentID, sessionID string) (string, error) {
 			if !strings.HasSuffix(f.Name(), ".jsonl") {
 				continue
 			}
-			data, err := os.ReadFile(filepath.Join(dir, f.Name()))
-			if err != nil || !strings.Contains(string(data), needle) {
-				continue
-			}
-			for _, line := range strings.Split(string(data), "\n") {
-				if !strings.Contains(line, `"type":"span_end"`) || !strings.Contains(line, `"type":"generation"`) {
-					continue
-				}
-				var row struct {
-					Span struct {
-						ToolInput string `json:"toolInput"`
-					} `json:"span"`
-				}
-				if json.Unmarshal([]byte(line), &row) != nil {
-					continue
-				}
-				ti := row.Span.ToolInput
-				if strings.HasPrefix(ti, "__WBTPREF") {
-					parts := strings.Split(ti, ":")
-					if len(parts) == 3 {
-						if b, err := os.ReadFile(filepath.Join(dir, "payloads", parts[1])); err == nil {
-							return string(b), nil
-						}
-					}
-				} else if strings.HasPrefix(ti, "[") {
-					return ti, nil
-				}
+			payload, ok := codebuddyPromptFromTrace(filepath.Join(dir, f.Name()), dir, needle)
+			if ok {
+				return payload, nil
 			}
 		}
 	}
 	return "", nil
+}
+
+func codebuddyPromptFromTrace(path, dir, needle string) (string, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", false
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), maxTrajectoryBytes)
+	matched := false
+	first := true
+	for sc.Scan() {
+		line := sc.Text()
+		if first {
+			first = false
+			if !strings.Contains(line, needle) &&
+				strings.Contains(line, `"type":"trace_start"`) &&
+				strings.Contains(line, `"sessionId":`) {
+				return "", false
+			}
+		}
+		if !matched {
+			if !strings.Contains(line, needle) {
+				continue
+			}
+			matched = true
+		}
+		if !strings.Contains(line, `"type":"span_end"`) || !strings.Contains(line, `"type":"generation"`) {
+			continue
+		}
+		var row struct {
+			Span struct {
+				ToolInput string `json:"toolInput"`
+			} `json:"span"`
+		}
+		if json.Unmarshal([]byte(line), &row) != nil {
+			continue
+		}
+		ti := row.Span.ToolInput
+		if strings.HasPrefix(ti, "__WBTPREF") {
+			parts := strings.Split(ti, ":")
+			if len(parts) == 3 && safePayloadName(parts[1]) {
+				if b, ok := readFileBounded(filepath.Join(dir, "payloads", parts[1]), maxTrajectoryBytes); ok {
+					return string(b), true
+				}
+			}
+		} else if strings.HasPrefix(ti, "[") {
+			return ti, true
+		}
+	}
+	return "", false
 }

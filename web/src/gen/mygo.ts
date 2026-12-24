@@ -1812,8 +1812,8 @@ export const Host = {
   /**
    * SessionTrajectory returns the tail of an agent's own session JSONL for the
    * given ACP session id: Claude Code lives under ~/.claude/projects, CodeBuddy
-   * under ~/.codebuddy/projects. Parsing happens in the internal trajectory
-   * package on the frontend; the host only reads the file (bounded, UUID-only).
+   * under ~/.codebuddy/projects. Parsing happens in packages/claude-trajectory on
+   * the frontend; the host only reads the file (bounded, UUID-only).
    */
   sessionTrajectory: bind<[string, string], string>("Host.SessionTrajectory", (agentID: string, sessionID: string) => [agentID, sessionID]),
   /** SetConfig changes a session config option, such as the model. */

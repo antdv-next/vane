@@ -333,7 +333,8 @@ export function applyTrajectory(tr: Trajectory, events: HostEvent[]): void {
         applyPermissionResolved(tr, e.requestId, e.optionId, e.auto);
         break;
       case "usage": {
-        currentTurn(tr, t).usage = e.usage;
+        const last = tr.turns[tr.turns.length - 1];
+        if (last) last.usage = e.usage;
         break;
       }
       case "notice":

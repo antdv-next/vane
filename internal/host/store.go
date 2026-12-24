@@ -823,7 +823,7 @@ func (st *streamCompactState) compact(ev []Event, e Event, scopedByRun bool) []E
 	case "tool_call_update", "tool_call":
 		call, _ := e["toolCall"].(map[string]any)
 		id, _ := call["toolCallId"].(string)
-		et, _ := e["t"].(int64)
+		et := eventInt(e["t"])
 		if id != "" {
 			key := id
 			if scopedByRun {
@@ -982,6 +982,30 @@ func findToolCallBackward(ev []Event, id, runID string, scopedByRun bool) int {
 	return -1
 }
 
+// eventInt reads a numeric event field regardless of whether it came from a
+// live Go map or a JSON-decoded archive (which yields float64).
+func eventInt(v any) int64 {
+	switch n := v.(type) {
+	case int64:
+		return n
+	case int:
+		return int64(n)
+	case float64:
+		if math.IsNaN(n) || math.IsInf(n, 0) {
+			return 0
+		}
+		return int64(n)
+	case json.Number:
+		if i, err := n.Int64(); err == nil {
+			return i
+		}
+		if f, err := n.Float64(); err == nil {
+			return int64(f)
+		}
+	}
+	return 0
+}
+
 // withToolCallTiming stamps start/end timestamps on a tool-call snapshot so
 // folded archive transcripts retain the same timing as the live event stream.
 func withToolCallTiming(call, prev map[string]any, event Event, et int64) map[string]any {
@@ -992,12 +1016,12 @@ func withToolCallTiming(call, prev map[string]any, event Event, et int64) map[st
 	for k, v := range call {
 		out[k] = v
 	}
-	startedAt, _ := out["startedAt"].(int64)
+	startedAt := eventInt(out["startedAt"])
 	if startedAt <= 0 && prev != nil {
-		startedAt, _ = prev["startedAt"].(int64)
+		startedAt = eventInt(prev["startedAt"])
 	}
 	if startedAt <= 0 {
-		startedAt, _ = event["t"].(int64)
+		startedAt = eventInt(event["t"])
 	}
 	if startedAt <= 0 {
 		startedAt = et
