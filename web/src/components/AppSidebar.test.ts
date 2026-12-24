@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRenderer, nextTick, ssrContextKey } from "vue";
 import type { ConversationItemType } from "@antdv-next/x";
-import type { Bot, Meta, Space, SpaceSession } from "../types";
+import type { Bot, Meta, Space, SpaceMemberLive, SpaceSession } from "../types";
 
 vi.mock("../store", async () => {
   const { computed, reactive } = await import("vue");
@@ -18,7 +18,10 @@ vi.mock("../store", async () => {
     activeSpaceId: null as string | null,
     activeSpaceSessionId: null as string | null,
     spaces: {} as Record<string, Space>,
-    spaceTranscripts: {}, spaceMembers: {}, spacePendingDispatches: {}, spaceOutcome: {},
+    spaceTranscripts: {},
+    spaceMembers: {} as Record<string, SpaceMemberLive[]>,
+    spacePendingDispatches: {} as Record<string, unknown[]>,
+    spaceOutcome: {} as Record<string, "done" | "unseen" | "error">,
   });
   return {
     store,
@@ -131,6 +134,8 @@ type Sidebar = {
   archivedViewSessions: (sp: Space) => SpaceSession[];
   visibleArchivedViewSessions: (sp: Space) => SpaceSession[];
   visibleSpaces: Space[];
+  spaceSessionStatusKind: (s: SpaceSession) => string;
+  spaceSessionStatusDot: (s: SpaceSession) => { dot: string; label: string } | null;
   archivedSpaceBadgeCount: number;
   onRestoreSpaceSession: (spaceId: string, sessionId: string) => void;
   toggleSpaceShowAll: (id: string) => void;
@@ -839,6 +844,38 @@ describe("Space archive view", () => {
     const vm = mountSidebar();
     vm.onRestoreSpaceSession("gone", "s1");
     expect(archiveSpaceSession).not.toHaveBeenCalled();
+  });
+});
+
+describe("Space session status dots", () => {
+  const session: SpaceSession = { id: "s1", name: "Topic", createdAt: 0, updatedAt: 1 };
+  const member = (extra: Partial<SpaceMemberLive> = {}): SpaceMemberLive => ({
+    botId: "bot", botName: "Bot", agentId: "agent", agentName: "Agent", isLead: true, status: "idle", ...extra,
+  });
+
+  it("marks pending, running, error, and unseen sessions, and hides idle ones", () => {
+    const vm = mountSidebar();
+    expect(vm.spaceSessionStatusKind(session)).toBe("done");
+    expect(vm.spaceSessionStatusDot(session)).toBeNull();
+
+    store.spaceMembers.s1 = [member({ status: "running" })];
+    expect(vm.spaceSessionStatusKind(session)).toBe("run");
+    expect(vm.spaceSessionStatusDot(session)?.dot).toContain("bg-ok");
+
+    store.spaceMembers.s1 = [member({ status: "running", pending: 1 })];
+    expect(vm.spaceSessionStatusKind(session)).toBe("need");
+    expect(vm.spaceSessionStatusDot(session)?.dot).toContain("bg-warn");
+
+    store.spaceMembers.s1 = [member({ status: "error" })];
+    expect(vm.spaceSessionStatusKind(session)).toBe("err");
+    expect(vm.spaceSessionStatusDot(session)?.dot).toContain("bg-err");
+
+    store.spaceMembers.s1 = [];
+    store.spaceOutcome.s1 = "unseen";
+    expect(vm.spaceSessionStatusKind(session)).toBe("unseen");
+
+    store.spaceOutcome.s1 = "done";
+    expect(vm.spaceSessionStatusKind(session)).toBe("done");
   });
 });
 

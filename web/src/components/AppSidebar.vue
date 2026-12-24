@@ -2292,9 +2292,21 @@ function spaceSessionStatusKind(s: SpaceSession): ConvStatusKind {
   if (members.some((m) => (m.pending ?? 0) > 0) || (store.spacePendingDispatches[s.id] ?? []).length > 0) return "need";
   if (members.some((m) => m.status === "running" || m.status === "connecting")) return "run";
   const outcome = store.spaceOutcome[s.id];
-  if (outcome === "error") return "err";
+  if (outcome === "error" || members.some((m) => m.status === "error")) return "err";
   if (outcome === "unseen") return "unseen";
   return "done";
+}
+
+const SPACE_SESSION_STATUS_DOT: Record<ConvStatusKind, { dot: string; label: string } | null> = {
+  need: { dot: "bg-warn animate-xc-pulse", label: "有成员等待确认" },
+  run: { dot: "bg-ok animate-xc-pulse", label: "运行中" },
+  err: { dot: "bg-err", label: "执行出错" },
+  unseen: { dot: "bg-ok", label: "有新回复" },
+  done: null,
+};
+
+function spaceSessionStatusDot(s: SpaceSession) {
+  return SPACE_SESSION_STATUS_DOT[spaceSessionStatusKind(s)];
 }
 
 function rawActiveSpaceSessions(sp: Space) {
@@ -3256,7 +3268,7 @@ watch(
 
             <!-- Space Sessions List -->
             <div class="xc-collapse" :class="{ 'is-open': isSpaceExpanded(sp.id) }">
-              <div class="xc-collapse-inner pl-2.5 pt-[2px] pb-[2px] flex flex-col gap-[1px]">
+              <div class="xc-collapse-inner pt-[2px] pb-[2px] flex flex-col gap-[1px]">
                 <template v-if="showArchivedSpaces">
                   <template v-if="archivedViewSessions(sp).length > 0">
                     <div
@@ -3273,6 +3285,12 @@ watch(
                       :title="s.preview ? `${s.name} — ${s.preview}` : s.name"
                       @click.stop="onSelectSpaceSession(sp.id, s.id)"
                     >
+                      <span
+                        v-if="spaceSessionStatusDot(s)"
+                        class="absolute left-[3px] top-1/2 -translate-y-1/2 w-[6px] h-[6px] rounded-full pointer-events-none"
+                        :class="spaceSessionStatusDot(s)?.dot"
+                        :title="spaceSessionStatusDot(s)?.label"
+                      />
                       <Icon
                         :icon="s.archived ? 'lucide:archive' : 'lucide:hash'"
                         :width="11"
@@ -3332,7 +3350,7 @@ watch(
                       :key="s.id"
                       role="button"
                       tabindex="0"
-                      class="group/ss ss-row has-actions relative w-full border-0 pl-2.5 pr-2 h-[26px] rounded-[8px] flex items-center gap-1.5 text-left cursor-pointer transition-colors duration-130"
+                      class="group/ss ss-row has-actions relative w-full border-0 pl-3 pr-2 h-[26px] rounded-[8px] flex items-center gap-1.5 text-left cursor-pointer transition-colors duration-130"
                       :class="
                         store.activeSpaceId === sp.id && store.activeSpaceSessionId === s.id
                           ? 'bg-surface text-ink shadow-card border border-solid border-line'
@@ -3341,6 +3359,12 @@ watch(
                       :title="s.preview ? `${s.name} — ${s.preview}` : s.name"
                       @click.stop="onSelectSpaceSession(sp.id, s.id)"
                     >
+                      <span
+                        v-if="spaceSessionStatusDot(s)"
+                        class="absolute left-[3px] top-1/2 -translate-y-1/2 w-[6px] h-[6px] rounded-full pointer-events-none"
+                        :class="spaceSessionStatusDot(s)?.dot"
+                        :title="spaceSessionStatusDot(s)?.label"
+                      />
                       <Icon
                         icon="lucide:hash"
                         :width="12"
