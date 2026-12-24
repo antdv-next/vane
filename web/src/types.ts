@@ -1187,6 +1187,8 @@ export interface TransferPreviewMessage {
   role: "user" | "assistant";
   agentName?: string;
   text: string;
+  thinking?: string;
+  tools?: string[];
 }
 
 export interface TransferPreview {
@@ -1199,6 +1201,8 @@ export interface TransferPreview {
   messages: TransferPreviewMessage[];
   truncated?: boolean;
   sourceName?: string;
+  resumeCommand?: string;
+  sourcePath?: string;
 }
 
 export interface TransferPreviewRequest {

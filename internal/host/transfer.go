@@ -172,23 +172,27 @@ type TransferJob struct {
 // TransferPreviewMessage is one short line of a lazily opened transcript
 // preview. The full conversation is never rendered inside the settings list.
 type TransferPreviewMessage struct {
-	Role      string `json:"role"` // user | assistant
-	AgentName string `json:"agentName,omitempty"`
-	Text      string `json:"text"`
+	Role      string   `json:"role"` // user | assistant
+	AgentName string   `json:"agentName,omitempty"`
+	Text      string   `json:"text"`
+	Thinking  string   `json:"thinking,omitempty"`
+	Tools     []string `json:"tools,omitempty"`
 }
 
 // TransferPreview is the small preview dialog for a selected package entry or
 // local export candidate.
 type TransferPreview struct {
-	ID         string                   `json:"id"`
-	Title      string                   `json:"title"`
-	AgentID    string                   `json:"agentId"`
-	AgentName  string                   `json:"agentName"`
-	Cwd        string                   `json:"cwd,omitempty"`
-	TurnCount  int                      `json:"turnCount"`
-	Messages   []TransferPreviewMessage `json:"messages"`
-	Truncated  bool                     `json:"truncated,omitempty"`
-	SourceName string                   `json:"sourceName,omitempty"`
+	ID            string                   `json:"id"`
+	Title         string                   `json:"title"`
+	AgentID       string                   `json:"agentId"`
+	AgentName     string                   `json:"agentName"`
+	Cwd           string                   `json:"cwd,omitempty"`
+	TurnCount     int                      `json:"turnCount"`
+	Messages      []TransferPreviewMessage `json:"messages"`
+	Truncated     bool                     `json:"truncated,omitempty"`
+	SourceName    string                   `json:"sourceName,omitempty"`
+	ResumeCommand string                   `json:"resumeCommand,omitempty"`
+	SourcePath    string                   `json:"sourcePath,omitempty"`
 }
 
 // TransferPreviewRequest identifies one preview source. Package requests use
@@ -891,6 +895,9 @@ func (a *API) PreviewTransferConversation(req TransferPreviewRequest) (TransferP
 		events = h.store.transcript(req.ConversationID)
 	}
 	preview := previewTransferConversation(m, events)
+	if !req.Package && m.AcpSessionID != "" {
+		preview.ResumeCommand = buildAgentResumeCommand(m.AgentID, m.AcpSessionID, "", preview.Cwd)
+	}
 	return preview, nil
 }
 
@@ -1865,6 +1872,7 @@ func previewTransferConversation(m Meta, events []Event) TransferPreview {
 		user      string
 		agentName string
 		assistant strings.Builder
+		thinking  strings.Builder
 		tools     []string
 		toolSet   map[string]bool
 	}
@@ -1883,6 +1891,10 @@ func previewTransferConversation(m Meta, events []Event) TransferPreview {
 		case "message_delta":
 			if cur != nil {
 				cur.assistant.WriteString(stringValue(ev["text"]))
+			}
+		case "thought_delta":
+			if cur != nil {
+				cur.thinking.WriteString(stringValue(ev["text"]))
 			}
 		case "tool_call", "tool_call_update":
 			if cur == nil {
@@ -1915,15 +1927,22 @@ func previewTransferConversation(m Meta, events []Event) TransferPreview {
 			Role: "user",
 			Text: trimRunesMiddle(text, 1800),
 		})
-		body := strings.TrimSpace(turn.assistant.String())
-		if len(turn.tools) > 0 {
-			body = "[工具操作] " + strings.Join(turn.tools, "；") + "\n" + body
+		answer, inlineThought := splitInlineThinking(turn.assistant.String())
+		thought := strings.TrimSpace(turn.thinking.String())
+		if inlineThought != "" {
+			if thought != "" {
+				thought += "\n\n" + inlineThought
+			} else {
+				thought = inlineThought
+			}
 		}
-		if body != "" {
+		if answer != "" || thought != "" || len(turn.tools) > 0 {
 			msgs = append(msgs, TransferPreviewMessage{
 				Role:      "assistant",
 				AgentName: turn.agentName,
-				Text:      trimRunesMiddle(strings.TrimSpace(body), 2200),
+				Text:      trimRunesMiddle(answer, 3000),
+				Thinking:  trimRunesMiddle(thought, 3000),
+				Tools:     turn.tools,
 			})
 		}
 	}
@@ -1937,6 +1956,70 @@ func previewTransferConversation(m Meta, events []Event) TransferPreview {
 		Messages:  msgs,
 		Truncated: len(turns) > 6,
 	}
+}
+
+// splitInlineThinking extracts <thinking>...</thinking> or <think>...</think>
+// blocks (including mismatched or unclosed tags emitted by some models) out of
+// assistant text so previews can render reasoning in a collapsible section.
+func splitInlineThinking(raw string) (answer, thinking string) {
+	if raw == "" {
+		return "", ""
+	}
+	lower := strings.ToLower(raw)
+	if !strings.Contains(lower, "<think") {
+		return strings.TrimSpace(raw), ""
+	}
+	var ansParts []string
+	var thinkParts []string
+	pos := 0
+	for pos < len(raw) {
+		rel := strings.Index(lower[pos:], "<think")
+		if rel < 0 {
+			ansParts = append(ansParts, raw[pos:])
+			break
+		}
+		openStart := pos + rel
+		openTagLen := 0
+		if strings.HasPrefix(lower[openStart:], "<thinking>") {
+			openTagLen = len("<thinking>")
+		} else if strings.HasPrefix(lower[openStart:], "<think>") {
+			openTagLen = len("<think>")
+		} else {
+			ansParts = append(ansParts, raw[pos:openStart+len("<think")])
+			pos = openStart + len("<think")
+			continue
+		}
+		if openStart > pos {
+			ansParts = append(ansParts, raw[pos:openStart])
+		}
+		contentStart := openStart + openTagLen
+		closeEnd := -1
+		contentEnd := -1
+		if idx := strings.Index(lower[contentStart:], "</thinking>"); idx >= 0 {
+			contentEnd = contentStart + idx
+			closeEnd = contentEnd + len("</thinking>")
+		}
+		if idx := strings.Index(lower[contentStart:], "</think>"); idx >= 0 {
+			candEnd := contentStart + idx
+			if contentEnd < 0 || candEnd < contentEnd {
+				contentEnd = candEnd
+				closeEnd = contentEnd + len("</think>")
+			}
+		}
+		if contentEnd < 0 {
+			if chunk := strings.TrimSpace(raw[contentStart:]); chunk != "" {
+				thinkParts = append(thinkParts, chunk)
+			}
+			break
+		}
+		if chunk := strings.TrimSpace(raw[contentStart:contentEnd]); chunk != "" {
+			thinkParts = append(thinkParts, chunk)
+		}
+		pos = closeEnd
+	}
+	answer = strings.TrimSpace(strings.Join(ansParts, ""))
+	thinking = strings.TrimSpace(strings.Join(thinkParts, "\n\n"))
+	return answer, thinking
 }
 
 func stringValue(v any) string {

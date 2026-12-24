@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import {
+  BulbOutlined,
   CheckCircleOutlined,
   CheckOutlined,
+  CloseOutlined,
   CloudDownloadOutlined,
   CloudUploadOutlined,
+  CodeOutlined,
   CopyOutlined,
+  DownOutlined,
   ExportOutlined,
   FileZipOutlined,
   FolderOpenOutlined,
@@ -14,6 +18,7 @@ import {
   ReloadOutlined,
   SearchOutlined,
   StopOutlined,
+  ToolOutlined,
   WarningOutlined,
 } from "@antdv-next/icons";
 import { Button, Checkbox, Input, Modal, Spin, message } from "antdv-next";
@@ -47,6 +52,7 @@ import {
 } from "../transfer";
 import FolderPicker from "./FolderPicker.vue";
 import ProviderIcon from "./ProviderIcon.vue";
+import TextBlock from "./TextBlock.vue";
 
 type Direction = "import" | "export";
 type ImportMode = "agent" | "zip";
@@ -1960,46 +1966,183 @@ onBeforeUnmount(() => {
     <!-- Lazy transcript preview -->
     <Modal
       v-model:open="previewOpen"
-      :width="680"
+      :width="720"
       centered
       :footer="null"
-      :title="previewTitle"
+      :closable="false"
       wrap-class-name="xc-settings-modal"
       destroy-on-close
     >
-      <div class="min-h-[150px] max-h-[460px] overflow-y-auto xc-transfer-scrollbar">
-        <div v-if="previewLoading" class="h-[180px] grid place-items-center">
-          <Spin size="small" />
-        </div>
-        <div v-else-if="previewError" class="rounded-[10px] border border-solid border-err bg-err-soft px-3.5 py-3 text-[12px] text-err">
-          {{ previewError }}
-        </div>
-        <template v-else-if="preview">
-          <div class="flex items-center gap-2 flex-wrap text-[11.5px] text-ink-3 pb-3 border-0 border-b border-solid border-line">
-            <ProviderIcon :id="preview.agentId" :name="preview.agentName" :size="14" />
-            <span class="text-ink-2">{{ preview.agentName || preview.agentId || "未知 Agent" }}</span>
-            <span>· 共 {{ preview.turnCount }} 轮对话</span>
-            <span v-if="preview.truncated">· 只预览最近 6 轮</span>
-            <span v-if="preview.cwd" class="font-mono truncate max-w-full" :title="preview.cwd">· {{ preview.cwd }}</span>
+      <div class="flex flex-col max-h-[min(82dvh,680px)] min-h-[260px] bg-modal overflow-hidden">
+        <!-- Header -->
+        <header class="flex-none px-5 pt-4 pb-3.5 border-0 border-b border-solid border-line">
+          <div class="flex items-start justify-between gap-3">
+            <h2
+              class="m-0 text-[15px] fw-600 text-ink leading-[1.45] line-clamp-2 min-w-0 flex-1 break-words"
+              :title="previewTitle"
+            >
+              {{ previewTitle || "会话预览" }}
+            </h2>
+            <button
+              type="button"
+              class="w-7 h-7 -mt-0.5 -mr-1 rounded-[8px] border-0 bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors hover:bg-hover hover:text-ink flex-none"
+              aria-label="关闭预览"
+              @click="previewOpen = false"
+            >
+              <CloseOutlined class="text-[13px]" />
+            </button>
           </div>
-          <div v-if="!preview.messages.length" class="py-10 text-center text-[12px] text-ink-3">这条对话里没有可预览的消息</div>
-          <div v-else class="flex flex-col gap-3 pt-3.5">
-            <div v-for="(msg, i) in preview.messages" :key="i" class="flex flex-col gap-1">
-              <div class="text-[11px] fw-560" :class="msg.role === 'user' ? 'text-ink-2' : 'text-ink-3'">
-                {{ msg.role === "user" ? "用户" : `助手${msg.agentName ? ` · ${msg.agentName}` : ""}` }}
-              </div>
-              <div
-                class="rounded-[10px] border border-solid px-3 py-2 text-[12px] leading-[1.65] whitespace-pre-wrap break-words select-text"
-                :class="
-                  msg.role === 'user'
-                    ? 'border-line bg-hover text-ink'
-                    : 'border-line bg-modal text-ink-2'
-                "
-              >{{ msg.text }}</div>
+
+          <div
+            v-if="preview"
+            class="mt-2.5 flex items-center gap-2 flex-wrap text-[11.5px] text-ink-3"
+          >
+            <span class="inline-flex items-center gap-1.5 rounded-full border border-solid border-line bg-hover px-2 py-0.5 text-ink-2">
+              <ProviderIcon :id="preview.agentId" :name="preview.agentName" :size="13" />
+              <span class="fw-540">{{ preview.agentName || preview.agentId || "未知 Agent" }}</span>
+            </span>
+            <span class="rounded-full border border-solid border-line bg-hover/60 px-2 py-0.5 text-ink-3">
+              共 {{ preview.turnCount }} 轮对话
+            </span>
+            <span
+              v-if="preview.truncated"
+              class="rounded-full border border-solid border-line bg-hover/60 px-2 py-0.5 text-ink-3"
+            >
+              仅预览最近 6 轮
+            </span>
+            <button
+              v-if="preview.cwd && canRevealLocal"
+              type="button"
+              class="inline-flex items-center gap-1 min-w-0 max-w-full rounded-full border border-solid border-transparent bg-transparent px-1.5 py-0.5 text-[11.5px] font-mono text-ink-3 cursor-pointer transition-colors hover:border-line hover:bg-hover hover:text-ink-2"
+              :title="`在文件管理器中打开：${preview.cwd}`"
+              @click="revealExportedFile(preview.cwd)"
+            >
+              <FolderOpenOutlined class="text-[11px] flex-none" />
+              <span class="truncate">{{ preview.cwd }}</span>
+            </button>
+            <span
+              v-else-if="preview.cwd"
+              class="inline-flex items-center gap-1 min-w-0 max-w-full font-mono text-ink-3"
+              :title="preview.cwd"
+            >
+              <FolderOpenOutlined class="text-[11px] flex-none" />
+              <span class="truncate">{{ preview.cwd }}</span>
+            </span>
+          </div>
+        </header>
+
+        <!-- Resume command strip -->
+        <div
+          v-if="!previewLoading && !previewError && preview?.resumeCommand"
+          class="flex-none px-5 py-2.5 border-0 border-b border-solid border-line bg-hover/40"
+        >
+          <div class="flex items-center justify-between gap-2 mb-1.5">
+            <span class="inline-flex items-center gap-1.5 text-[11px] fw-560 text-ink-2">
+              <CodeOutlined class="text-[12px] text-ink-3" />
+              终端继续此会话（Resume 命令）
+            </span>
+            <button
+              v-if="preview.sourcePath && canRevealLocal"
+              type="button"
+              class="inline-flex items-center gap-1 border-0 bg-transparent px-1.5 py-0.5 rounded-[5px] text-[11px] text-ink-3 cursor-pointer transition-colors hover:bg-hover hover:text-ink-2"
+              :title="preview.sourcePath"
+              @click="revealExportedFile(preview.sourcePath)"
+            >
+              <FolderOpenOutlined class="text-[11px]" /> 定位会话文件
+            </button>
+          </div>
+          <div class="rounded-[9px] border border-solid border-line bg-modal pl-3 pr-2 py-1.5 flex items-center gap-2">
+            <code
+              class="text-[11.5px] font-mono text-ink flex-1 min-w-0 overflow-x-auto whitespace-nowrap xc-transfer-scrollbar select-text py-0.5"
+              :title="preview.resumeCommand"
+            >{{ preview.resumeCommand }}</code>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 rounded-[6px] border border-solid border-line bg-hover px-2.5 py-1 text-[11.5px] fw-540 text-ink-2 cursor-pointer transition-colors hover:border-line-strong hover:text-ink flex-none"
+              @click="copyResumeCommand(preview.resumeCommand)"
+            >
+              <CheckOutlined v-if="copiedCmd === preview.resumeCommand" class="text-ok" />
+              <CopyOutlined v-else />
+              {{ copiedCmd === preview.resumeCommand ? "已复制" : "复制命令" }}
+            </button>
+          </div>
+        </div>
+
+        <!-- Scrollable transcript body -->
+        <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4 xc-transfer-scrollbar">
+          <div v-if="previewLoading" class="h-[200px] grid place-items-center">
+            <Spin size="small" />
+          </div>
+          <div v-else-if="previewError" class="rounded-[10px] border border-solid border-err bg-err-soft px-3.5 py-3 text-[12px] text-err">
+            {{ previewError }}
+          </div>
+          <template v-else-if="preview">
+            <div v-if="!preview.messages.length" class="py-12 text-center text-[12px] text-ink-3">
+              这条对话里没有可预览的消息
             </div>
-          </div>
-        </template>
-        <div v-if="!previewLoading && !previewError && !preview" class="py-10 text-center text-[12px] text-ink-3">暂无预览</div>
+            <div v-else class="flex flex-col gap-4">
+              <div v-for="(msg, i) in preview.messages" :key="i" class="flex flex-col gap-1.5">
+                <div class="flex items-center gap-1.5 px-0.5 text-[11.5px] fw-560" :class="msg.role === 'user' ? 'text-ink-2' : 'text-ink-3'">
+                  <template v-if="msg.role === 'user'">
+                    <span>用户</span>
+                  </template>
+                  <template v-else>
+                    <ProviderIcon :id="preview.agentId" :name="msg.agentName || preview.agentName" :size="13" />
+                    <span>助手{{ msg.agentName || preview.agentName ? ` · ${msg.agentName || preview.agentName}` : "" }}</span>
+                  </template>
+                </div>
+
+                <!-- User bubble -->
+                <div
+                  v-if="msg.role === 'user'"
+                  class="rounded-[12px] border border-solid border-line bg-hover/75 px-3.5 py-2.5 text-[12.5px] leading-[1.65] text-ink whitespace-pre-wrap break-words select-text"
+                >{{ msg.text }}</div>
+
+                <!-- Assistant card: tools + collapsible thinking + markdown answer -->
+                <div
+                  v-else
+                  class="rounded-[12px] border border-solid border-line bg-modal px-3.5 py-3 flex flex-col gap-2.5"
+                >
+                  <div v-if="msg.tools?.length" class="flex items-center gap-1.5 flex-wrap">
+                    <span class="inline-flex items-center gap-1 text-[11px] text-ink-3 mr-0.5">
+                      <ToolOutlined class="text-[11px]" /> 工具
+                    </span>
+                    <span
+                      v-for="(tool, ti) in msg.tools"
+                      :key="ti"
+                      class="rounded-[6px] border border-solid border-line bg-hover px-2 py-0.5 text-[11px] font-mono text-ink-2 max-w-[260px] truncate"
+                      :title="tool"
+                    >{{ tool }}</span>
+                  </div>
+
+                  <details
+                    v-if="msg.thinking"
+                    class="xc-disclosure rounded-[9px] border border-solid border-line bg-hover/45 px-3 py-2"
+                  >
+                    <summary class="text-[11.5px] text-ink-3 hover:text-ink-2 transition-colors">
+                      <DownOutlined class="xc-disclosure-chevron text-[10px] text-ink-3 flex-none" />
+                      <BulbOutlined class="text-[11.5px] flex-none" />
+                      <span class="fw-540">思考过程</span>
+                      <span class="text-[10.5px] font-mono text-ink-3 ml-1">({{ msg.thinking.length }} 字)</span>
+                    </summary>
+                    <div class="mt-2 pt-2 border-0 border-t border-dashed border-line text-[11.5px] leading-[1.65] text-ink-3 whitespace-pre-wrap break-words select-text max-h-[240px] overflow-y-auto xc-transfer-scrollbar">{{ msg.thinking }}</div>
+                  </details>
+
+                  <TextBlock
+                    v-if="msg.text"
+                    :content="msg.text"
+                    :streaming="false"
+                    class-name="text-[12.5px] leading-[1.68] text-ink select-text break-words"
+                  />
+                  <div v-else-if="!msg.thinking && !msg.tools?.length" class="text-[12px] text-ink-3">
+                    （空回复）
+                  </div>
+                </div>
+              </div>
+            </div>
+          </template>
+          <div v-if="!previewLoading && !previewError && !preview" class="py-12 text-center text-[12px] text-ink-3">暂无预览</div>
+        </div>
       </div>
     </Modal>
   </div>

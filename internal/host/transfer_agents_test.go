@@ -91,13 +91,27 @@ func TestExternalImportAndNativeExportClaudeCodeAndCodex(t *testing.T) {
 		t.Fatalf("codex session summary = %+v", codexSess)
 	}
 
-	// Preview works lazily by opaque ID.
+	// Preview works lazily by opaque ID and includes resume command + source path.
 	preview, err := api.PreviewExternalSession(claudeSess.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if preview.TurnCount != 1 || len(preview.Messages) != 2 || !strings.Contains(preview.Messages[1].Text, "已完成登录表单校验优化") {
 		t.Fatalf("claude preview = %+v", preview)
+	}
+	if !strings.Contains(preview.ResumeCommand, "claude --resume "+claudeSess.NativeID) {
+		t.Fatalf("claude preview resumeCommand = %q", preview.ResumeCommand)
+	}
+	if preview.SourcePath == "" {
+		t.Fatalf("claude preview sourcePath should be populated")
+	}
+
+	codexPreview, err := api.PreviewExternalSession(codexSess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(codexPreview.ResumeCommand, "codex resume "+codexSess.NativeID) {
+		t.Fatalf("codex preview resumeCommand = %q", codexPreview.ResumeCommand)
 	}
 
 	// Import both into Vane.
@@ -303,5 +317,97 @@ func TestExternalImportAndExportAdditionalAgents(t *testing.T) {
 	}
 	if len(resAfter.Sessions) != 7 {
 		t.Fatalf("sessions after Pi & CodeBuddy exports = %d, want 7", len(resAfter.Sessions))
+	}
+}
+
+func TestPreviewSplitsThinkingAndToolsAndBuildsResumeCommands(t *testing.T) {
+	m := Meta{
+		ID:        "c1",
+		Title:     "分析脚本",
+		AgentID:   "pi",
+		AgentName: "Pi",
+		Cwd:       "/tmp/my app/scratch",
+	}
+	events := []Event{
+		{
+			"type":      "user_message",
+			"agentName": "Pi",
+			"blocks":    []Block{{"type": "text", "text": "帮我看下日志"}},
+		},
+		{
+			"type": "tool_call",
+			"toolCall": map[string]any{
+				"title": "bash",
+			},
+		},
+		{
+			"type": "tool_call",
+			"toolCall": map[string]any{
+				"title": "read",
+			},
+		},
+		{
+			"type": "thought_delta",
+			"text": "先检查入口文件",
+		},
+		{
+			"type": "message_delta",
+			"text": "<thinking>step 1</think>\n\n<thinking>step 2</thinking>\n\n这里是最终结论，使用 `foo()` 即可。",
+		},
+	}
+
+	p := previewTransferConversation(m, events)
+	if len(p.Messages) != 2 {
+		t.Fatalf("messages = %+v", p.Messages)
+	}
+	asst := p.Messages[1]
+	if len(asst.Tools) != 2 || asst.Tools[0] != "bash" || asst.Tools[1] != "read" {
+		t.Fatalf("unexpected tools: %+v", asst.Tools)
+	}
+	if strings.Contains(asst.Text, "[工具操作]") || strings.Contains(asst.Text, "<thinking>") {
+		t.Fatalf("answer text should not contain tool prefix or raw thinking tags: %q", asst.Text)
+	}
+	if asst.Text != "这里是最终结论，使用 `foo()` 即可。" {
+		t.Fatalf("answer text = %q", asst.Text)
+	}
+	if !strings.Contains(asst.Thinking, "先检查入口文件") || !strings.Contains(asst.Thinking, "step 1") || !strings.Contains(asst.Thinking, "step 2") {
+		t.Fatalf("thinking = %q", asst.Thinking)
+	}
+
+	// Verify resume command builders across CLI agents.
+	cases := []struct {
+		agentID, sessionID, path, cwd string
+		want                          string
+	}{
+		{
+			agentID: "pi", path: "/Users/carl/.pi/agent/sessions/s1.jsonl", cwd: "/Users/carl/Library/Application Support/x-chat/scratch",
+			want: "cd '/Users/carl/Library/Application Support/x-chat/scratch' && pi --session /Users/carl/.pi/agent/sessions/s1.jsonl",
+		},
+		{
+			agentID: "claude-code", sessionID: "sess-1", cwd: "/repo",
+			want: "cd /repo && claude --resume sess-1",
+		},
+		{
+			agentID: "codex", sessionID: "cx-1", cwd: "",
+			want: "codex resume cx-1",
+		},
+		{
+			agentID: "opencode", sessionID: "oc-1", cwd: "/repo",
+			want: "cd /repo && opencode --session oc-1",
+		},
+		{
+			agentID: "gemini-cli", sessionID: "gm-1", cwd: "/repo",
+			want: "cd /repo && gemini --resume gm-1",
+		},
+		{
+			agentID: "antigravity", sessionID: "ag-1", cwd: "/repo",
+			want: "",
+		},
+	}
+	for _, tc := range cases {
+		got := buildAgentResumeCommand(tc.agentID, tc.sessionID, tc.path, tc.cwd)
+		if got != tc.want {
+			t.Fatalf("buildAgentResumeCommand(%q) = %q, want %q", tc.agentID, got, tc.want)
+		}
 	}
 }

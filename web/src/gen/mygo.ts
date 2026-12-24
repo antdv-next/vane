@@ -1341,6 +1341,8 @@ export interface TransferPreview {
   messages: TransferPreviewMessage[];
   truncated?: boolean;
   sourceName?: string;
+  resumeCommand?: string;
+  sourcePath?: string;
 }
 
 /**
@@ -1352,6 +1354,8 @@ export interface TransferPreviewMessage {
   role: string;
   agentName?: string;
   text: string;
+  thinking?: string;
+  tools?: string[];
 }
 
 /**

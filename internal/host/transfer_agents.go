@@ -499,6 +499,48 @@ func (a *API) ListExternalSessions(sourceFilter string) (ExternalSessionsResult,
 	}, nil
 }
 
+func buildAgentResumeCommand(agentID, sessionID, sessionPath, cwd string) string {
+	agentID = strings.TrimSpace(agentID)
+	sessionID = strings.TrimSpace(sessionID)
+	sessionPath = strings.TrimSpace(sessionPath)
+	cwd = strings.TrimSpace(cwd)
+
+	var base string
+	switch agentID {
+	case "claude-code", "codebuddy", "qoder", "command-code":
+		if cfg, ok := claudeFamilyConfigs()[agentID]; ok && sessionID != "" {
+			base = cfg.resumeCLI + " --resume " + quoteShellArg(sessionID)
+		}
+	case "pi", "oh-my-pi":
+		if cfg, ok := piFamilyConfigs()[agentID]; ok && sessionPath != "" {
+			base = cfg.resumeCLI + " --session " + quoteShellArg(sessionPath)
+		}
+	case "codex":
+		if sessionID != "" {
+			base = "codex resume " + quoteShellArg(sessionID)
+		}
+	case "opencode":
+		if sessionID != "" {
+			base = "opencode --session " + quoteShellArg(sessionID)
+		}
+	case "gemini-cli":
+		if sessionID != "" {
+			base = "gemini --resume " + quoteShellArg(sessionID)
+		}
+	case "grok":
+		if sessionID != "" {
+			base = "grok --resume " + quoteShellArg(sessionID)
+		}
+	}
+	if base == "" {
+		return ""
+	}
+	if cwd != "" {
+		return "cd " + quoteShellArg(cwd) + " && " + base
+	}
+	return base
+}
+
 // PreviewExternalSession parses one discovered native Agent session on demand
 // and returns the bounded preview used by the settings modal.
 func (a *API) PreviewExternalSession(id string) (TransferPreview, error) {
@@ -519,6 +561,8 @@ func (a *API) PreviewExternalSession(id string) (TransferPreview, error) {
 	}
 	preview := previewTransferConversation(meta, events)
 	preview.SourceName = ref.summary.AgentName
+	preview.SourcePath = ref.path
+	preview.ResumeCommand = buildAgentResumeCommand(ref.sourceID, ref.nativeID, ref.path, preview.Cwd)
 	return preview, nil
 }
 
