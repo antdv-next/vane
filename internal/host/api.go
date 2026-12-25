@@ -1208,6 +1208,16 @@ func (a *API) SaveSpaceFiles(id, soul, memory, leader string) (SpaceFiles, error
 	return a.h.saveSpaceFiles(id, soul, memory, leader)
 }
 
+// GetSpaceSessionFiles returns one session's on-disk MEMORY.md and workspace paths.
+func (a *API) GetSpaceSessionFiles(id, sessionID string) (SpaceSessionFiles, error) {
+	return a.h.getSpaceSessionFiles(id, sessionID)
+}
+
+// SaveSpaceSessionMemory saves edits to one session's on-disk MEMORY.md.
+func (a *API) SaveSpaceSessionMemory(id, sessionID, memory string) (SpaceSessionFiles, error) {
+	return a.h.saveSpaceSessionMemory(id, sessionID, memory)
+}
+
 // PinSpace pins or unpins a space in the sidebar.
 func (a *API) PinSpace(id string, pinned bool) (Space, error) {
 	sp, ok := a.h.spaces.update(id, func(s *Space) { s.Pinned = pinned })

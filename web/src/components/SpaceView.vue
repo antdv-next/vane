@@ -1979,14 +1979,14 @@ async function onPickSpaceCwd(picked: string) {
   if (next === (space.value.cwd ?? "").trim()) return;
   try {
     await setSpaceCwd(space.value.id, next);
-    message.success(next ? "工作目录已更新" : "已恢复使用空间独立工作区");
+    message.success(next ? "工作目录已更新" : "已恢复使用会话独立工作区");
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e));
   }
 }
 
 async function revealSpaceCwd() {
-  const p = space.value.cwd?.trim() || space.value.workspaceDir?.trim() || "";
+  const p = space.value.cwd?.trim() || session.value?.workspaceDir?.trim() || space.value.workspaceDir?.trim() || "";
   if (!p) return;
   try {
     await api.reveal(p);
@@ -2075,8 +2075,15 @@ async function copyDiagnostics() {
   const hm = (t?: number) => (t ? new Date(t).toLocaleTimeString("zh-CN", { hour12: false }) : "-");
   lines.push(`# 协作空间诊断 ${new Date().toLocaleString("zh-CN", { hour12: false })}`);
   lines.push(`空间: ${space.value.name} (${space.value.id})`);
+  if (session.value) {
+    lines.push(`会话: ${session.value.name} (${session.value.id})`);
+  }
   lines.push(`Leader模式: ${space.value.leaderMode || "bot"} · Lead: ${leadMember.value?.botName ?? "-"}`);
-  lines.push(`工作目录: ${space.value.cwd || space.value.workspaceDir || space.value.dir || "-"}${space.value.cwd ? " (已绑定工作目录)" : " (空间独立工作区)"}`);
+  const effectiveWorkDir = space.value.cwd || session.value?.workspaceDir || space.value.workspaceDir || space.value.dir || "-";
+  lines.push(`工作目录: ${effectiveWorkDir}${space.value.cwd ? " (已绑定工作目录)" : " (会话独立工作区)"}`);
+  if (session.value?.dir) {
+    lines.push(`会话目录: ${session.value.dir}`);
+  }
   lines.push(`空间资料目录: ${space.value.dir || "-"}`);
   lines.push("");
   lines.push("## 成员实时状态");
@@ -3368,7 +3375,7 @@ async function confirmDelete() {
       @cancel="deleteOpen = false"
     >
       <p class="m-0 text-[13px] text-ink-2">
-        将删除「{{ space.name }}」的全部聊天记录与空间资料目录（SOUL.md / MEMORY.md / ROSTER.md）<template v-if="!space.cwd">，以及空间独立工作区（workspace/）中的全部文件</template>。
+        将删除「{{ space.name }}」的全部会话、聊天记录、空间资料目录（SOUL.md / MEMORY.md / ROSTER.md）以及各会话独立工作区中的全部文件。
       </p>
       <p v-if="space.cwd" class="m-0 mt-2 text-[12px] text-ink-3">
         已绑定的工作目录 <code class="font-mono text-ink-2">{{ space.cwd }}</code> 不会被删除。

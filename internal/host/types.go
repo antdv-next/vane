@@ -238,7 +238,7 @@ type Space struct {
 	Description           string                         `json:"description,omitempty"`
 	Cwd                   string                         `json:"cwd,omitempty"`          // optional bound external project directory
 	Dir                   string                         `json:"dir,omitempty"`          // on-disk space metadata directory (~/.config/x-chat/spaces/<id>)
-	WorkspaceDir          string                         `json:"workspaceDir,omitempty"` // derived effective working directory (Cwd when bound, otherwise Dir/workspace)
+	WorkspaceDir          string                         `json:"workspaceDir,omitempty"` // derived effective working directory (Cwd when bound, otherwise active session's Dir/workspace)
 	LeaderMode            string                         `json:"leaderMode,omitempty"`   // "agent" (space super-admin Leader Bot) | "bot" (an existing member Bot)
 	LeaderName            string                         `json:"leaderName,omitempty"`
 	LeaderAvatar          string                         `json:"leaderAvatar,omitempty"`
@@ -269,9 +269,9 @@ type Space struct {
 	Sessions      []SpaceSession `json:"sessions,omitempty"`
 }
 
-// SpaceSession is one collaboration thread inside a space: its own transcript
-// and fresh member agent contexts, while the space's members / SOUL / MEMORY
-// stay shared.
+// SpaceSession is one collaboration thread inside a space: its own transcript,
+// session-local memory, isolated workspace directory, and fresh member agent
+// contexts, while the space's members / SOUL / top-level summary MEMORY stay shared.
 type SpaceSession struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
@@ -279,6 +279,19 @@ type SpaceSession struct {
 	Archived  bool   `json:"archived,omitempty"`
 	CreatedAt int64  `json:"createdAt"`
 	UpdatedAt int64  `json:"updatedAt"`
+	// Derived on-disk directories (not persisted in sessions.json):
+	Dir          string `json:"dir,omitempty"`
+	WorkspaceDir string `json:"workspaceDir,omitempty"`
+}
+
+// SpaceSessionFiles holds a single session's on-disk MEMORY.md and workspace paths.
+type SpaceSessionFiles struct {
+	SpaceID      string `json:"spaceId"`
+	SessionID    string `json:"sessionId"`
+	Dir          string `json:"dir"`
+	WorkspaceDir string `json:"workspaceDir"`
+	Memory       string `json:"memory"`
+	MemoryPath   string `json:"memoryPath"`
 }
 
 // SpaceInput carries user-editable fields when creating or updating a Space.
@@ -625,6 +638,7 @@ type SpaceMemberState struct {
 	PendingPeerDeltaSeq int64  `json:"pendingPeerDeltaSeq,omitempty"`
 	SoulHash            string `json:"soulHash,omitempty"`
 	MemoryHash          string `json:"memoryHash,omitempty"`
+	SessionMemoryHash   string `json:"sessionMemoryHash,omitempty"`
 	RosterHash          string `json:"rosterHash,omitempty"`
 	LeaderHash          string `json:"leaderHash,omitempty"`
 	BotFilesHash        string `json:"botFilesHash,omitempty"`

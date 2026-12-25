@@ -66,7 +66,7 @@ func (h *Host) shouldUseSpaceWorktree(sp Space, sessionID, botID string, isLead 
 // session. When useWorktree is true and sp.Cwd points to a Git repository, it
 // allocates (or reuses) an isolated linked worktree for that worker.
 func (h *Host) resolveSpaceMemberWorkDir(ctx context.Context, sp *Space, sessionID string, bot Bot, isLead, useWorktree bool) (cwd string, ms SpaceMemberState, err error) {
-	baseDir, err := h.resolveSpaceWorkspaceDir(sp, true)
+	baseDir, err := h.resolveSpaceSessionWorkspaceDir(sp, sessionID, true)
 	if err != nil {
 		return "", SpaceMemberState{}, err
 	}

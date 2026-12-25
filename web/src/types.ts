@@ -148,6 +148,8 @@ export interface SpaceSession {
   archived?: boolean;
   createdAt: number;
   updatedAt: number;
+  dir?: string;
+  workspaceDir?: string;
 }
 
 export interface SpaceInput {
@@ -186,6 +188,15 @@ export interface SpaceFiles {
   memoryPath: string;
   rosterPath: string;
   leaderPath: string;
+}
+
+export interface SpaceSessionFiles {
+  spaceId: string;
+  sessionId: string;
+  dir: string;
+  workspaceDir: string;
+  memory: string;
+  memoryPath: string;
 }
 
 export interface SpaceMemberLive {

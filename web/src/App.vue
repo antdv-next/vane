@@ -21,6 +21,7 @@ import { api, inApp } from "./api";
 import { openEditRemoteHost, remoteState } from "./remote/hosts";
 import {
   activeSpace,
+  activeSpaceSessionDir,
   activeWorkspaceCwd,
   dispose,
   init,
@@ -30,7 +31,8 @@ import {
   newConversation,
   openWorkspaceFile,
   openWorkspaceSearch,
-  resolveWorkspaceRelPath,
+  resolveSpaceLinkCandidates,
+  type SpaceLinkCandidate,
   store,
   switchToRemoteHost,
   themeBackground,
@@ -169,36 +171,33 @@ function ctxSelectAll() {
   }
 }
 
-async function openSpaceLink(href: string, cwd: string, spaceDir: string) {
-  const rel = cwd ? resolveWorkspaceRelPath(href, cwd) : null;
-  const metaRel = spaceDir ? resolveWorkspaceRelPath(href, spaceDir) : null;
-  if (rel && metaRel && rel === metaRel) {
-    // Relative link in space mode: prefer the active working directory, but fall
-    // back to spaceDir when the file only exists there (e.g. legacy outputs/).
-    try {
-      await api.workspaceFileInfo(cwd, rel);
-      if (openWorkspaceFile(href, cwd)) {
-        store.spaceFileScope = "workspace";
-        return;
-      }
-    } catch {
+async function openSpaceLink(candidates: SpaceLinkCandidate[]) {
+  if (candidates.length === 0) return;
+  const originSpaceId = store.activeSpaceId;
+  const originSessionId = store.activeSpaceSessionId;
+  const isStillCurrent = () =>
+    store.navMode === "space" &&
+    store.activeSpaceId === originSpaceId &&
+    store.activeSpaceSessionId === originSessionId;
+
+  if (candidates.length > 1) {
+    for (const c of candidates) {
       try {
-        await api.workspaceFileInfo(spaceDir, metaRel);
-        if (openWorkspaceFile(href, spaceDir)) {
-          store.spaceFileScope = "meta";
+        await api.workspaceFileInfo(c.root, c.rel);
+        if (!isStillCurrent()) return;
+        if (openWorkspaceFile(c.target, c.root)) {
+          store.spaceFileScope = c.scope;
           return;
         }
       } catch {
-        // Neither exists on disk; fall back to opening against the working dir.
+        // Try next candidate root.
       }
     }
   }
-  if (rel && openWorkspaceFile(href, cwd)) {
-    store.spaceFileScope = "workspace";
-    return;
-  }
-  if (metaRel && openWorkspaceFile(href, spaceDir)) {
-    store.spaceFileScope = "meta";
+  if (!isStillCurrent()) return;
+  const first = candidates[0];
+  if (openWorkspaceFile(first.target, first.root)) {
+    store.spaceFileScope = first.scope;
   }
 }
 
@@ -210,14 +209,14 @@ function onLinkClick(e: MouseEvent) {
   const href = anchor?.getAttribute("href") ?? "";
   if (!href || href.startsWith("#")) return;
   const cwd = activeWorkspaceCwd.value;
+  const sessionDir = activeSpaceSessionDir.value;
   const spaceDir = store.navMode === "space" ? activeSpace.value?.dir || "" : "";
-  if (spaceDir && spaceDir !== cwd) {
-    const rel = cwd ? resolveWorkspaceRelPath(href, cwd) : null;
-    const metaRel = resolveWorkspaceRelPath(href, spaceDir);
-    if (rel || metaRel) {
+  if (spaceDir) {
+    const candidates = resolveSpaceLinkCandidates(href, { cwd, sessionDir, spaceDir });
+    if (candidates.length > 0) {
       e.preventDefault();
       e.stopPropagation();
-      void openSpaceLink(href, cwd, spaceDir);
+      void openSpaceLink(candidates);
       return;
     }
   } else if (cwd && openWorkspaceFile(href, cwd)) {

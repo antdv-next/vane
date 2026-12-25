@@ -25,6 +25,7 @@ import { defineSkeletonAsyncComponent } from "../asyncComponent";
 import { renderFileIcon } from "../fileIcons";
 import {
   activeSpace,
+  activeSpaceSession,
   closeAllBtwThreads,
   fileViewerMode,
   globalNotifCount,
@@ -410,50 +411,85 @@ function onLauncherOpenFile(relPath: string) {
   openEditorFile(filesCwd.value, relPath, { pin: true });
 }
 
-// Space file scope (workspace vs meta directory)
-const SPACE_META_HIDDEN = new Set(["sessions", "sessions.json", "transcript.json", "state.json", "workspace"]);
+// Space file scope (workspace vs active session directory vs space meta directory)
+const SPACE_META_HIDDEN = new Set(["sessions", "sessions.json", "transcript.json", "state.json"]);
+const SPACE_SESSION_HIDDEN = new Set([
+  "session.json",
+  "index",
+  "shards",
+  "locators",
+  "artifacts",
+  "tool-details",
+  "migration",
+  "migration.json",
+  "state.json",
+  "runtime.json",
+  "transcript.json",
+  "active",
+]);
 
 const canSwitchSpaceScope = computed(() => store.navMode === "space" && Boolean(activeSpace.value?.dir));
 const isSpaceMetaScope = computed(() => canSwitchSpaceScope.value && store.spaceFileScope === "meta");
-const filesCwd = computed(() => (isSpaceMetaScope.value ? activeSpace.value?.dir || "" : props.cwd));
+const isSpaceSessionScope = computed(
+  () => canSwitchSpaceScope.value && store.spaceFileScope === "session" && Boolean(activeSpaceSession.value?.dir),
+);
+const filesCwd = computed(() => {
+  if (isSpaceMetaScope.value) return activeSpace.value?.dir || "";
+  if (isSpaceSessionScope.value) return activeSpaceSession.value?.dir || "";
+  return props.cwd;
+});
 
 const workspaceScopeLabel = computed(() => {
   if (store.navMode === "space" && activeSpace.value && !activeSpace.value.cwd) {
-    return "独立工作区";
+    return "会话工作区";
   }
   const parts = props.cwd.replace(/\\/g, "/").split("/").filter(Boolean);
   return parts[parts.length - 1] || props.cwd || "~";
 });
 
-const shortFolder = computed(() => (isSpaceMetaScope.value ? "空间资料" : workspaceScopeLabel.value));
+const shortFolder = computed(() => {
+  if (isSpaceMetaScope.value) return "空间资料";
+  if (isSpaceSessionScope.value) return "会话资料";
+  return workspaceScopeLabel.value;
+});
 
 const spaceScopeMenu = computed(() => {
-  const cur = isSpaceMetaScope.value ? "meta" : "workspace";
+  const cur = isSpaceMetaScope.value ? "meta" : isSpaceSessionScope.value ? "session" : "workspace";
   const makeLabel = (title: string, desc: string, active: boolean) =>
-    h("div", { class: "flex items-center justify-between gap-3 min-w-[176px] py-[1px]" }, [
+    h("div", { class: "flex items-center justify-between gap-3 min-w-[184px] py-[1px]" }, [
       h("div", { class: "flex flex-col min-w-0" }, [
         h("span", { class: ["text-[12px] leading-[1.3] truncate", active ? "text-ink fw-580" : "text-ink-2"] }, title),
         h("span", { class: "text-[10.5px] text-ink-3 font-mono truncate" }, desc),
       ]),
       active ? h(CheckOutlined, { class: "text-[11px] text-ink flex-none" }) : h("span", { class: "w-[11px] flex-none" }),
     ]);
-  const wsTitle = activeSpace.value?.cwd ? "工作目录" : "空间独立工作区";
+  const wsTitle = activeSpace.value?.cwd ? "工作目录" : "会话工作区";
   const wsDesc = activeSpace.value?.cwd ? workspaceScopeLabel.value : "workspace/";
+  const items = [
+    {
+      key: "workspace",
+      icon: h(FolderOutlined),
+      label: makeLabel(wsTitle, wsDesc, cur === "workspace"),
+    },
+    ...(activeSpaceSession.value?.dir
+      ? [
+          {
+            key: "session",
+            icon: h(FolderOpenOutlined),
+            label: makeLabel("会话资料", "会话 MEMORY / workspace", cur === "session"),
+          },
+        ]
+      : []),
+    {
+      key: "meta",
+      icon: h(FileTextOutlined),
+      label: makeLabel("空间资料", "SOUL / LEADER / 总 MEMORY", cur === "meta"),
+    },
+  ];
   return {
-    items: [
-      {
-        key: "workspace",
-        icon: h(FolderOutlined),
-        label: makeLabel(wsTitle, wsDesc, cur === "workspace"),
-      },
-      {
-        key: "meta",
-        icon: h(FileTextOutlined),
-        label: makeLabel("空间资料", "SOUL / MEMORY / outputs", cur === "meta"),
-      },
-    ],
+    items,
     onClick: ({ key }: { key: string }) => {
-      if (key === "workspace" || key === "meta") {
+      if (key === "workspace" || key === "session" || key === "meta") {
         store.spaceFileScope = key;
       }
     },
@@ -674,6 +710,7 @@ function onTreeNodeDblClick(_e: MouseEvent, node: { key?: string | number; isLea
 async function loadTree() {
   const targetCwd = filesCwd.value;
   const metaScope = isSpaceMetaScope.value;
+  const sessionScope = isSpaceSessionScope.value;
   if (!targetCwd) {
     tree.value = [];
     return;
@@ -683,7 +720,20 @@ async function loadTree() {
   try {
     const nodes = await api.workspaceTree(targetCwd);
     if (filesCwd.value !== targetCwd) return;
-    tree.value = metaScope ? nodes.filter((n) => !SPACE_META_HIDDEN.has(n.title)) : nodes;
+    if (metaScope) {
+      tree.value = nodes.filter((n) => {
+        if (SPACE_META_HIDDEN.has(n.title)) return false;
+        // Hide empty legacy space-level workspace/ folders, keeping non-empty legacy files accessible.
+        if (n.title === "workspace" && nodeIsDir(n) && !n.truncated && (!n.children || n.children.length === 0)) {
+          return false;
+        }
+        return true;
+      });
+    } else if (sessionScope) {
+      tree.value = nodes.filter((n) => !SPACE_SESSION_HIDDEN.has(n.title));
+    } else {
+      tree.value = nodes;
+    }
     void loadExpandedTruncatedDirs();
   } catch (e) {
     if (filesCwd.value !== targetCwd) return;
@@ -744,17 +794,6 @@ async function revealInTree(segments: string[]) {
 }
 
 watch(
-  () => store.workspaceReveal,
-  (req) => {
-    if (!req?.path.length) return;
-    const segments = req.path;
-    store.workspaceReveal = null;
-    void revealInTree(segments);
-  },
-  { immediate: true },
-);
-
-watch(
   () => [props.open, filesCwd.value, activeTab.value?.kind] as const,
   ([open, cwd, tabKind], prev) => {
     const cwdChanged = prev && prev[1] !== cwd;
@@ -769,6 +808,17 @@ watch(
     if (open && (tabKind === "files" || tabKind === "new") && (cwdChanged || tree.value.length === 0)) {
       void loadTree();
     }
+  },
+  { immediate: true },
+);
+
+watch(
+  () => store.workspaceReveal,
+  (req) => {
+    if (!req?.path.length) return;
+    const segments = req.path;
+    store.workspaceReveal = null;
+    void revealInTree(segments);
   },
   { immediate: true },
 );

@@ -130,26 +130,27 @@ func TestSpaceWakeGuidance(t *testing.T) {
 	sp := Space{ID: "sp-1", Name: "研发群", LeadBotID: "bot-lead", MemberBotIDs: []string{"bot-lead", "bot-fe"}}
 	bot := Bot{ID: "bot-fe", Name: "前端"}
 	sf := SpaceFiles{MemoryPath: "/tmp/spaces/sp-1/MEMORY.md"}
+	ssf := SpaceSessionFiles{SpaceID: "sp-1", SessionID: "ss-1", Dir: "/tmp/spaces/sp-1/sessions/ss-1", WorkspaceDir: "/tmp/spaces/sp-1/sessions/ss-1/workspace", MemoryPath: "/tmp/spaces/sp-1/sessions/ss-1/MEMORY.md"}
 	bf := BotFiles{MemoryPath: "/tmp/bots/bot-fe/MEMORY.md"}
 
-	memberRules := spaceRulesText(sp, sf, bf, false, false)
+	memberRules := spaceRulesText(sp, sf, ssf, bf, false, false)
 	if !strings.Contains(memberRules, "space_wake") || !strings.Contains(memberRules, "不会唤醒") {
 		t.Fatalf("member rules missing space_wake guidance:\n%s", memberRules)
 	}
 	if strings.Contains(memberRules, "@<Leader名称>") {
 		t.Fatalf("member rules still teach text mentions:\n%s", memberRules)
 	}
-	leaderRules := spaceRulesText(sp, sf, bf, true, false)
+	leaderRules := spaceRulesText(sp, sf, ssf, bf, true, false)
 	if !strings.Contains(leaderRules, "space_wake") {
 		t.Fatalf("leader rules missing space_wake guidance:\n%s", leaderRules)
 	}
 
-	hashes := computeSpacePromptHashes(sp, sf, bf, false, false)
-	prompt := buildSpaceMemberPrompt(sp, bot, sf, bf, SpaceMemberState{}, hashes, true, "", "handoff", "请处理汇报")
+	hashes := computeSpacePromptHashes(sp, sf, ssf, bf, false, false)
+	prompt := buildSpaceMemberPrompt(sp, bot, sf, ssf, bf, SpaceMemberState{}, hashes, true, "", "handoff", "请处理汇报")
 	if !strings.Contains(prompt, "有人（超管或其他成员）通过 space_wake") {
 		t.Fatalf("member handoff prompt missing peer guidance:\n%s", prompt)
 	}
-	leadPrompt := buildSpaceMemberPrompt(sp, Bot{ID: "bot-lead", Name: "架构师"}, sf, bf, SpaceMemberState{}, hashes, true, "", "handoff", "请处理汇报")
+	leadPrompt := buildSpaceMemberPrompt(sp, Bot{ID: "bot-lead", Name: "架构师"}, sf, ssf, bf, SpaceMemberState{}, hashes, true, "", "handoff", "请处理汇报")
 	if !strings.Contains(leadPrompt, "成员通过 space_wake") || !strings.Contains(leadPrompt, "非必要不要重新派发") {
 		t.Fatalf("leader handoff prompt missing guidance:\n%s", leadPrompt)
 	}

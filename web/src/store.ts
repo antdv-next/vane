@@ -180,8 +180,8 @@ export const store = reactive({
   ),
   workspaceExpanded: localStorage.getItem("x-chat.workspaceExpanded") === "1",
   workspaceFileMode: "tree" as WorkspaceFileMode,
-  /** In space mode, toggles the right Files pane between the working directory and space metadata directory. */
-  spaceFileScope: "workspace" as "workspace" | "meta",
+  /** In space mode, toggles the right Files pane between the working directory, active session directory, and space metadata directory. */
+  spaceFileScope: "workspace" as "workspace" | "session" | "meta",
   workspaceSearchFocusSeq: 0,
   /** Pending file to reveal and highlight in the WorkspacePanel file tree. */
   workspaceReveal: null as { path: string[]; seq: number } | null,
@@ -523,6 +523,96 @@ export function resolveWorkspaceRelPath(target: string, cwd: string): string | n
   return rel;
 }
 
+export interface SpaceLinkCandidate {
+  scope: "workspace" | "session" | "meta";
+  root: string;
+  rel: string;
+  target: string;
+}
+
+function normalizePathCompareKey(p: string): string {
+  const norm = normalizeSlashPath(p.trim()).replace(/\/+$/, "");
+  return /^[a-zA-Z]:\//.test(norm) ? norm.toLowerCase() : norm;
+}
+
+function isRelativeWorkspaceHref(href: string): boolean {
+  const raw = href.trim();
+  if (!raw || raw.startsWith("#")) return false;
+  const noLoc = raw.replace(/#.*$/, "").replace(/:\d+(?::\d+)?$/, "").trim();
+  if (!noLoc) return false;
+  if (/^([a-zA-Z][a-zA-Z0-9+.-]*):/.test(noLoc)) return false;
+  const slash = noLoc.replace(/\\/g, "/");
+  return !slash.startsWith("/") && slash !== "~" && !slash.startsWith("~/");
+}
+
+function extractTargetSuffix(target: string): string {
+  const raw = target.trim();
+  const hashIdx = raw.indexOf("#");
+  const beforeHash = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
+  const hashPart = hashIdx >= 0 ? raw.slice(hashIdx) : "";
+  const colonMatch = beforeHash.match(/:\d+(?::\d+)?$/);
+  return (colonMatch ? colonMatch[0] : "") + hashPart;
+}
+
+/**
+ * Builds ordered candidate roots for resolving a link inside a collaboration space.
+ * Every candidate's `root` matches the WorkspacePanel `filesCwd` of its `scope`
+ * ("workspace" -> cwd, "session" -> sessionDir, "meta" -> spaceDir) so switching
+ * `spaceFileScope` keeps the opened editor tab and file tree aligned.
+ */
+export function resolveSpaceLinkCandidates(
+  href: string,
+  dirs: { cwd: string; sessionDir: string; spaceDir: string },
+): SpaceLinkCandidate[] {
+  const candidates: SpaceLinkCandidate[] = [];
+  const seenKeys = new Set<string>();
+  const isRel = isRelativeWorkspaceHref(href);
+  const suffix = isRel ? extractTargetSuffix(href) : "";
+  const cwdKey = dirs.cwd ? normalizePathCompareKey(dirs.cwd) : "";
+  const sessionKey = dirs.sessionDir ? normalizePathCompareKey(dirs.sessionDir) : "";
+  const spaceKey = dirs.spaceDir ? normalizePathCompareKey(dirs.spaceDir) : "";
+
+  const pushCandidate = (
+    scope: SpaceLinkCandidate["scope"],
+    root: string,
+    rel: string,
+    target: string,
+  ) => {
+    const key = `${normalizePathCompareKey(root)}\0${rel}`;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    candidates.push({ scope, root, rel, target });
+  };
+
+  const addDirect = (scope: SpaceLinkCandidate["scope"], root: string) => {
+    if (!root) return;
+    const rel = resolveWorkspaceRelPath(href, root);
+    if (!rel) return;
+    pushCandidate(scope, root, rel, href);
+  };
+
+  const addWorkspaceSubdir = (scope: SpaceLinkCandidate["scope"], root: string) => {
+    if (!root || !isRel) return;
+    if (cwdKey && normalizePathCompareKey(`${root}/workspace`) === cwdKey) return;
+    const rel = resolveWorkspaceRelPath(href, root);
+    if (!rel || rel === "workspace" || rel.startsWith("workspace/")) return;
+    const subRel = `workspace/${rel}`;
+    pushCandidate(scope, root, subRel, `${subRel}${suffix}`);
+  };
+
+  addDirect("workspace", dirs.cwd);
+  addWorkspaceSubdir("session", dirs.sessionDir);
+  if (dirs.sessionDir && sessionKey !== cwdKey) {
+    addDirect("session", dirs.sessionDir);
+  }
+  if (dirs.spaceDir && spaceKey !== cwdKey && spaceKey !== sessionKey) {
+    addDirect("meta", dirs.spaceDir);
+  }
+  addWorkspaceSubdir("meta", dirs.spaceDir);
+
+  return candidates;
+}
+
 let workspaceRevealSeq = 0;
 let workspaceChangeSeq = 0;
 
@@ -751,6 +841,9 @@ export const activeSpaceSession = computed(() => {
   if (!sp || !store.activeSpaceSessionId) return null;
   return sp.sessions?.find((s) => s.id === store.activeSpaceSessionId) ?? null;
 });
+export const activeSpaceSessionDir = computed(() =>
+  store.navMode === "space" ? activeSpaceSession.value?.dir || "" : "",
+);
 export const LEADER_BOT_ID = "__leader__";
 
 // Live member rows for the active space; falls back to a static roster derived
@@ -798,8 +891,8 @@ export const activeSpaceNumberedBots = computed(() =>
 export const activeWorkspaceCwd = computed(() => {
   if (store.navMode === "space") {
     const sp = activeSpace.value;
-    if (sp) return sp.cwd || sp.workspaceDir || sp.dir || "";
-    return "";
+    if (!sp) return "";
+    return sp.cwd || activeSpaceSession.value?.workspaceDir || sp.workspaceDir || sp.dir || "";
   }
   if (activeMeta.value) return activeMeta.value.cwd || "";
   if (store.cwdInitialized) return store.currentCwd || "";

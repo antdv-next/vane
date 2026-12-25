@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -133,7 +134,7 @@ func TestSpaceFilesInitAndRosterAutoSync(t *testing.T) {
 	if !strings.Contains(files.Soul, "核心研发群") {
 		t.Fatalf("SOUL.md missing space name: %s", files.Soul)
 	}
-	if !strings.Contains(files.Memory, "共享长期记忆") {
+	if !strings.Contains(files.Memory, "空间总记忆") {
 		t.Fatalf("MEMORY.md missing default header: %s", files.Memory)
 	}
 	if !strings.Contains(files.Leader, "空间超管设定") || files.Leader != api.DefaultSpaceLeaderPrompt() {
@@ -729,44 +730,59 @@ func TestLazyHashContextSyncInSpacePrompt(t *testing.T) {
 		MemoryPath: "/tmp/spaces/sp-1/MEMORY.md",
 		LeaderPath: "/tmp/spaces/sp-1/LEADER.md",
 	}
+	ssf := SpaceSessionFiles{
+		SpaceID:      "sp-1",
+		SessionID:    "ss-1",
+		Dir:          "/tmp/spaces/sp-1/sessions/ss-1",
+		WorkspaceDir: "/tmp/spaces/sp-1/sessions/ss-1/workspace",
+		Memory:       "# 会话记忆 v1",
+		MemoryPath:   "/tmp/spaces/sp-1/sessions/ss-1/MEMORY.md",
+	}
 	bf := BotFiles{
 		BotID:      "bot-lead",
 		Soul:       "# 个人 SOUL",
 		Memory:     "# 个人 MEMORY",
 		MemoryPath: "/tmp/bots/bot-lead/MEMORY.md",
 	}
-	h1 := computeSpacePromptHashes(sp, sf, bf, true, false)
+	h1 := computeSpacePromptHashes(sp, sf, ssf, bf, true, false)
 
-	// 1. Fresh session gets full <space-context> including editable LEADER.md and protocol guardrails
-	p1 := buildSpaceMemberPrompt(sp, lead, sf, bf, SpaceMemberState{}, h1, true, "", "lead", "开始规划")
+	// 1. Fresh session gets full <space-context> including editable LEADER.md, Space MEMORY.md, Session MEMORY.md and protocol guardrails
+	p1 := buildSpaceMemberPrompt(sp, lead, sf, ssf, bf, SpaceMemberState{}, h1, true, "", "lead", "开始规划")
 	if !strings.Contains(p1, "<space-context>") || !strings.Contains(p1, "# 群规 v1") || !strings.Contains(p1, "<dispatch>") {
 		t.Fatalf("fresh prompt missing full context:\n%s", p1)
+	}
+	if !strings.Contains(p1, "协作空间总记忆 (Space MEMORY.md") || !strings.Contains(p1, "# 记忆 v1") {
+		t.Fatalf("fresh prompt missing space summary memory:\n%s", p1)
+	}
+	if !strings.Contains(p1, "当前会话记忆 (Session MEMORY.md") || !strings.Contains(p1, "# 会话记忆 v1") {
+		t.Fatalf("fresh prompt missing session memory:\n%s", p1)
 	}
 	if !strings.Contains(p1, "超管设定与调度策略 (Space LEADER.md)") || !strings.Contains(p1, "严禁替用户做决定") {
 		t.Fatalf("fresh leader prompt missing default LEADER.md content:\n%s", p1)
 	}
 
 	// Non-leader worker must NOT receive LEADER.md
-	hw := computeSpacePromptHashes(sp, sf, bf, false, false)
+	hw := computeSpacePromptHashes(sp, sf, ssf, bf, false, false)
 	if hw.leaderHash != "" {
 		t.Fatalf("worker should not hash LEADER.md, got %q", hw.leaderHash)
 	}
-	pw := buildSpaceMemberPrompt(sp, worker, sf, bf, SpaceMemberState{}, hw, true, "", "dispatch", "实现页面")
+	pw := buildSpaceMemberPrompt(sp, worker, sf, ssf, bf, SpaceMemberState{}, hw, true, "", "dispatch", "实现页面")
 	if strings.Contains(pw, "Space LEADER.md") || strings.Contains(pw, "严禁替用户做决定") {
 		t.Fatalf("worker prompt should not include LEADER.md:\n%s", pw)
 	}
 
 	// 2. Resumed session with unchanged hashes gets NO context re-injection
 	ms := SpaceMemberState{
-		BotID:        "bot-lead",
-		SoulHash:     h1.soulHash,
-		MemoryHash:   h1.memoryHash,
-		RosterHash:   h1.rosterHash,
-		LeaderHash:   h1.leaderHash,
-		BotFilesHash: h1.botFilesHash,
-		RulesHash:    h1.rulesHash,
+		BotID:             "bot-lead",
+		SoulHash:          h1.soulHash,
+		MemoryHash:        h1.memoryHash,
+		SessionMemoryHash: h1.sessionMemoryHash,
+		RosterHash:        h1.rosterHash,
+		LeaderHash:        h1.leaderHash,
+		BotFilesHash:      h1.botFilesHash,
+		RulesHash:         h1.rulesHash,
 	}
-	p2 := buildSpaceMemberPrompt(sp, lead, sf, bf, ms, h1, false, "[用户]: 补充需求", "lead", "下一步怎么做")
+	p2 := buildSpaceMemberPrompt(sp, lead, sf, ssf, bf, ms, h1, false, "[用户]: 补充需求", "lead", "下一步怎么做")
 	if strings.Contains(p2, "<space-context>") || strings.Contains(p2, "<space-context-update>") {
 		t.Fatalf("unchanged resumed prompt should not re-inject files:\n%s", p2)
 	}
@@ -781,20 +797,32 @@ func TestLazyHashContextSyncInSpacePrompt(t *testing.T) {
 	// 3. Resumed session after ROSTER.md changed injects ONLY ROSTER.md
 	sf2 := sf
 	sf2.Roster = "# 花名册 v2（新加入测试）"
-	h2 := computeSpacePromptHashes(sp, sf2, bf, true, false)
-	p3 := buildSpaceMemberPrompt(sp, lead, sf2, bf, ms, h2, false, "", "lead", "安排测试")
+	h2 := computeSpacePromptHashes(sp, sf2, ssf, bf, true, false)
+	p3 := buildSpaceMemberPrompt(sp, lead, sf2, ssf, bf, ms, h2, false, "", "lead", "安排测试")
 	if !strings.Contains(p3, "<space-context-update>") || !strings.Contains(p3, "新加入测试") {
 		t.Fatalf("changed roster should be lazily injected:\n%s", p3)
 	}
-	if strings.Contains(p3, "# 群规 v1") || strings.Contains(p3, "# 记忆 v1") || strings.Contains(p3, "Space LEADER.md") {
-		t.Fatalf("unchanged SOUL/MEMORY/LEADER should not be injected:\n%s", p3)
+	if strings.Contains(p3, "# 群规 v1") || strings.Contains(p3, "# 记忆 v1") || strings.Contains(p3, "# 会话记忆 v1") || strings.Contains(p3, "Space LEADER.md") {
+		t.Fatalf("unchanged SOUL/MEMORY/SESSION_MEMORY/LEADER should not be injected:\n%s", p3)
+	}
+
+	// 3b. Resumed session after Session MEMORY.md changed injects ONLY Session MEMORY.md
+	ssf2 := ssf
+	ssf2.Memory = "# 会话记忆 v2\n已完成首页布局"
+	hSessMem := computeSpacePromptHashes(sp, sf, ssf2, bf, true, false)
+	pSessMem := buildSpaceMemberPrompt(sp, lead, sf, ssf2, bf, ms, hSessMem, false, "", "lead", "继续推进")
+	if !strings.Contains(pSessMem, "当前会话记忆已更新 (Session MEMORY.md)") || !strings.Contains(pSessMem, "已完成首页布局") {
+		t.Fatalf("changed Session MEMORY.md should be lazily injected:\n%s", pSessMem)
+	}
+	if strings.Contains(pSessMem, "# 记忆 v1") || strings.Contains(pSessMem, "# 群规 v1") {
+		t.Fatalf("unchanged Space MEMORY/SOUL should not be injected alongside Session MEMORY update:\n%s", pSessMem)
 	}
 
 	// 4. Resumed session after LEADER.md changed injects ONLY LEADER.md
 	sf3 := sf
 	sf3.Leader = "# 全自动执行超管\n允许自主决策并直接推进。"
-	h3 := computeSpacePromptHashes(sp, sf3, bf, true, false)
-	pLeaderUpdate := buildSpaceMemberPrompt(sp, lead, sf3, bf, ms, h3, false, "", "lead", "开始重构")
+	h3 := computeSpacePromptHashes(sp, sf3, ssf, bf, true, false)
+	pLeaderUpdate := buildSpaceMemberPrompt(sp, lead, sf3, ssf, bf, ms, h3, false, "", "lead", "开始重构")
 	if !strings.Contains(pLeaderUpdate, "超管设定与调度策略已更新") || !strings.Contains(pLeaderUpdate, "全自动执行超管") {
 		t.Fatalf("changed LEADER.md should be lazily injected:\n%s", pLeaderUpdate)
 	}
@@ -805,8 +833,8 @@ func TestLazyHashContextSyncInSpacePrompt(t *testing.T) {
 	// 5. Clearing LEADER.md on a resumed session notifies the leader instead of silently falling back
 	sfCleared := sf
 	sfCleared.Leader = ""
-	hCleared := computeSpacePromptHashes(sp, sfCleared, bf, true, false)
-	pCleared := buildSpaceMemberPrompt(sp, lead, sfCleared, bf, ms, hCleared, false, "", "lead", "继续")
+	hCleared := computeSpacePromptHashes(sp, sfCleared, ssf, bf, true, false)
+	pCleared := buildSpaceMemberPrompt(sp, lead, sfCleared, ssf, bf, ms, hCleared, false, "", "lead", "继续")
 	if !strings.Contains(pCleared, "超管设定与调度策略已更新") || !strings.Contains(pCleared, "已清空") {
 		t.Fatalf("cleared LEADER.md should notify resumed leader:\n%s", pCleared)
 	}
@@ -815,7 +843,7 @@ func TestLazyHashContextSyncInSpacePrompt(t *testing.T) {
 	// before the rules existed) re-receives the protocol rules via lazy sync
 	msStale := ms
 	msStale.RulesHash = ""
-	p4 := buildSpaceMemberPrompt(sp, lead, sf, bf, msStale, h1, false, "", "lead", "安排测试")
+	p4 := buildSpaceMemberPrompt(sp, lead, sf, ssf, bf, msStale, h1, false, "", "lead", "安排测试")
 	if !strings.Contains(p4, "协作与记忆规则已更新") || !strings.Contains(p4, "严禁向自己派发") {
 		t.Fatalf("stale rules hash should re-inject protocol rules:\n%s", p4)
 	}
@@ -1584,8 +1612,9 @@ func TestParseSpaceDispatchesDedicatedLeaderSelfDispatch(t *testing.T) {
 
 	lead := Bot{ID: spaceLeaderBotID, Name: "产品经理"}
 	sf := SpaceFiles{SpaceID: sp.ID, Dir: "/tmp/spaces/sp-agent", MemoryPath: "/tmp/spaces/sp-agent/MEMORY.md"}
-	hashes := computeSpacePromptHashes(sp, sf, BotFiles{}, true, true)
-	prompt := buildSpaceMemberPrompt(sp, lead, sf, BotFiles{}, SpaceMemberState{}, hashes, true, "", "mention", "@产品经理 再阐述一遍逻辑")
+	ssf := SpaceSessionFiles{SpaceID: sp.ID, SessionID: "ss-1", Dir: "/tmp/spaces/sp-agent/sessions/ss-1", WorkspaceDir: "/tmp/spaces/sp-agent/sessions/ss-1/workspace", MemoryPath: "/tmp/spaces/sp-agent/sessions/ss-1/MEMORY.md"}
+	hashes := computeSpacePromptHashes(sp, sf, ssf, BotFiles{}, true, true)
+	prompt := buildSpaceMemberPrompt(sp, lead, sf, ssf, BotFiles{}, SpaceMemberState{}, hashes, true, "", "mention", "@产品经理 再阐述一遍逻辑")
 	if !strings.Contains(prompt, "严禁向自己派发") || !strings.Contains(prompt, "你是本空间超管「产品经理」") {
 		t.Fatalf("leader mention prompt missing self-dispatch guard:\n%s", prompt)
 	}
@@ -1595,8 +1624,10 @@ func TestSpaceWorkspaceDirIsolationAndBinding(t *testing.T) {
 	h, api := newTestSpaceHost(t)
 	h.settings.DefaultAgent = "claude-code"
 
-	// 1. Unbound space uses an isolated <sp.Dir>/workspace directory, keeping
-	// SOUL.md / MEMORY.md / ROSTER.md / sessions out of the working directory.
+	// 1. Unbound space uses an isolated per-session workspace directory
+	// (<sp.Dir>/sessions/<sessionId>/workspace), keeping SOUL.md / MEMORY.md /
+	// ROSTER.md / sessions out of the working directory and isolating sessions
+	// from each other.
 	sp, err := api.CreateSpace(SpaceInput{
 		Name:          "研发协作群",
 		LeaderMode:    "agent",
@@ -1607,15 +1638,20 @@ func TestSpaceWorkspaceDirIsolationAndBinding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSpace: %v", err)
 	}
-	wantDefaultWS := filepath.Join(sp.Dir, "workspace")
+	sess1ID := sp.ActiveSessionID
+	wantSess1WS := filepath.Join(sp.Dir, "sessions", sess1ID, "workspace")
 	if sp.Cwd != "" {
 		t.Fatalf("expected empty Cwd, got %q", sp.Cwd)
 	}
-	if sp.WorkspaceDir != wantDefaultWS {
-		t.Fatalf("expected default WorkspaceDir %q, got %q", wantDefaultWS, sp.WorkspaceDir)
+	if sp.WorkspaceDir != wantSess1WS {
+		t.Fatalf("expected default session WorkspaceDir %q, got %q", wantSess1WS, sp.WorkspaceDir)
 	}
-	if !isDir(wantDefaultWS) {
-		t.Fatalf("expected default workspace directory to exist at %q", wantDefaultWS)
+	if !isDir(wantSess1WS) {
+		t.Fatalf("expected session 1 workspace directory to exist at %q", wantSess1WS)
+	}
+	// Space root should not create an unused shared workspace/ directory.
+	if isDir(filepath.Join(sp.Dir, "workspace")) {
+		t.Fatalf("unexpected shared space-level workspace directory at %q", filepath.Join(sp.Dir, "workspace"))
 	}
 	nodes, err := listWorkspaceTree(sp.WorkspaceDir)
 	if err != nil {
@@ -1625,13 +1661,50 @@ func TestSpaceWorkspaceDirIsolationAndBinding(t *testing.T) {
 		t.Fatalf("expected clean default workspace free of SOUL/MEMORY/sessions, got %+v", nodes)
 	}
 
+	// Session 1 has its own MEMORY.md separate from Space MEMORY.md.
+	ssf1, err := api.GetSpaceSessionFiles(sp.ID, sess1ID)
+	if err != nil {
+		t.Fatalf("GetSpaceSessionFiles(sess1): %v", err)
+	}
+	if ssf1.WorkspaceDir != wantSess1WS || !strings.Contains(ssf1.Memory, "会话记忆") {
+		t.Fatalf("unexpected session 1 files: %+v", ssf1)
+	}
+
 	// Seed persisted member ACP sessions across multiple space sessions so we can
-	// verify switching cwd resets EVERY member (leader + all member bots).
+	// verify per-session isolation and that switching cwd resets EVERY member.
 	sess2, err := api.NewSpaceSession(sp.ID, "需求二")
 	if err != nil {
 		t.Fatalf("NewSpaceSession: %v", err)
 	}
-	for _, sid := range []string{sp.ActiveSessionID, sess2.ID} {
+	wantSess2WS := filepath.Join(sp.Dir, "sessions", sess2.ID, "workspace")
+	if sess2.WorkspaceDir != wantSess2WS || !isDir(wantSess2WS) {
+		t.Fatalf("expected session 2 isolated workspace %q, got %q (exists=%v)", wantSess2WS, sess2.WorkspaceDir, isDir(wantSess2WS))
+	}
+	if wantSess1WS == wantSess2WS {
+		t.Fatalf("sessions must have distinct workspace directories")
+	}
+	// Writing a file in session 1 workspace and updating session 1 memory must NOT leak into session 2.
+	if err := os.WriteFile(filepath.Join(wantSess1WS, "draft-a.md"), []byte("only session 1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.SaveSpaceSessionMemory(sp.ID, sess1ID, "# 会话 1 记忆\n完成方案 A"); err != nil {
+		t.Fatalf("SaveSpaceSessionMemory(sess1): %v", err)
+	}
+	sess2Nodes, err := listWorkspaceTree(wantSess2WS)
+	if err != nil {
+		t.Fatalf("listWorkspaceTree(sess2): %v", err)
+	}
+	if len(sess2Nodes) != 0 {
+		t.Fatalf("session 2 workspace polluted by session 1: %+v", sess2Nodes)
+	}
+	ssf2, err := api.GetSpaceSessionFiles(sp.ID, sess2.ID)
+	if err != nil {
+		t.Fatalf("GetSpaceSessionFiles(sess2): %v", err)
+	}
+	if strings.Contains(ssf2.Memory, "完成方案 A") {
+		t.Fatalf("session 2 memory polluted by session 1: %s", ssf2.Memory)
+	}
+	for _, sid := range []string{sess1ID, sess2.ID} {
 		for _, bid := range []string{spaceLeaderBotID, "bot-fe", "bot-qa"} {
 			h.spaces.setMemberState(sp.ID, sid, bid, func(ms *SpaceMemberState) {
 				ms.AcpSessionID = "acp-" + sid + "-" + bid
@@ -1670,7 +1743,7 @@ func TestSpaceWorkspaceDirIsolationAndBinding(t *testing.T) {
 		t.Fatalf("DefaultAgent should remain untouched, got %q", h.settings.DefaultAgent)
 	}
 	// Every member across every session must have its AcpSessionID cleared.
-	for _, sid := range []string{sp.ActiveSessionID, sess2.ID} {
+	for _, sid := range []string{sess1ID, sess2.ID} {
 		for _, bid := range []string{spaceLeaderBotID, "bot-fe", "bot-qa"} {
 			if got := h.spaces.memberState(sp.ID, sid, bid).AcpSessionID; got != "" {
 				t.Fatalf("expected AcpSessionID reset for session=%s bot=%s, still %q", sid, bid, got)
@@ -1686,7 +1759,7 @@ func TestSpaceWorkspaceDirIsolationAndBinding(t *testing.T) {
 		t.Fatalf("expected ROSTER.md to include both projectA and metadata dir:\n%s", files.Roster)
 	}
 
-	// 3. Clearing cwd restores the isolated default workspace and resets members again.
+	// 3. Clearing cwd restores the active session's isolated workspace and resets members again.
 	h.spaces.setMemberState(sp.ID, bound.ActiveSessionID, "bot-fe", func(ms *SpaceMemberState) {
 		ms.AcpSessionID = "acp-after-bind"
 	})
@@ -1694,11 +1767,26 @@ func TestSpaceWorkspaceDirIsolationAndBinding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SetSpaceCwd(clear): %v", err)
 	}
-	if unbound.Cwd != "" || unbound.WorkspaceDir != wantDefaultWS {
-		t.Fatalf("expected cleared cwd and default workspace %q, got cwd=%q ws=%q", wantDefaultWS, unbound.Cwd, unbound.WorkspaceDir)
+	wantActiveWS := filepath.Join(sp.Dir, "sessions", unbound.ActiveSessionID, "workspace")
+	if unbound.Cwd != "" || unbound.WorkspaceDir != wantActiveWS {
+		t.Fatalf("expected cleared cwd and active session workspace %q, got cwd=%q ws=%q", wantActiveWS, unbound.Cwd, unbound.WorkspaceDir)
 	}
 	if got := h.spaces.memberState(sp.ID, bound.ActiveSessionID, "bot-fe").AcpSessionID; got != "" {
 		t.Fatalf("expected member AcpSessionID reset after clearing cwd, got %q", got)
+	}
+
+	// 3b. Deleting session 1 cleans up session 1's workspace & memory while preserving Space MEMORY.md and session 2.
+	if err := api.DeleteSpaceSession(sp.ID, sess1ID); err != nil {
+		t.Fatalf("DeleteSpaceSession(sess1): %v", err)
+	}
+	if _, err := os.Stat(wantSess1WS); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("session 1 workspace should be deleted with session, stat err=%v", err)
+	}
+	if !isDir(wantSess2WS) {
+		t.Fatalf("session 2 workspace should survive deleting session 1")
+	}
+	if _, err := os.Stat(files.MemoryPath); err != nil {
+		t.Fatalf("space MEMORY.md should survive deleting session 1: %v", err)
 	}
 
 	// 4. Re-bind projectA and delete space: space metadata Dir is deleted, but
@@ -1721,13 +1809,22 @@ func TestSpacePromptDirectoryBoundaries(t *testing.T) {
 		SoulPath:   "/tmp/spaces/sp-1/SOUL.md",
 		MemoryPath: "/tmp/spaces/sp-1/MEMORY.md",
 		Soul:       "# 章程",
-		Memory:     "# 记忆",
+		Memory:     "# 空间总记忆",
 		Roster:     "# 花名册",
+	}
+	ssf := SpaceSessionFiles{
+		SpaceID:      "sp-1",
+		SessionID:    "ss-42",
+		Dir:          "/tmp/spaces/sp-1/sessions/ss-42",
+		WorkspaceDir: "/tmp/spaces/sp-1/sessions/ss-42/workspace",
+		Memory:       "# 本会话记忆",
+		MemoryPath:   "/tmp/spaces/sp-1/sessions/ss-42/MEMORY.md",
 	}
 	bf := BotFiles{MemoryPath: "/tmp/bots/bot-fe/MEMORY.md"}
 	member := Bot{ID: "bot-fe", Name: "前端"}
+	leader := Bot{ID: spaceLeaderBotID, Name: "超管"}
 
-	// Unbound space: uses <dir>/workspace and allows outputs/ in current working dir.
+	// Unbound space: uses <dir>/sessions/<sessionId>/workspace and keeps outputs scoped to session workspace.
 	unboundSp := Space{
 		ID:           "sp-1",
 		Name:         "创作群",
@@ -1735,28 +1832,41 @@ func TestSpacePromptDirectoryBoundaries(t *testing.T) {
 		LeaderMode:   "agent",
 		MemberBotIDs: []string{"bot-fe"},
 	}
-	unboundHashes := computeSpacePromptHashes(unboundSp, sf, bf, false, false)
-	unboundPrompt := buildSpaceMemberPrompt(unboundSp, member, sf, bf, SpaceMemberState{}, unboundHashes, true, "", "dispatch", "写大纲")
-	if !strings.Contains(unboundPrompt, "当前执行工作目录（空间独立工作区）: "+filepath.Join("/tmp/spaces/sp-1", "workspace")) {
-		t.Fatalf("unbound prompt missing isolated workspace dir:\n%s", unboundPrompt)
+	unboundHashes := computeSpacePromptHashes(unboundSp, sf, ssf, bf, false, false)
+	unboundPrompt := buildSpaceMemberPrompt(unboundSp, member, sf, ssf, bf, SpaceMemberState{}, unboundHashes, true, "", "dispatch", "写大纲")
+	if !strings.Contains(unboundPrompt, "当前执行工作目录（当前会话独立工作区）: "+ssf.WorkspaceDir) {
+		t.Fatalf("unbound prompt missing per-session workspace dir:\n%s", unboundPrompt)
 	}
-	if !strings.Contains(unboundPrompt, "长产物优先落盘") {
-		t.Fatalf("unbound prompt should keep outputs/ guidance:\n%s", unboundPrompt)
+	if !strings.Contains(unboundPrompt, "长产物优先落盘（按会话隔离）") {
+		t.Fatalf("unbound prompt should include session-scoped outputs guidance:\n%s", unboundPrompt)
 	}
 
-	// Bound project space: distinguishes project cwd vs metadata dir and forbids polluting repo root.
+	// Leader prompt must distinguish Session MEMORY.md (details) vs Space MEMORY.md (high-level summary only).
+	leadHashes := computeSpacePromptHashes(unboundSp, sf, ssf, BotFiles{}, true, true)
+	leadPrompt := buildSpaceMemberPrompt(unboundSp, leader, sf, ssf, BotFiles{}, SpaceMemberState{}, leadHashes, true, "", "lead", "规划架构")
+	if !strings.Contains(leadPrompt, ssf.MemoryPath) || !strings.Contains(leadPrompt, "不要把单次会话的执行过程") {
+		t.Fatalf("leader prompt missing two-tier memory boundary rules:\n%s", leadPrompt)
+	}
+
+	// Bound project space: distinguishes project cwd vs per-session output dir and forbids polluting repo root.
 	boundSp := unboundSp
 	boundSp.Cwd = "/tmp/projects/my-app"
-	boundHashes := computeSpacePromptHashes(boundSp, sf, bf, false, false)
-	boundPrompt := buildSpaceMemberPrompt(boundSp, member, sf, bf, SpaceMemberState{}, boundHashes, true, "", "dispatch", "修 bug")
+	boundHashes := computeSpacePromptHashes(boundSp, sf, ssf, bf, false, false)
+	boundPrompt := buildSpaceMemberPrompt(boundSp, member, sf, ssf, bf, SpaceMemberState{}, boundHashes, true, "", "dispatch", "修 bug")
 	if !strings.Contains(boundPrompt, "当前执行工作目录（已绑定）: /tmp/projects/my-app") {
 		t.Fatalf("bound prompt missing bound project dir:\n%s", boundPrompt)
 	}
-	if !strings.Contains(boundPrompt, "空间元数据目录（章程/记忆）: /tmp/spaces/sp-1") {
+	if !strings.Contains(boundPrompt, "当前会话专属目录（本会话输出/草稿）: "+ssf.WorkspaceDir) {
+		t.Fatalf("bound prompt missing per-session output dir:\n%s", boundPrompt)
+	}
+	if !strings.Contains(boundPrompt, "空间元数据目录（章程/总记忆）: /tmp/spaces/sp-1") {
 		t.Fatalf("bound prompt missing metadata dir:\n%s", boundPrompt)
 	}
 	if !strings.Contains(boundPrompt, "不要随意在工作目录根目录新建 `outputs/`") {
 		t.Fatalf("bound prompt missing anti-pollution guard:\n%s", boundPrompt)
+	}
+	if strings.Contains(boundPrompt, filepath.Join(sf.Dir, "outputs")) {
+		t.Fatalf("bound prompt must not direct outputs to shared space-level outputs/ dir:\n%s", boundPrompt)
 	}
 	if unboundHashes.rulesHash == boundHashes.rulesHash {
 		t.Fatalf("expected rulesHash to differ between unbound and project-bound spaces")
@@ -1917,9 +2027,9 @@ func TestSpaceLegacySessionResumeGuardAndInternalCwdReject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSpace: %v", err)
 	}
-	wantWS := filepath.Join(sp.Dir, "workspace")
+	wantWS := filepath.Join(sp.Dir, "sessions", sp.ActiveSessionID, "workspace")
 
-	// 1. Binding Cwd inside <DataDir>/spaces (including sp.Dir or sp.Dir/workspace)
+	// 1. Binding Cwd inside <DataDir>/spaces (including sp.Dir or session workspace)
 	// must be rejected so DeleteSpace can never delete a user-bound "project dir".
 	for _, bad := range []string{sp.Dir, wantWS, filepath.Join(h.opts.DataDir, "spaces")} {
 		if _, err := api.SetSpaceCwd(sp.ID, bad); err == nil {
@@ -1928,7 +2038,7 @@ func TestSpaceLegacySessionResumeGuardAndInternalCwdReject(t *testing.T) {
 	}
 
 	// 2. decorateSpace must be pure/no-I/O: removing workspace/ and calling decorateSpace
-	// should not recreate it on disk (openSpace / ensureSpaceFiles / connectSpaceSession do).
+	// should not recreate it on disk (openSpace / ensureSpaceSessionFiles / connectSpaceSession do).
 	if err := os.RemoveAll(wantWS); err != nil {
 		t.Fatal(err)
 	}
@@ -1943,12 +2053,12 @@ func TestSpaceLegacySessionResumeGuardAndInternalCwdReject(t *testing.T) {
 		t.Fatalf("OpenSpace: %v", err)
 	}
 	if !isDir(wantWS) {
-		t.Fatalf("OpenSpace should ensure default workspace dir exists at %q", wantWS)
+		t.Fatalf("OpenSpace should ensure session workspace dir exists at %q", wantWS)
 	}
 
 	// 3. Legacy space upgrade: persisted member state has an old AcpSessionID from
-	// <sp.Dir> (with empty SessionCwd). connectSpaceSession must NOT pass resumeId
-	// into the new <sp.Dir>/workspace directory, and must persist SessionCwd after
+	// <sp.Dir> or shared <sp.Dir>/workspace. connectSpaceSession must NOT pass resumeId
+	// into the new per-session workspace directory, and must persist SessionCwd after
 	// opening so subsequent connects in the same directory DO resume.
 	h.spaces.setMemberState(sp.ID, sp.ActiveSessionID, "bot-lead", func(ms *SpaceMemberState) {
 		ms.AcpSessionID = "legacy-acp-in-sp-dir"
@@ -2884,5 +2994,194 @@ func TestSpaceAgentErrorFailsRunWithoutEmptyTurnRetry(t *testing.T) {
 				t.Fatalf("failed run must not be retried as an empty turn, got %d", pendingRetries)
 			}
 		})
+	}
+}
+
+func TestSpaceSessionsIsolateCwdAndSessionMemory(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.presets = []preset{{ID: "claude-code", Name: "Claude Code", Command: exe, Probe: exe}}
+
+	sp, err := api.CreateSpace(SpaceInput{
+		Name:         "多任务协作空间",
+		LeadBotID:    "bot-lead",
+		MemberBotIDs: []string{"bot-lead"},
+	})
+	if err != nil {
+		t.Fatalf("CreateSpace: %v", err)
+	}
+	sess1ID := sp.ActiveSessionID
+	sess2, err := api.NewSpaceSession(sp.ID, "第二任务")
+	if err != nil {
+		t.Fatalf("NewSpaceSession: %v", err)
+	}
+
+	if _, err := api.SaveSpaceFiles(sp.ID, "# 章程", "# 空间总记忆\n全空间通用规范：严格审查", defaultSpaceLeaderPrompt); err != nil {
+		t.Fatalf("SaveSpaceFiles: %v", err)
+	}
+	if _, err := api.SaveSpaceSessionMemory(sp.ID, sess1ID, "# 会话 1 记忆\n专属任务 Alpha 细节"); err != nil {
+		t.Fatalf("SaveSpaceSessionMemory(sess1): %v", err)
+	}
+	if _, err := api.SaveSpaceSessionMemory(sp.ID, sess2.ID, "# 会话 2 记忆\n专属任务 Beta 细节"); err != nil {
+		t.Fatalf("SaveSpaceSessionMemory(sess2): %v", err)
+	}
+
+	calls := captureSpacePrompts(t, h)
+	h.invokeSpaceBotWithRelease(context.Background(), sp.ID, sess1ID, "bot-lead", "run-s1", "lead", "推进 Alpha", nil, 0, "", "", 0, currentSpaceCancelGen, "chain-s1", nil)
+	h.invokeSpaceBotWithRelease(context.Background(), sp.ID, sess2.ID, "bot-lead", "run-s2", "lead", "推进 Beta", nil, 0, "", "", 0, currentSpaceCancelGen, "chain-s2", nil)
+
+	var openCwds []string
+	var prompts []string
+	for len(calls) > 0 {
+		call := <-calls
+		if cwd, ok := call["cwd"].(string); ok {
+			openCwds = append(openCwds, cwd)
+		}
+		if blocks, ok := call["blocks"].([]any); ok && len(blocks) > 0 {
+			if blk, ok := blocks[0].(map[string]any); ok {
+				if text, ok := blk["text"].(string); ok {
+					prompts = append(prompts, text)
+				}
+			}
+		}
+	}
+
+	wantWS1 := filepath.Join(sp.Dir, "sessions", sess1ID, "workspace")
+	wantWS2 := filepath.Join(sp.Dir, "sessions", sess2.ID, "workspace")
+	if len(openCwds) != 2 || openCwds[0] != wantWS1 || openCwds[1] != wantWS2 {
+		t.Fatalf("expected isolated per-session open cwds [%q %q], got %+v", wantWS1, wantWS2, openCwds)
+	}
+	if len(prompts) != 2 {
+		t.Fatalf("expected 2 prompts, got %d", len(prompts))
+	}
+	if !strings.Contains(prompts[0], "全空间通用规范：严格审查") || !strings.Contains(prompts[0], "专属任务 Alpha 细节") || strings.Contains(prompts[0], "专属任务 Beta 细节") {
+		t.Fatalf("session 1 prompt should receive space summary + session 1 memory only:\n%s", prompts[0])
+	}
+	if !strings.Contains(prompts[1], "全空间通用规范：严格审查") || !strings.Contains(prompts[1], "专属任务 Beta 细节") || strings.Contains(prompts[1], "专属任务 Alpha 细节") {
+		t.Fatalf("session 2 prompt should receive space summary + session 2 memory only:\n%s", prompts[1])
+	}
+	// Verify SessionMemoryHash was persisted on member state for both sessions.
+	if h.spaces.memberState(sp.ID, sess1ID, "bot-lead").SessionMemoryHash == "" {
+		t.Fatalf("expected SessionMemoryHash persisted for session 1")
+	}
+	if h.spaces.memberState(sp.ID, sess2.ID, "bot-lead").SessionMemoryHash == "" {
+		t.Fatalf("expected SessionMemoryHash persisted for session 2")
+	}
+}
+
+func TestSpaceUpgradeExposesNonEmptyLegacyWorkspaceInPrompt(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.presets = []preset{{ID: "claude-code", Name: "Claude Code", Command: exe, Probe: exe}}
+
+	sp, err := api.CreateSpace(SpaceInput{
+		Name:         "升级旧空间",
+		LeadBotID:    "bot-lead",
+		MemberBotIDs: []string{"bot-lead", "bot-fe"},
+	})
+	if err != nil {
+		t.Fatalf("CreateSpace: %v", err)
+	}
+	sessID := sp.ActiveSessionID
+
+	// On Unix, verify session root keeps 0o700 permission instead of being widened to 0o755.
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(filepath.Join(sp.Dir, "sessions", sessID))
+		if err != nil {
+			t.Fatalf("stat session dir: %v", err)
+		}
+		if perm := info.Mode().Perm(); perm != 0o700 {
+			t.Fatalf("session dir perm = %o, want 700", perm)
+		}
+	}
+
+	// Simulate an upgraded legacy space whose pre-upgrade artifacts remain in <sp.Dir>/workspace.
+	legacyWS := filepath.Join(sp.Dir, "workspace")
+	legacyArtifact := filepath.Join(legacyWS, "outputs", "plan-v1.md")
+	if err := os.MkdirAll(filepath.Dir(legacyArtifact), 0o755); err != nil {
+		t.Fatalf("mkdir legacy outputs: %v", err)
+	}
+	if err := os.WriteFile(legacyArtifact, []byte("# 旧方案 v1\n"), 0o644); err != nil {
+		t.Fatalf("write legacy artifact: %v", err)
+	}
+
+	// Simulate a persisted pre-upgrade member state pointing at the old shared workspace cwd.
+	h.spaces.setMemberState(sp.ID, sessID, "bot-lead", func(s *SpaceMemberState) {
+		s.AcpSessionID = "legacy-acp-session"
+		s.SessionCwd = legacyWS
+		s.RosterHash = "old-roster-hash"
+	})
+
+	// Both Leader and Worker prompts should include the legacy shared workspace path when non-empty.
+	sf, err := h.ensureSpaceFiles(sp)
+	if err != nil {
+		t.Fatalf("ensureSpaceFiles: %v", err)
+	}
+	ssf, err := h.ensureSpaceSessionFiles(sp, sessID)
+	if err != nil {
+		t.Fatalf("ensureSpaceSessionFiles: %v", err)
+	}
+	workerBot, _ := h.botByID("bot-fe")
+	workerHashes := computeSpacePromptHashes(sp, sf, ssf, BotFiles{BotID: workerBot.ID}, false, false)
+	workerPrompt := buildSpaceMemberPrompt(sp, workerBot, sf, ssf, BotFiles{BotID: workerBot.ID}, SpaceMemberState{}, workerHashes, true, "", "dispatch", "继续修改 outputs/plan-v1.md")
+	if !strings.Contains(workerPrompt, "历史共享工作区") || !strings.Contains(workerPrompt, legacyWS) {
+		t.Fatalf("worker prompt should mention non-empty legacy shared workspace %q:\n%s", legacyWS, workerPrompt)
+	}
+
+	// End-to-end invoke for Leader: cwd switches to isolated session workspace, fresh context exposes legacyWS,
+	// and pre-upgrade files remain intact on disk.
+	calls := captureSpacePrompts(t, h)
+	h.invokeSpaceBotWithRelease(context.Background(), sp.ID, sessID, "bot-lead", "run-legacy", "lead", "继续改 outputs/plan-v1.md", nil, 0, "", "", 0, currentSpaceCancelGen, "chain-legacy", nil)
+
+	var openCwd, promptText string
+	for len(calls) > 0 {
+		call := <-calls
+		if cwd, ok := call["cwd"].(string); ok {
+			openCwd = cwd
+		}
+		if blocks, ok := call["blocks"].([]any); ok && len(blocks) > 0 {
+			if blk, ok := blocks[0].(map[string]any); ok {
+				if text, ok := blk["text"].(string); ok {
+					promptText = text
+				}
+			}
+		}
+	}
+	wantSessionWS := filepath.Join(sp.Dir, "sessions", sessID, "workspace")
+	if openCwd != wantSessionWS {
+		t.Fatalf("open cwd = %q, want %q", openCwd, wantSessionWS)
+	}
+	if !strings.Contains(promptText, "历史共享工作区") || !strings.Contains(promptText, legacyWS) {
+		t.Fatalf("leader prompt should expose legacy shared workspace %q:\n%s", legacyWS, promptText)
+	}
+	if _, err := os.Stat(legacyArtifact); err != nil {
+		t.Fatalf("legacy artifact should remain untouched on disk: %v", err)
+	}
+
+	// Once legacy workspace is empty (or space is bound to an external cwd), the legacy hint is omitted.
+	boundSp := sp
+	boundSp.Cwd = t.TempDir()
+	boundHashes := computeSpacePromptHashes(boundSp, sf, ssf, BotFiles{BotID: workerBot.ID}, false, false)
+	boundPrompt := buildSpaceMemberPrompt(boundSp, workerBot, sf, ssf, BotFiles{BotID: workerBot.ID}, SpaceMemberState{}, boundHashes, true, "", "dispatch", "检查代码")
+	if strings.Contains(boundPrompt, "历史共享工作区") {
+		t.Fatalf("bound space prompt should not include legacy shared workspace hint:\n%s", boundPrompt)
+	}
+
+	if err := os.RemoveAll(legacyWS); err != nil {
+		t.Fatalf("remove legacy workspace: %v", err)
+	}
+	if err := os.MkdirAll(legacyWS, 0o755); err != nil {
+		t.Fatalf("recreate empty legacy workspace: %v", err)
+	}
+	emptyHashes := computeSpacePromptHashes(sp, sf, ssf, BotFiles{BotID: workerBot.ID}, false, false)
+	emptyPrompt := buildSpaceMemberPrompt(sp, workerBot, sf, ssf, BotFiles{BotID: workerBot.ID}, SpaceMemberState{}, emptyHashes, true, "", "dispatch", "新建方案")
+	if strings.Contains(emptyPrompt, "历史共享工作区") {
+		t.Fatalf("empty legacy workspace should not trigger legacy hint:\n%s", emptyPrompt)
 	}
 }

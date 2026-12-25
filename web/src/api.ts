@@ -45,6 +45,7 @@ import type {
   SpaceResourceClaim,
   SpaceResumeResult,
   SpaceSession,
+  SpaceSessionFiles,
   SpaceShard,
   SpaceToolDetail,
   SpaceWorkerWorktree,
@@ -231,6 +232,10 @@ export const api = {
   getSpaceFiles: (id: string) => call<SpaceFiles>("GetSpaceFiles", id),
   saveSpaceFiles: (id: string, soul: string, memory: string, leader: string) =>
     call<SpaceFiles>("SaveSpaceFiles", id, soul, memory, leader),
+  getSpaceSessionFiles: (id: string, sessionId: string) =>
+    call<SpaceSessionFiles>("GetSpaceSessionFiles", id, sessionId),
+  saveSpaceSessionMemory: (id: string, sessionId: string, memory: string) =>
+    call<SpaceSessionFiles>("SaveSpaceSessionMemory", id, sessionId, memory),
   pinSpace: (id: string, pinned: boolean) => call<Space>("PinSpace", id, pinned),
   archiveSpace: (id: string, archived: boolean) => call<Space>("ArchiveSpace", id, archived),
   listDir: (path: string) => call<DirListing>("ListDir", path),
