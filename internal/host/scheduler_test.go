@@ -120,10 +120,18 @@ func TestScheduleStorePersistenceAndMigration(t *testing.T) {
 		t.Fatalf("unexpected migrated job: %+v", jobs[0])
 	}
 
-	// Re-running migration or deleting the migrated job must not duplicate it.
+	// Legacy Bot.Schedule must be cleared from settings.json after migration so
+	// losing schedules.json later cannot resurrect disabled/deleted jobs.
+	reloadedSettings := loadSettings(dir)
+	if len(reloadedSettings.Bots) != 1 || reloadedSettings.Bots[0].Schedule != "" {
+		t.Fatalf("expected migrated legacy Bot.Schedule cleared in settings.json, got %+v", reloadedSettings.Bots)
+	}
+
+	// Re-running migration or deleting the migrated job (even after removing schedules.json) must not recreate it.
 	if err := sched.deleteJob(jobs[0].ID); err != nil {
 		t.Fatalf("deleteJob: %v", err)
 	}
+	_ = os.Remove(filepath.Join(dir, "schedules.json"))
 	st2, err := openScheduleStore(dir)
 	if err != nil {
 		t.Fatalf("reopen schedule store: %v", err)
@@ -598,4 +606,93 @@ func TestSchedulerRespectsBotPermissionAndPendingSnapshot(t *testing.T) {
 	}
 }
 
+func TestScheduleStoreSyncsDiskBeforeWritePreventsClobber(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC)
 
+	stA, err := openScheduleStore(dir)
+	if err != nil {
+		t.Fatalf("openScheduleStore A: %v", err)
+	}
+	schedA := newBotScheduler(nil, stA)
+	schedA.clock = func() time.Time { return base }
+
+	job1, err := schedA.saveJob(ScheduledJobInput{
+		BotID:    "bot-1",
+		Name:     "检测更新",
+		Enabled:  true,
+		Schedule: "every 10m",
+	})
+	if err != nil {
+		t.Fatalf("saveJob job1: %v", err)
+	}
+	job2, err := schedA.saveJob(ScheduledJobInput{
+		BotID:    "bot-1",
+		Name:     "巡检日志",
+		Enabled:  true,
+		Schedule: "every 30m",
+	})
+	if err != nil {
+		t.Fatalf("saveJob job2: %v", err)
+	}
+
+	// Open a second scheduler instance pointing at the same data directory
+	// (simulating a stale second process holding the earlier in-memory snapshot).
+	stB, err := openScheduleStore(dir)
+	if err != nil {
+		t.Fatalf("openScheduleStore B: %v", err)
+	}
+	schedB := newBotScheduler(nil, stB)
+	var dispatched atomic.Int32
+	schedB.executor = func(_ context.Context, _ ScheduledJob, _ *ScheduleRun) (string, string, error) {
+		dispatched.Add(1)
+		return "", "ok", nil
+	}
+
+	// Instance A disables job1.
+	if _, err := schedA.toggleJob(job1.ID, false); err != nil {
+		t.Fatalf("toggleJob(false): %v", err)
+	}
+
+	// Instance B ticks past job1's old NextRunAt: must reload disk, see Enabled=false,
+	// skip dispatch, and NOT overwrite schedules.json back to Enabled=true.
+	schedB.clock = func() time.Time { return base.Add(11 * time.Minute) }
+	schedB.tick(base.Add(11 * time.Minute))
+	schedB.wg.Wait()
+	if dispatched.Load() != 0 {
+		t.Fatalf("expected disabled job1 not to dispatch on stale instance B, dispatched=%d", dispatched.Load())
+	}
+
+	// Instance B finalizing an in-flight run of job1 must preserve Enabled=false.
+	schedB.finalizeRun(job1, ScheduleRun{ID: "run-1", JobID: job1.ID, BotID: job1.BotID, StartedAt: base.UnixMilli()}, "", "done", "ok", "")
+
+	// Instance B updating unrelated job2 must also preserve job1's Enabled=false on disk.
+	if _, err := schedB.saveJob(ScheduledJobInput{
+		ID:       job2.ID,
+		BotID:    job2.BotID,
+		Name:     "巡检日志 v2",
+		Enabled:  true,
+		Schedule: "every 30m",
+	}); err != nil {
+		t.Fatalf("saveJob job2 on B: %v", err)
+	}
+
+	reopened, err := openScheduleStore(dir)
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+	got1, ok := reopened.get(job1.ID)
+	if !ok {
+		t.Fatalf("job1 missing after reopen")
+	}
+	if got1.Enabled || got1.NextRunAt != 0 {
+		t.Fatalf("job1 was clobbered back to enabled: %+v", got1)
+	}
+	if got1.LastStatus != "ok" {
+		t.Fatalf("expected job1 LastStatus=ok, got %q", got1.LastStatus)
+	}
+	got2, ok := reopened.get(job2.ID)
+	if !ok || got2.Name != "巡检日志 v2" {
+		t.Fatalf("expected updated job2, got %+v ok=%v", got2, ok)
+	}
+}

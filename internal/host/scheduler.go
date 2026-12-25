@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -335,22 +336,29 @@ func (s *botScheduler) wake() {
 	}
 }
 
-func (s *botScheduler) migrateLegacyBotSchedules() {
+func (s *botScheduler) migrateLegacyBotSchedules() []ScheduledJob {
 	if s.h == nil || s.store == nil {
-		return
+		return nil
 	}
 	bots := s.h.getSettings().Bots
 	nowTime := s.clock()
 	nowMs := nowTime.UnixMilli()
+	var created []ScheduledJob
+	clearedSpecs := map[string]string{}
 	for _, b := range bots {
 		spec := strings.TrimSpace(b.Schedule)
-		if spec == "" || s.store.isBotMigrated(b.ID) {
+		if spec == "" {
+			continue
+		}
+		if s.store.isBotMigrated(b.ID) {
+			clearedSpecs[b.ID] = spec
 			continue
 		}
 		nextMs, _, err := computeNextRunMs(spec, "", nowTime)
 		if err != nil {
 			logf("迁移旧 Bot 定时任务失败 (%s): %v", b.ID, err)
 			_ = s.store.markBotMigrated(b.ID)
+			clearedSpecs[b.ID] = spec
 			continue
 		}
 		job := ScheduledJob{
@@ -377,7 +385,95 @@ func (s *botScheduler) migrateLegacyBotSchedules() {
 			continue
 		}
 		_ = s.store.markBotMigrated(b.ID)
+		created = append(created, job)
+		clearedSpecs[b.ID] = spec
 	}
+	// Clear migrated legacy Bot.Schedule fields from settings.json so a missing or
+	// recreated schedules.json cannot resurrect previously disabled/deleted tasks.
+	if len(clearedSpecs) > 0 && s.h.opts.DataDir != "" {
+		s.h.settingsMu.Lock()
+		changed := false
+		nextBots := append([]Bot(nil), s.h.settings.Bots...)
+		for i := range nextBots {
+			if orig, ok := clearedSpecs[nextBots[i].ID]; ok && strings.TrimSpace(nextBots[i].Schedule) == orig {
+				nextBots[i].Schedule = ""
+				changed = true
+			}
+		}
+		var snapshot Settings
+		if changed {
+			s.h.settings.Bots = nextBots
+			snapshot = s.h.settings
+		}
+		s.h.settingsMu.Unlock()
+		if changed {
+			if err := saveSettings(s.h.opts.DataDir, snapshot); err != nil {
+				logf("清理已迁移的旧 Bot.Schedule 失败: %v", err)
+			}
+		}
+	}
+	return created
+}
+
+func (s *botScheduler) reloadFromDisk() error {
+	if s == nil || s.store == nil {
+		return nil
+	}
+	updated, removed, err := s.store.reloadFromDisk()
+	if err != nil {
+		return err
+	}
+	byID := make(map[string]ScheduledJob, len(updated))
+	for _, j := range updated {
+		byID[j.ID] = j
+	}
+	for _, j := range s.migrateLegacyBotSchedules() {
+		byID[j.ID] = j
+	}
+	nowTime := s.clock()
+	for _, j := range s.store.list("") {
+		if !j.Enabled || j.NextRunAt > 0 {
+			continue
+		}
+		nextMs, _, cerr := computeNextRunMs(j.Schedule, j.Timezone, nowTime)
+		if cerr != nil || nextMs <= 0 {
+			continue
+		}
+		if upd, ok, uerr := s.store.update(j.ID, func(cur *ScheduledJob) {
+			if cur.Enabled && cur.NextRunAt == 0 {
+				cur.NextRunAt = nextMs
+			}
+		}); uerr == nil && ok {
+			byID[upd.ID] = upd
+		}
+	}
+	for _, id := range removed {
+		s.pushRemoved(id)
+	}
+	if len(byID) > 0 {
+		jobs := make([]ScheduledJob, 0, len(byID))
+		for _, j := range byID {
+			jobs = append(jobs, j)
+		}
+		sort.Slice(jobs, func(i, j int) bool {
+			if jobs[i].CreatedAt != jobs[j].CreatedAt {
+				return jobs[i].CreatedAt < jobs[j].CreatedAt
+			}
+			return jobs[i].ID < jobs[j].ID
+		})
+		for _, j := range jobs {
+			s.pushJob(j)
+		}
+	}
+	s.wake()
+	return nil
+}
+
+func (h *Host) reloadSchedulesFromDisk() error {
+	if h.scheduler == nil {
+		return nil
+	}
+	return h.scheduler.reloadFromDisk()
 }
 
 func (s *botScheduler) reconcileOnStartup() {
@@ -513,7 +609,13 @@ func (s *botScheduler) tick(nowTime time.Time) {
 			cur.UpdatedAt = nowMs
 			claimed = true
 		})
-		if !ok || (!claimed && !disabled) {
+		if !ok {
+			continue
+		}
+		if !claimed && !disabled {
+			if updated != j {
+				s.pushJob(updated)
+			}
 			continue
 		}
 		s.pushJob(updated)

@@ -110,6 +110,9 @@ func (a *API) Refresh() (Bootstrap, error) {
 	if err := h.reloadSpacesFromDisk(); err != nil {
 		return Bootstrap{}, err
 	}
+	if err := h.reloadSchedulesFromDisk(); err != nil {
+		return Bootstrap{}, err
+	}
 	return a.Bootstrap(), nil
 }
 
