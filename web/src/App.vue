@@ -173,11 +173,18 @@ function ctxSelectAll() {
 
 async function openSpaceLink(candidates: SpaceLinkCandidate[]) {
   if (candidates.length === 0) return;
+  const originSpaceId = store.activeSpaceId;
+  const originSessionId = store.activeSpaceSessionId;
+  const isStillCurrent = () =>
+    store.navMode === "space" &&
+    store.activeSpaceId === originSpaceId &&
+    store.activeSpaceSessionId === originSessionId;
 
   if (candidates.length > 1) {
     for (const c of candidates) {
       try {
         await api.workspaceFileInfo(c.root, c.rel);
+        if (!isStillCurrent()) return;
         if (openWorkspaceFile(c.target, c.root)) {
           store.spaceFileScope = c.scope;
           return;
@@ -187,6 +194,7 @@ async function openSpaceLink(candidates: SpaceLinkCandidate[]) {
       }
     }
   }
+  if (!isStillCurrent()) return;
   const first = candidates[0];
   if (openWorkspaceFile(first.target, first.root)) {
     store.spaceFileScope = first.scope;

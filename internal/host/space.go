@@ -995,7 +995,10 @@ func (s *spaceStore) deleteSession(spaceID, sessionID string) error {
 	if repo != nil {
 		_ = repo.close()
 	}
-	_ = os.RemoveAll(s.sessionDir(spaceID, sessionID))
+	sessDir := s.sessionDir(spaceID, sessionID)
+	if err := os.RemoveAll(sessDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		logf("删除协作会话目录 %s 失败（可能有残留占用，可忽略）: %v", sessDir, err)
+	}
 	return nil
 }
 

@@ -794,17 +794,6 @@ async function revealInTree(segments: string[]) {
 }
 
 watch(
-  () => store.workspaceReveal,
-  (req) => {
-    if (!req?.path.length) return;
-    const segments = req.path;
-    store.workspaceReveal = null;
-    void revealInTree(segments);
-  },
-  { immediate: true },
-);
-
-watch(
   () => [props.open, filesCwd.value, activeTab.value?.kind] as const,
   ([open, cwd, tabKind], prev) => {
     const cwdChanged = prev && prev[1] !== cwd;
@@ -819,6 +808,17 @@ watch(
     if (open && (tabKind === "files" || tabKind === "new") && (cwdChanged || tree.value.length === 0)) {
       void loadTree();
     }
+  },
+  { immediate: true },
+);
+
+watch(
+  () => store.workspaceReveal,
+  (req) => {
+    if (!req?.path.length) return;
+    const segments = req.path;
+    store.workspaceReveal = null;
+    void revealInTree(segments);
   },
   { immediate: true },
 );
