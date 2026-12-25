@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.5
+
+### English
+
+- **Collaboration Space per-session workspace isolation & two-tier memory**: isolated each space session's workspace/outputs under `sessions/<sessionId>/workspace` with its own session-level `MEMORY.md` separate from the space-level summary `MEMORY.md`, upgraded the Workspace panel to switch cleanly across workspace, session files, and space metadata (hiding internal session storage dirs), exposed non-empty pre-upgrade `<space>/workspace` artifacts in agent context/rules, and aligned relative/absolute link resolution across session workspaces and legacy space workspaces.
+- **Bot scheduler multi-instance safety, Refresh reload & Windows lock/migration fixes**: synced `schedules.json` from disk before writes to prevent stale instances from clobbering disabled jobs, cleared migrated legacy `Bot.Schedule` fields from `settings.json`, added `schedules.json` hot-reloading to `API.Refresh()`, kept copied legacy migration sources intact until migration completes (preventing data loss on resume), and fixed reading lock-file PIDs on Windows while byte 0 is exclusively locked.
+- **Composer IME, Enter send, caret auto-scroll & Call Trajectory folding**: fixed macOS WKWebView Chinese IME deleting a preceding committed character when backspacing the final composing letter, eliminated dropped/delayed Enter sends right after IME commit or attachment-only input by synchronously flushing ProseMirror DOM and replacing the 100ms blind IME cooldown with a single-use post-composition guard, auto-scrolled the slot-mode composer to follow the caret past `maxRows`, and changed Call Trajectory's bulk "Fold Turns / Fold Sub-calls" buttons to toggle sets so individual rows can be expanded freely afterward.
+
+### 简体中文
+
+- **协作空间按会话隔离工作区与双层记忆**：每个协作空间会话拥有独立的 `sessions/<sessionId>/workspace` 工作区与专属 `MEMORY.md`，与空间总记忆明确分层；右侧文件面板升级为「会话工作区 / 会话资料 / 空间资料」三视角并隐藏内部存储目录，升级老空间时自动在上下文与规则中提示非空旧 `workspace/` 产物路径，历史消息链接与绑定空间的会话草稿链接均可准确打开。
+- **定时任务防覆盖、Refresh 热重载与 Windows 迁移/锁文件修复**：`scheduleStore` 写盘前自动同步磁盘防止多实例覆盖已关闭的任务开关，迁移完成后清理 `settings.json` 中的遗留 `Bot.Schedule`，`Refresh()` 支持热重载 `schedules.json` 并推送状态变更；旧数据目录复制回退迁移改为整体完成后再清理源目录避免续迁丢数据，并修复 Windows 锁文件首字节被独占锁定时无法读取 PID 的问题。
+- **输入框中文 IME / Enter 发送 / 滚动跟随与调用轨迹折叠修复**：修复 macOS 中文输入法删掉最后一个拼音字母时误删前面已输入字符的问题；用一次性尾随保护替代 100ms 盲窗并在发送前同步 flush ProseMirror DOM，解决「Enter 发送」偶发发不出或延迟以及纯附件回车无效的问题；输入框超过最大行数后光标自动跟随滚动；调用轨迹顶部「折叠轮次 / 折叠子调用」改为集合批量切换，全部折叠后支持任意展开单条或一键全部展开。
+
 ## 0.1.4
 
 ### English
