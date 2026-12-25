@@ -382,14 +382,29 @@ func migrateLegacyDir(legacy, current string, markers []string, keep ...string) 
 			return err
 		}
 	}
+	var copied []string
 	for _, name := range movable {
 		src := filepath.Join(legacy, name)
 		dst := filepath.Join(current, name)
-		if err := moveLegacyEntry(src, dst, name, replaceExisting); err != nil {
+		wasCopied, err := moveLegacyEntry(src, dst, name, replaceExisting)
+		if err != nil {
 			return err
 		}
+		if wasCopied {
+			copied = append(copied, name)
+		}
 	}
-	return finishMigration(current)
+	if err := finishMigration(current); err != nil {
+		return err
+	}
+	// Only now is it safe to drop the sources of copied entries (best effort).
+	for _, name := range copied {
+		src := filepath.Join(legacy, name)
+		if err := removeAllForce(src); err != nil {
+			log.Printf("Vane: 已通过复制迁移 %s，但旧路径 %s 暂无法删除（可忽略）：%v", name, src, err)
+		}
+	}
+	return nil
 }
 
 func finishMigration(current string) error {
