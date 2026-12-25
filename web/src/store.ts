@@ -523,6 +523,96 @@ export function resolveWorkspaceRelPath(target: string, cwd: string): string | n
   return rel;
 }
 
+export interface SpaceLinkCandidate {
+  scope: "workspace" | "session" | "meta";
+  root: string;
+  rel: string;
+  target: string;
+}
+
+function normalizePathCompareKey(p: string): string {
+  const norm = normalizeSlashPath(p.trim()).replace(/\/+$/, "");
+  return /^[a-zA-Z]:\//.test(norm) ? norm.toLowerCase() : norm;
+}
+
+function isRelativeWorkspaceHref(href: string): boolean {
+  const raw = href.trim();
+  if (!raw || raw.startsWith("#")) return false;
+  const noLoc = raw.replace(/#.*$/, "").replace(/:\d+(?::\d+)?$/, "").trim();
+  if (!noLoc) return false;
+  if (/^([a-zA-Z][a-zA-Z0-9+.-]*):/.test(noLoc)) return false;
+  const slash = noLoc.replace(/\\/g, "/");
+  return !slash.startsWith("/") && slash !== "~" && !slash.startsWith("~/");
+}
+
+function extractTargetSuffix(target: string): string {
+  const raw = target.trim();
+  const hashIdx = raw.indexOf("#");
+  const beforeHash = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
+  const hashPart = hashIdx >= 0 ? raw.slice(hashIdx) : "";
+  const colonMatch = beforeHash.match(/:\d+(?::\d+)?$/);
+  return (colonMatch ? colonMatch[0] : "") + hashPart;
+}
+
+/**
+ * Builds ordered candidate roots for resolving a link inside a collaboration space.
+ * Every candidate's `root` matches the WorkspacePanel `filesCwd` of its `scope`
+ * ("workspace" -> cwd, "session" -> sessionDir, "meta" -> spaceDir) so switching
+ * `spaceFileScope` keeps the opened editor tab and file tree aligned.
+ */
+export function resolveSpaceLinkCandidates(
+  href: string,
+  dirs: { cwd: string; sessionDir: string; spaceDir: string },
+): SpaceLinkCandidate[] {
+  const candidates: SpaceLinkCandidate[] = [];
+  const seenKeys = new Set<string>();
+  const isRel = isRelativeWorkspaceHref(href);
+  const suffix = isRel ? extractTargetSuffix(href) : "";
+  const cwdKey = dirs.cwd ? normalizePathCompareKey(dirs.cwd) : "";
+  const sessionKey = dirs.sessionDir ? normalizePathCompareKey(dirs.sessionDir) : "";
+  const spaceKey = dirs.spaceDir ? normalizePathCompareKey(dirs.spaceDir) : "";
+
+  const pushCandidate = (
+    scope: SpaceLinkCandidate["scope"],
+    root: string,
+    rel: string,
+    target: string,
+  ) => {
+    const key = `${normalizePathCompareKey(root)}\0${rel}`;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    candidates.push({ scope, root, rel, target });
+  };
+
+  const addDirect = (scope: SpaceLinkCandidate["scope"], root: string) => {
+    if (!root) return;
+    const rel = resolveWorkspaceRelPath(href, root);
+    if (!rel) return;
+    pushCandidate(scope, root, rel, href);
+  };
+
+  const addWorkspaceSubdir = (scope: SpaceLinkCandidate["scope"], root: string) => {
+    if (!root || !isRel) return;
+    if (cwdKey && normalizePathCompareKey(`${root}/workspace`) === cwdKey) return;
+    const rel = resolveWorkspaceRelPath(href, root);
+    if (!rel || rel === "workspace" || rel.startsWith("workspace/")) return;
+    const subRel = `workspace/${rel}`;
+    pushCandidate(scope, root, subRel, `${subRel}${suffix}`);
+  };
+
+  addDirect("workspace", dirs.cwd);
+  addWorkspaceSubdir("session", dirs.sessionDir);
+  if (dirs.sessionDir && sessionKey !== cwdKey) {
+    addDirect("session", dirs.sessionDir);
+  }
+  if (dirs.spaceDir && spaceKey !== cwdKey && spaceKey !== sessionKey) {
+    addDirect("meta", dirs.spaceDir);
+  }
+  addWorkspaceSubdir("meta", dirs.spaceDir);
+
+  return candidates;
+}
+
 let workspaceRevealSeq = 0;
 let workspaceChangeSeq = 0;
 

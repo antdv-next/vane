@@ -1743,6 +1743,42 @@ func spaceDefaultWorkspaceDir(sp Space) string {
 	return filepath.Join(sp.Dir, "workspace")
 }
 
+// dirHasEntries reports whether dir exists, is a directory, and contains at
+// least one entry.
+func dirHasEntries(dir string) bool {
+	if strings.TrimSpace(dir) == "" {
+		return false
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	names, err := f.Readdirnames(1)
+	return err == nil && len(names) > 0
+}
+
+// spaceLegacySharedWorkspaceDir returns the pre-upgrade space-level workspace
+// directory (<sp.Dir>/workspace) when the space has no bound external Cwd and
+// that legacy directory still contains files.
+func spaceLegacySharedWorkspaceDir(sp Space, sf SpaceFiles) string {
+	if strings.TrimSpace(sp.Cwd) != "" {
+		return ""
+	}
+	dir := strings.TrimSpace(sp.Dir)
+	if dir == "" {
+		dir = strings.TrimSpace(sf.Dir)
+	}
+	if dir == "" {
+		return ""
+	}
+	legacy := filepath.Join(dir, "workspace")
+	if dirHasEntries(legacy) {
+		return legacy
+	}
+	return ""
+}
+
 // spaceSessionDir returns the on-disk directory for a single session inside a
 // space (~/.config/Vane/spaces/<spaceId>/sessions/<sessionId>).
 func spaceSessionDir(sp Space, sessionID string) string {
@@ -1816,6 +1852,9 @@ func (h *Host) resolveSpaceSessionWorkspaceDir(sp *Space, sessionID string, ensu
 	}
 	if ws := spaceSessionWorkspaceDir(*sp, sessionID); ws != "" {
 		if ensure {
+			if dir := spaceSessionDir(*sp, sessionID); dir != "" {
+				_ = os.MkdirAll(dir, 0o700)
+			}
 			_ = os.MkdirAll(ws, 0o755)
 		}
 		if isDir(ws) {
@@ -2029,6 +2068,9 @@ func (h *Host) ensureSpaceSessionFiles(sp Space, sessionID string) (SpaceSession
 		return SpaceSessionFiles{}, err
 	}
 	dir := filepath.Join(h.opts.DataDir, "spaces", spaceID, "sessions", sid)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return SpaceSessionFiles{}, fmt.Errorf("创建协作会话目录失败：%w", err)
+	}
 	workspaceDir := filepath.Join(dir, "workspace")
 	if err := os.MkdirAll(workspaceDir, 0o755); err != nil {
 		return SpaceSessionFiles{}, fmt.Errorf("创建协作会话工作区失败：%w", err)
@@ -4185,6 +4227,7 @@ func spaceRulesText(sp Space, sf SpaceFiles, ssf SpaceSessionFiles, bf BotFiles,
 		sessionOutputDir = filepath.Join(sf.Dir, "outputs")
 	}
 	sessionMemPath := strings.TrimSpace(ssf.MemoryPath)
+	legacyWS := spaceLegacySharedWorkspaceDir(sp, sf)
 	if isLead {
 		if len(sp.MemberBotIDs) == 0 {
 			b.WriteString("- 本空间当前没有成员 Bot，所有任务由你直接完成，不需要输出 `<dispatch>`。\n")
@@ -4201,6 +4244,9 @@ func spaceRulesText(sp Space, sf SpaceFiles, ssf SpaceSessionFiles, bf BotFiles,
 			b.WriteString(fmt.Sprintf("- **工作目录边界（按会话隔离输出）**：当前空间已绑定工作目录 `%s`，代码修改、命令执行与文档按既有规范直接在工作目录内进行；不要随意在工作目录根目录新建 `outputs/` 等无关临时文件夹污染仓库。非源码的过程性长方案/草稿/报告请写入当前会话专属目录 `%s`，不要写入空间共享目录。\n", sp.Cwd, sessionOutputDir))
 		} else {
 			b.WriteString(fmt.Sprintf("- **长产物优先落盘（按会话隔离）**：正式长交付物（剧本、设计方案、长文档等）优先写入当前会话独立工作目录 `%s`（可使用相对路径如 `outputs/plan-v1.md` 或直接写入当前目录），群聊里只发核心结论与相对文件链接（如 `[方案 v1](outputs/plan-v1.md)`），避免刷屏与截断。\n", sessionOutputDir))
+			if legacyWS != "" {
+				b.WriteString(fmt.Sprintf("- **历史共享工作区**：升级前的旧产物仍保留在 `%s`；如用户提及升级前的旧文件或要求继续修改历史产物，请先到该目录查找并读取，新交付物默认写入当前会话独立工作目录 `%s`。\n", legacyWS, sessionOutputDir))
+			}
 		}
 		if sessionMemPath != "" {
 			b.WriteString(fmt.Sprintf("- **双层记忆维护规则（你是共享记忆的唯一维护者）**：\n  1. **当前会话记忆**（`%s`）：记录本会话具体做了什么、任务背景、阶段决策、已确认方案、产物路径与待办；本会话内的具体进展与结论请增量写入这里。\n  2. **空间总记忆**（`%s`）：仅保留**跨会话的大体总结与长期共识**（团队通用规范、用户长期偏好与红线、跨任务复用的关键结论，或一两行里程碑简述）；**不要把单次会话的执行过程、临时方案或细节流水账塞进空间总记忆**。\n", sessionMemPath, sf.MemoryPath))
@@ -4222,6 +4268,9 @@ func spaceRulesText(sp Space, sf SpaceFiles, ssf SpaceSessionFiles, bf BotFiles,
 			b.WriteString(fmt.Sprintf("- **工作目录边界（按会话隔离输出）**：当前空间已绑定工作目录 `%s`，代码修改、命令执行与文档请在工作目录内按既有规范进行；不要随意在工作目录根目录新建 `outputs/` 等无关临时文件夹污染仓库。若需产出非源码的长方案/草稿/报告，请写入当前会话专属目录 `%s`。\n", sp.Cwd, sessionOutputDir))
 		} else {
 			b.WriteString(fmt.Sprintf("- **长产物优先落盘（按会话隔离）**：超过 500 字的正式交付物（剧本、方案、大纲、长文档等）优先写入当前会话独立工作目录 `%s`（如相对路径 `outputs/plan-v1.md`），群聊回复里给出精简摘要与相对文件链接即可。\n", sessionOutputDir))
+			if legacyWS != "" {
+				b.WriteString(fmt.Sprintf("- **历史共享工作区**：升级前的旧产物仍保留在 `%s`；如用户或派发任务提及升级前的旧文件，请先到该目录查找并读取，新交付物默认写入当前会话独立工作目录 `%s`。\n", legacyWS, sessionOutputDir))
+			}
 		}
 		b.WriteString("- 不要输出 `<dispatch>` 派发块（任务调度由超管负责）。\n")
 		b.WriteString("- 需要超管或其他成员接手时，必须调用 `space_wake` 工具（目标用花名册中的 botId），并在 reason 里说明要对方做什么；正文里的 `@名字` 只用于展示，不会唤醒任何人。\n")
@@ -4308,6 +4357,9 @@ func buildSpaceMemberPrompt(
 			b.WriteString(fmt.Sprintf("当前执行工作目录（当前会话独立工作区）: %s\n", sessionWS))
 		} else if ws := effectiveSpaceWorkDir(sp); ws != "" {
 			b.WriteString(fmt.Sprintf("当前执行工作目录（空间独立工作区）: %s\n", ws))
+		}
+		if legacyWS := spaceLegacySharedWorkspaceDir(sp, sf); legacyWS != "" {
+			b.WriteString(fmt.Sprintf("历史共享工作区（升级前的旧产物在这里）: %s\n", legacyWS))
 		}
 		if strings.TrimSpace(ssf.Dir) != "" {
 			b.WriteString(fmt.Sprintf("当前会话目录（会话记忆/产出）: %s\n", ssf.Dir))

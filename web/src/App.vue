@@ -31,7 +31,8 @@ import {
   newConversation,
   openWorkspaceFile,
   openWorkspaceSearch,
-  resolveWorkspaceRelPath,
+  resolveSpaceLinkCandidates,
+  type SpaceLinkCandidate,
   store,
   switchToRemoteHost,
   themeBackground,
@@ -170,35 +171,24 @@ function ctxSelectAll() {
   }
 }
 
-async function openSpaceLink(href: string, cwd: string, sessionDir: string, spaceDir: string) {
-  const candidates: Array<{ scope: "workspace" | "session" | "meta"; root: string; rel: string }> = [];
-  const seenRoots = new Set<string>();
-  const addCandidate = (scope: "workspace" | "session" | "meta", root: string) => {
-    if (!root || seenRoots.has(root)) return;
-    seenRoots.add(root);
-    const rel = resolveWorkspaceRelPath(href, root);
-    if (rel) candidates.push({ scope, root, rel });
-  };
-  addCandidate("workspace", cwd);
-  addCandidate("session", sessionDir);
-  addCandidate("meta", spaceDir);
+async function openSpaceLink(candidates: SpaceLinkCandidate[]) {
   if (candidates.length === 0) return;
 
   if (candidates.length > 1) {
     for (const c of candidates) {
       try {
         await api.workspaceFileInfo(c.root, c.rel);
-        if (openWorkspaceFile(href, c.root)) {
+        if (openWorkspaceFile(c.target, c.root)) {
           store.spaceFileScope = c.scope;
           return;
         }
       } catch {
-        // Try next scope root.
+        // Try next candidate root.
       }
     }
   }
   const first = candidates[0];
-  if (openWorkspaceFile(href, first.root)) {
+  if (openWorkspaceFile(first.target, first.root)) {
     store.spaceFileScope = first.scope;
   }
 }
@@ -213,14 +203,12 @@ function onLinkClick(e: MouseEvent) {
   const cwd = activeWorkspaceCwd.value;
   const sessionDir = activeSpaceSessionDir.value;
   const spaceDir = store.navMode === "space" ? activeSpace.value?.dir || "" : "";
-  if (spaceDir && (spaceDir !== cwd || (sessionDir && sessionDir !== cwd))) {
-    const rel = cwd ? resolveWorkspaceRelPath(href, cwd) : null;
-    const sessionRel = sessionDir ? resolveWorkspaceRelPath(href, sessionDir) : null;
-    const metaRel = resolveWorkspaceRelPath(href, spaceDir);
-    if (rel || sessionRel || metaRel) {
+  if (spaceDir) {
+    const candidates = resolveSpaceLinkCandidates(href, { cwd, sessionDir, spaceDir });
+    if (candidates.length > 0) {
       e.preventDefault();
       e.stopPropagation();
-      void openSpaceLink(href, cwd, sessionDir, spaceDir);
+      void openSpaceLink(candidates);
       return;
     }
   } else if (cwd && openWorkspaceFile(href, cwd)) {

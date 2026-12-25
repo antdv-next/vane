@@ -352,6 +352,74 @@ describe("Space load selection and lifetime", () => {
     expect(mod.activeSpaceSessionDir.value).toBe("/spaces/A/sessions/s2");
   });
 
+  it("resolves space link candidates for legacy space workspace and bound-space session workspace while keeping scope roots aligned", () => {
+    // 1. Unbound upgraded space: relative link checks session workspace, session dir, meta dir, then legacy <spaceDir>/workspace under meta root.
+    const unbound = mod.resolveSpaceLinkCandidates("outputs/plan-v1.md#L12", {
+      cwd: "/spaces/A/sessions/s1/workspace",
+      sessionDir: "/spaces/A/sessions/s1",
+      spaceDir: "/spaces/A",
+    });
+    expect(unbound).toEqual([
+      { scope: "workspace", root: "/spaces/A/sessions/s1/workspace", rel: "outputs/plan-v1.md", target: "outputs/plan-v1.md#L12" },
+      { scope: "session", root: "/spaces/A/sessions/s1", rel: "outputs/plan-v1.md", target: "outputs/plan-v1.md#L12" },
+      { scope: "meta", root: "/spaces/A", rel: "outputs/plan-v1.md", target: "outputs/plan-v1.md#L12" },
+      { scope: "meta", root: "/spaces/A", rel: "workspace/outputs/plan-v1.md", target: "workspace/outputs/plan-v1.md#L12" },
+    ]);
+
+    // 2. Bound external project space: relative link checks bound cwd, then <sessionDir>/workspace under session root before session dir & meta.
+    const bound = mod.resolveSpaceLinkCandidates("draft.md", {
+      cwd: "/projects/repo",
+      sessionDir: "/spaces/A/sessions/s1",
+      spaceDir: "/spaces/A",
+    });
+    expect(bound).toEqual([
+      { scope: "workspace", root: "/projects/repo", rel: "draft.md", target: "draft.md" },
+      { scope: "session", root: "/spaces/A/sessions/s1", rel: "workspace/draft.md", target: "workspace/draft.md" },
+      { scope: "session", root: "/spaces/A/sessions/s1", rel: "draft.md", target: "draft.md" },
+      { scope: "meta", root: "/spaces/A", rel: "draft.md", target: "draft.md" },
+      { scope: "meta", root: "/spaces/A", rel: "workspace/draft.md", target: "workspace/draft.md" },
+    ]);
+
+    // 3. Absolute path inside legacy <spaceDir>/workspace resolves directly under meta root without double-prefixing.
+    const absLegacy = mod.resolveSpaceLinkCandidates("/spaces/A/workspace/outputs/plan-v1.md", {
+      cwd: "/spaces/A/sessions/s1/workspace",
+      sessionDir: "/spaces/A/sessions/s1",
+      spaceDir: "/spaces/A",
+    });
+    expect(absLegacy).toEqual([
+      { scope: "meta", root: "/spaces/A", rel: "workspace/outputs/plan-v1.md", target: "/spaces/A/workspace/outputs/plan-v1.md" },
+    ]);
+
+    // 4. Absolute path inside <sessionDir>/workspace for a bound space matches session root before meta root.
+    const absSessionWs = mod.resolveSpaceLinkCandidates("/spaces/A/sessions/s1/workspace/draft.md", {
+      cwd: "/projects/repo",
+      sessionDir: "/spaces/A/sessions/s1",
+      spaceDir: "/spaces/A",
+    });
+    expect(absSessionWs[0]).toEqual({
+      scope: "session",
+      root: "/spaces/A/sessions/s1",
+      rel: "workspace/draft.md",
+      target: "/spaces/A/sessions/s1/workspace/draft.md",
+    });
+
+    // 5. External URLs and parent traversal return no candidates.
+    expect(
+      mod.resolveSpaceLinkCandidates("https://example.com/plan.md", {
+        cwd: "/spaces/A/sessions/s1/workspace",
+        sessionDir: "/spaces/A/sessions/s1",
+        spaceDir: "/spaces/A",
+      }),
+    ).toEqual([]);
+    expect(
+      mod.resolveSpaceLinkCandidates("../secret.md", {
+        cwd: "/spaces/A/sessions/s1/workspace",
+        sessionDir: "/spaces/A/sessions/s1",
+        spaceDir: "/spaces/A",
+      }),
+    ).toEqual([]);
+  });
+
   it("rechecks selection after a warm resume, including switches within the same space", async () => {
     await mod.selectSpaceSession("A", "old");
     mod.store.spaceTranscriptSessions.old.state.latestSeq = 1;

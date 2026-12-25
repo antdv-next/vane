@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -3068,5 +3069,119 @@ func TestSpaceSessionsIsolateCwdAndSessionMemory(t *testing.T) {
 	}
 	if h.spaces.memberState(sp.ID, sess2.ID, "bot-lead").SessionMemoryHash == "" {
 		t.Fatalf("expected SessionMemoryHash persisted for session 2")
+	}
+}
+
+func TestSpaceUpgradeExposesNonEmptyLegacyWorkspaceInPrompt(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.presets = []preset{{ID: "claude-code", Name: "Claude Code", Command: exe, Probe: exe}}
+
+	sp, err := api.CreateSpace(SpaceInput{
+		Name:         "升级旧空间",
+		LeadBotID:    "bot-lead",
+		MemberBotIDs: []string{"bot-lead", "bot-fe"},
+	})
+	if err != nil {
+		t.Fatalf("CreateSpace: %v", err)
+	}
+	sessID := sp.ActiveSessionID
+
+	// On Unix, verify session root keeps 0o700 permission instead of being widened to 0o755.
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(filepath.Join(sp.Dir, "sessions", sessID))
+		if err != nil {
+			t.Fatalf("stat session dir: %v", err)
+		}
+		if perm := info.Mode().Perm(); perm != 0o700 {
+			t.Fatalf("session dir perm = %o, want 700", perm)
+		}
+	}
+
+	// Simulate an upgraded legacy space whose pre-upgrade artifacts remain in <sp.Dir>/workspace.
+	legacyWS := filepath.Join(sp.Dir, "workspace")
+	legacyArtifact := filepath.Join(legacyWS, "outputs", "plan-v1.md")
+	if err := os.MkdirAll(filepath.Dir(legacyArtifact), 0o755); err != nil {
+		t.Fatalf("mkdir legacy outputs: %v", err)
+	}
+	if err := os.WriteFile(legacyArtifact, []byte("# 旧方案 v1\n"), 0o644); err != nil {
+		t.Fatalf("write legacy artifact: %v", err)
+	}
+
+	// Simulate a persisted pre-upgrade member state pointing at the old shared workspace cwd.
+	h.spaces.setMemberState(sp.ID, sessID, "bot-lead", func(s *SpaceMemberState) {
+		s.AcpSessionID = "legacy-acp-session"
+		s.SessionCwd = legacyWS
+		s.RosterHash = "old-roster-hash"
+	})
+
+	// Both Leader and Worker prompts should include the legacy shared workspace path when non-empty.
+	sf, err := h.ensureSpaceFiles(sp)
+	if err != nil {
+		t.Fatalf("ensureSpaceFiles: %v", err)
+	}
+	ssf, err := h.ensureSpaceSessionFiles(sp, sessID)
+	if err != nil {
+		t.Fatalf("ensureSpaceSessionFiles: %v", err)
+	}
+	workerBot, _ := h.botByID("bot-fe")
+	workerHashes := computeSpacePromptHashes(sp, sf, ssf, BotFiles{BotID: workerBot.ID}, false, false)
+	workerPrompt := buildSpaceMemberPrompt(sp, workerBot, sf, ssf, BotFiles{BotID: workerBot.ID}, SpaceMemberState{}, workerHashes, true, "", "dispatch", "继续修改 outputs/plan-v1.md")
+	if !strings.Contains(workerPrompt, "历史共享工作区") || !strings.Contains(workerPrompt, legacyWS) {
+		t.Fatalf("worker prompt should mention non-empty legacy shared workspace %q:\n%s", legacyWS, workerPrompt)
+	}
+
+	// End-to-end invoke for Leader: cwd switches to isolated session workspace, fresh context exposes legacyWS,
+	// and pre-upgrade files remain intact on disk.
+	calls := captureSpacePrompts(t, h)
+	h.invokeSpaceBotWithRelease(context.Background(), sp.ID, sessID, "bot-lead", "run-legacy", "lead", "继续改 outputs/plan-v1.md", nil, 0, "", "", 0, currentSpaceCancelGen, "chain-legacy", nil)
+
+	var openCwd, promptText string
+	for len(calls) > 0 {
+		call := <-calls
+		if cwd, ok := call["cwd"].(string); ok {
+			openCwd = cwd
+		}
+		if blocks, ok := call["blocks"].([]any); ok && len(blocks) > 0 {
+			if blk, ok := blocks[0].(map[string]any); ok {
+				if text, ok := blk["text"].(string); ok {
+					promptText = text
+				}
+			}
+		}
+	}
+	wantSessionWS := filepath.Join(sp.Dir, "sessions", sessID, "workspace")
+	if openCwd != wantSessionWS {
+		t.Fatalf("open cwd = %q, want %q", openCwd, wantSessionWS)
+	}
+	if !strings.Contains(promptText, "历史共享工作区") || !strings.Contains(promptText, legacyWS) {
+		t.Fatalf("leader prompt should expose legacy shared workspace %q:\n%s", legacyWS, promptText)
+	}
+	if _, err := os.Stat(legacyArtifact); err != nil {
+		t.Fatalf("legacy artifact should remain untouched on disk: %v", err)
+	}
+
+	// Once legacy workspace is empty (or space is bound to an external cwd), the legacy hint is omitted.
+	boundSp := sp
+	boundSp.Cwd = t.TempDir()
+	boundHashes := computeSpacePromptHashes(boundSp, sf, ssf, BotFiles{BotID: workerBot.ID}, false, false)
+	boundPrompt := buildSpaceMemberPrompt(boundSp, workerBot, sf, ssf, BotFiles{BotID: workerBot.ID}, SpaceMemberState{}, boundHashes, true, "", "dispatch", "检查代码")
+	if strings.Contains(boundPrompt, "历史共享工作区") {
+		t.Fatalf("bound space prompt should not include legacy shared workspace hint:\n%s", boundPrompt)
+	}
+
+	if err := os.RemoveAll(legacyWS); err != nil {
+		t.Fatalf("remove legacy workspace: %v", err)
+	}
+	if err := os.MkdirAll(legacyWS, 0o755); err != nil {
+		t.Fatalf("recreate empty legacy workspace: %v", err)
+	}
+	emptyHashes := computeSpacePromptHashes(sp, sf, ssf, BotFiles{BotID: workerBot.ID}, false, false)
+	emptyPrompt := buildSpaceMemberPrompt(sp, workerBot, sf, ssf, BotFiles{BotID: workerBot.ID}, SpaceMemberState{}, emptyHashes, true, "", "dispatch", "新建方案")
+	if strings.Contains(emptyPrompt, "历史共享工作区") {
+		t.Fatalf("empty legacy workspace should not trigger legacy hint:\n%s", emptyPrompt)
 	}
 }

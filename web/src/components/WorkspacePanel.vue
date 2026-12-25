@@ -415,10 +415,13 @@ function onLauncherOpenFile(relPath: string) {
 const SPACE_META_HIDDEN = new Set(["sessions", "sessions.json", "transcript.json", "state.json"]);
 const SPACE_SESSION_HIDDEN = new Set([
   "session.json",
-  "pages",
+  "index",
   "shards",
   "locators",
   "artifacts",
+  "tool-details",
+  "migration",
+  "migration.json",
   "state.json",
   "runtime.json",
   "transcript.json",
