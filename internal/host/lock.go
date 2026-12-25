@@ -1,6 +1,8 @@
 package host
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -52,7 +54,11 @@ func lockFile(path string) (release func(), ok bool, err error) {
 		return nil, false, nil
 	}
 	_ = f.Truncate(0)
-	_, _ = f.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0)
+	// Prefix the PID with "\n " so byte 0 (exclusively locked by Windows
+	// LockFileEx) holds only '\n'. Readers on Windows can read starting at
+	// offset 1 and verify the leading space marker, while older readers calling
+	// TrimSpace on the full file still parse the PID identically.
+	_, _ = f.WriteAt([]byte("\n "+strconv.Itoa(os.Getpid())+"\n"), 0)
 	return func() {
 		unlock(f)
 		f.Close()
@@ -70,13 +76,37 @@ func LegacyHolder(dir string) int {
 }
 
 func readLockHolder(path string) int {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return 0
+	if b, err := os.ReadFile(path); err == nil {
+		return parseLockHolderBytes(b)
 	}
+	return readLockHolderOffset(path)
+}
+
+func parseLockHolderBytes(b []byte) int {
 	n, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil {
+	if err != nil || n <= 0 {
 		return 0
 	}
 	return n
+}
+
+// readLockHolderOffset reads the PID starting at byte 1 when byte 0 is
+// exclusively locked (Windows LockFileEx). It requires the leading space
+// marker at byte 1 so legacy lock files without the "\n " prefix never return
+// a truncated PID.
+func readLockHolderOffset(path string) int {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	var buf [64]byte
+	n, err := f.ReadAt(buf[:], 1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return 0
+	}
+	if n < 2 || buf[0] != ' ' {
+		return 0
+	}
+	return parseLockHolderBytes(buf[1:n])
 }

@@ -2,6 +2,7 @@ package host
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,10 +42,11 @@ type scheduleDiskFile struct {
 type scheduleStore struct {
 	dir string
 
-	mu           sync.Mutex
-	jobs         map[string]*ScheduledJob
-	migratedBots map[string]bool
-	runsMu       sync.Mutex
+	mu            sync.Mutex
+	jobs          map[string]*ScheduledJob
+	migratedBots  map[string]bool
+	lastDiskBytes []byte
+	runsMu        sync.Mutex
 }
 
 func openScheduleStore(dir string) (*scheduleStore, error) {
@@ -94,6 +96,7 @@ func openScheduleStore(dir string) (*scheduleStore, error) {
 		cp.ID = id
 		st.jobs[cp.ID] = &cp
 	}
+	st.lastDiskBytes = append([]byte(nil), b...)
 	return st, nil
 }
 
@@ -134,7 +137,110 @@ func (s *scheduleStore) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	return writeAtomic(s.jobsPath(), data)
+	if err := writeAtomic(s.jobsPath(), data); err != nil {
+		return err
+	}
+	s.lastDiskBytes = append([]byte(nil), data...)
+	return nil
+}
+
+// syncFromDiskLocked reconciles in-memory jobs and migratedBots against
+// schedules.json when the file on disk has changed since our last read/write.
+// In strict mode (used by explicit Refresh), malformed JSON returns an error
+// without touching in-memory state. In non-strict mode (used before local
+// writes), read/parse errors are logged and the current in-memory state is kept.
+func (s *scheduleStore) syncFromDiskLocked(strict bool) (updated []ScheduledJob, removed []string, err error) {
+	if s.dir == "" {
+		return nil, nil, nil
+	}
+	b, readErr := os.ReadFile(s.jobsPath())
+	if readErr != nil {
+		if errors.Is(readErr, os.ErrNotExist) {
+			if len(s.lastDiskBytes) == 0 {
+				return nil, nil, nil
+			}
+			for id := range s.jobs {
+				removed = append(removed, id)
+			}
+			sort.Strings(removed)
+			s.jobs = map[string]*ScheduledJob{}
+			if strict {
+				s.migratedBots = map[string]bool{}
+			}
+			s.lastDiskBytes = nil
+			return nil, removed, nil
+		}
+		if strict {
+			return nil, nil, fmt.Errorf("读取 schedules.json 失败：%w", readErr)
+		}
+		logf("同步读取 schedules.json 失败（保留内存态）: %v", readErr)
+		return nil, nil, nil
+	}
+	if bytes.Equal(b, s.lastDiskBytes) {
+		return nil, nil, nil
+	}
+	var disk scheduleDiskFile
+	if uerr := json.Unmarshal(b, &disk); uerr != nil {
+		if strict {
+			return nil, nil, fmt.Errorf("解析 schedules.json 失败：%w", uerr)
+		}
+		logf("同步解析 schedules.json 失败（保留内存态）: %v", uerr)
+		return nil, nil, nil
+	}
+	nextMigrated := map[string]bool{}
+	if !strict {
+		for bid := range s.migratedBots {
+			nextMigrated[bid] = true
+		}
+	}
+	for _, bid := range disk.MigratedBots {
+		if bid = strings.TrimSpace(bid); bid != "" {
+			nextMigrated[bid] = true
+		}
+	}
+	nextJobs := map[string]*ScheduledJob{}
+	for _, j := range disk.Jobs {
+		if j == nil {
+			continue
+		}
+		id, verr := validateScheduleJobID(j.ID)
+		if verr != nil {
+			logf("忽略无效定时任务 ID (%q): %v", j.ID, verr)
+			continue
+		}
+		cp := *j
+		cp.ID = id
+		nextJobs[cp.ID] = &cp
+	}
+	for id := range s.jobs {
+		if _, ok := nextJobs[id]; !ok {
+			removed = append(removed, id)
+		}
+	}
+	for id, nj := range nextJobs {
+		if prev, ok := s.jobs[id]; !ok || *prev != *nj {
+			updated = append(updated, *nj)
+		}
+	}
+	sort.Strings(removed)
+	sort.Slice(updated, func(i, j int) bool {
+		if updated[i].CreatedAt != updated[j].CreatedAt {
+			return updated[i].CreatedAt < updated[j].CreatedAt
+		}
+		return updated[i].ID < updated[j].ID
+	})
+	s.jobs = nextJobs
+	s.migratedBots = nextMigrated
+	s.lastDiskBytes = append([]byte(nil), b...)
+	return updated, removed, nil
+}
+
+// reloadFromDisk strictly reloads schedules.json from disk and returns the
+// added/updated jobs and removed job IDs compared to the previous in-memory view.
+func (s *scheduleStore) reloadFromDisk() ([]ScheduledJob, []string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.syncFromDiskLocked(true)
 }
 
 func (s *scheduleStore) list(botID string) []ScheduledJob {
@@ -175,6 +281,7 @@ func (s *scheduleStore) put(job ScheduledJob) error {
 	job.ID = id
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_, _, _ = s.syncFromDiskLocked(false)
 	prev, hadPrev := s.jobs[id]
 	cp := job
 	s.jobs[id] = &cp
@@ -196,6 +303,7 @@ func (s *scheduleStore) update(id string, fn func(*ScheduledJob)) (ScheduledJob,
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_, _, _ = s.syncFromDiskLocked(false)
 	j, ok := s.jobs[cleanID]
 	if !ok {
 		return ScheduledJob{}, false, nil
@@ -203,6 +311,9 @@ func (s *scheduleStore) update(id string, fn func(*ScheduledJob)) (ScheduledJob,
 	before := *j
 	fn(j)
 	cp := *j
+	if cp == before {
+		return before, true, nil
+	}
 	if err := s.saveLocked(); err != nil {
 		*j = before
 		return ScheduledJob{}, true, err
@@ -216,6 +327,7 @@ func (s *scheduleStore) remove(id string) (bool, error) {
 		return false, err
 	}
 	s.mu.Lock()
+	_, _, _ = s.syncFromDiskLocked(false)
 	prev, ok := s.jobs[cleanID]
 	if !ok {
 		s.mu.Unlock()
@@ -245,6 +357,7 @@ func (s *scheduleStore) isBotMigrated(botID string) bool {
 func (s *scheduleStore) markBotMigrated(botID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_, _, _ = s.syncFromDiskLocked(false)
 	if s.migratedBots[botID] {
 		return nil
 	}

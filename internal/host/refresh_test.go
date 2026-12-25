@@ -621,3 +621,149 @@ func TestRefreshReloadsCachedConversationTranscript(t *testing.T) {
 		t.Fatalf("transcript cache was not reloaded from disk: %+v", conv.Events)
 	}
 }
+
+func TestRefreshReloadsSchedulesFromDisk(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	dir := h.opts.DataDir
+	schedStore, err := openScheduleStore(dir)
+	if err != nil {
+		t.Fatalf("openScheduleStore: %v", err)
+	}
+	h.scheduler = newBotScheduler(h, schedStore)
+
+	keep, err := api.SaveSchedule(ScheduledJobInput{
+		BotID:    "bot-lead",
+		Name:     "检测更新",
+		Enabled:  true,
+		Schedule: "daily 09:00",
+	})
+	if err != nil {
+		t.Fatalf("SaveSchedule keep: %v", err)
+	}
+	gone, err := api.SaveSchedule(ScheduledJobInput{
+		BotID:    "bot-lead",
+		Name:     "将被删除",
+		Enabled:  true,
+		Schedule: "daily 10:00",
+	})
+	if err != nil {
+		t.Fatalf("SaveSchedule gone: %v", err)
+	}
+
+	// Simulate an external edit / another Host process updating schedules.json:
+	// disable `keep`, remove `gone`, and add a new enabled job `ext` with NextRunAt=0.
+	disk := scheduleDiskFile{
+		Version: scheduleFileVersion,
+		Jobs: []*ScheduledJob{
+			{
+				ID:        keep.ID,
+				BotID:     keep.BotID,
+				Name:      keep.Name,
+				Enabled:   false,
+				Schedule:  keep.Schedule,
+				NextRunAt: 0,
+				CreatedAt: keep.CreatedAt,
+				UpdatedAt: keep.UpdatedAt + 1000,
+			},
+			{
+				ID:        "job-external",
+				BotID:     "bot-lead",
+				Name:      "外部新增任务",
+				Enabled:   true,
+				Schedule:  "every 15m",
+				CreatedAt: keep.CreatedAt + 1,
+				UpdatedAt: keep.UpdatedAt + 1000,
+			},
+		},
+	}
+	raw, err := json.MarshalIndent(disk, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "schedules.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var updatedPushes = map[string]ScheduledJob{}
+	var removedPushes = map[string]bool{}
+	h.opts.Push = func(p Push) {
+		if p.Kind != "schedule_update" {
+			return
+		}
+		if p.ScheduleJob != nil {
+			updatedPushes[p.ScheduleJob.ID] = *p.ScheduleJob
+		}
+		if p.ScheduleRemovedID != "" {
+			removedPushes[p.ScheduleRemovedID] = true
+		}
+	}
+
+	boot, err := api.Refresh()
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	byID := map[string]ScheduledJob{}
+	for _, j := range boot.Schedules {
+		byID[j.ID] = j
+	}
+	if len(byID) != 2 {
+		t.Fatalf("expected 2 schedules in bootstrap after Refresh, got %+v", boot.Schedules)
+	}
+	if gotKeep, ok := byID[keep.ID]; !ok || gotKeep.Enabled {
+		t.Fatalf("expected %s disabled after Refresh, got %+v", keep.ID, gotKeep)
+	}
+	if gotExt, ok := byID["job-external"]; !ok || !gotExt.Enabled || gotExt.NextRunAt <= 0 {
+		t.Fatalf("expected external job enabled with computed NextRunAt, got %+v", gotExt)
+	}
+	if _, stillExists := byID[gone.ID]; stillExists {
+		t.Fatalf("expected %s removed after Refresh", gone.ID)
+	}
+	if !removedPushes[gone.ID] {
+		t.Fatalf("expected schedule_update removal push for %s, got %+v", gone.ID, removedPushes)
+	}
+	if _, ok := updatedPushes[keep.ID]; !ok || updatedPushes[keep.ID].Enabled {
+		t.Fatalf("expected schedule_update push for disabled %s, got %+v", keep.ID, updatedPushes)
+	}
+	if _, ok := updatedPushes["job-external"]; !ok {
+		t.Fatalf("expected schedule_update push for external job, got %+v", updatedPushes)
+	}
+}
+
+func TestRefreshRejectsMalformedSchedulesWithoutDroppingJobs(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	dir := h.opts.DataDir
+	schedStore, err := openScheduleStore(dir)
+	if err != nil {
+		t.Fatalf("openScheduleStore: %v", err)
+	}
+	h.scheduler = newBotScheduler(h, schedStore)
+
+	job, err := api.SaveSchedule(ScheduledJobInput{
+		BotID:    "bot-lead",
+		Name:     "保留任务",
+		Enabled:  true,
+		Schedule: "daily 09:00",
+	})
+	if err != nil {
+		t.Fatalf("SaveSchedule: %v", err)
+	}
+	schedPath := filepath.Join(dir, "schedules.json")
+	bad := []byte("{not-json")
+	if err := os.WriteFile(schedPath, bad, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := api.Refresh(); err == nil {
+		t.Fatal("Refresh accepted malformed schedules.json")
+	}
+	if _, ok := h.scheduler.store.get(job.ID); !ok {
+		t.Fatal("in-memory schedule was dropped after malformed refresh")
+	}
+	got, err := os.ReadFile(schedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(bad) {
+		t.Fatalf("malformed schedules.json was overwritten: %q", got)
+	}
+}
