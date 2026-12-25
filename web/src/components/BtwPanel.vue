@@ -5,11 +5,12 @@ import { Icon } from "@iconify/vue";
 import { Tooltip } from "antdv-next";
 import { computed, nextTick, ref, watch } from "vue";
 import { api } from "../api";
+import { createImeGuard, handleImeKeydownForSender } from "../imeGuard";
 import {
   sendKeyNewlineLabel,
   sendKeyShortcutLabel,
   senderSubmitTypeFor,
-  shouldCustomSubmitOnKeydown,
+  shouldSubmitOnKeydown,
 } from "../sendKey";
 import { btwAvailable, closeBtwThread, isMac, sendBtw, store } from "../store";
 import type { Block } from "../types";
@@ -29,28 +30,17 @@ const error = ref("");
 const scrollEl = ref<HTMLElement | null>(null);
 const senderRef = ref<SenderRef | null>(null);
 const senderAutoSize = { minRows: 2, maxRows: 6 };
-const composing = ref(false);
-let lastCompositionEndAt = 0;
+const imeGuard = createImeGuard();
 const senderSubmitType = computed(() => senderSubmitTypeFor(store.settings?.sendKey));
 const sendKeyHint = computed(() => sendKeyShortcutLabel(store.settings?.sendKey, isMac.value));
 const newlineKeyHint = computed(() => sendKeyNewlineLabel(store.settings?.sendKey));
 
 function onCompositionStart() {
-  composing.value = true;
+  imeGuard.onCompositionStart();
 }
 
 function onCompositionEnd() {
-  composing.value = false;
-  lastCompositionEndAt = performance.now();
-}
-
-function isImeComposing(e: KeyboardEvent) {
-  return (
-    composing.value ||
-    e.isComposing ||
-    e.keyCode === 229 ||
-    performance.now() - lastCompositionEndAt < 100
-  );
+  imeGuard.onCompositionEnd();
 }
 const activeLive = computed(() => (parentId.value ? store.lives[parentId.value] : undefined));
 const parentMeta = computed(() => (parentId.value ? store.metas[parentId.value] ?? null : null));
@@ -108,11 +98,11 @@ async function onSend(msgFromSender?: string) {
 }
 
 function onKeydown(e: KeyboardEvent): void | false {
-  if (isImeComposing(e)) {
-    if (e.key === "Enter") return false;
-    return;
+  const ime = imeGuard.consumeKeydown(e);
+  if (ime.active) {
+    return handleImeKeydownForSender(e, ime);
   }
-  if (shouldCustomSubmitOnKeydown(store.settings?.sendKey, e, isMac.value)) {
+  if (shouldSubmitOnKeydown(store.settings?.sendKey, e, isMac.value)) {
     e.preventDefault();
     if (!e.repeat) void onSend();
     return false;
@@ -290,6 +280,7 @@ watch(parentId, async () => {
         </div>
         <div
           class="rounded-[14px] border border-solid border-line-strong bg-surface shadow-card transition-all duration-160 ease-xc overflow-hidden focus-within:bg-surface-strong focus-within:border-[color-mix(in_srgb,var(--ink)_28%,var(--border-strong))] focus-within:shadow-[var(--shadow-card),0_0_0_2.5px_var(--accent-soft)]"
+          @keyup="imeGuard.onKeyup()"
           @compositionstart.capture="onCompositionStart"
           @compositionend.capture="onCompositionEnd"
         >

@@ -8,7 +8,9 @@ import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, wat
 import { api } from "../api";
 import { bindAttachmentFile } from "../attachmentPreview";
 import { effortTierOf, findThoughtOption, flattenThoughtOptions, resolveThoughtOption, type EffortKey } from "../modelOptions";
-import { sendKeyShortcutLabel, senderSubmitTypeFor, shouldCustomSubmitOnKeydown } from "../sendKey";
+import { createImeGuard, handleImeKeydownForSender } from "../imeGuard";
+import { scheduleScrollSenderCaretIntoView } from "../senderScroll";
+import { sendKeyShortcutLabel, senderSubmitTypeFor, shouldSubmitOnKeydown } from "../sendKey";
 import {
   getChatPreferredEffort,
   isMac,
@@ -124,26 +126,19 @@ const newBranchName = ref("");
 const newBranchBusy = ref(false);
 const newBranchInputRef = ref<{ focus?: () => void; input?: HTMLInputElement } | null>(null);
 const composing = ref(false);
-let lastCompositionEndAt = 0;
+const imeGuard = createImeGuard();
 let dragDepth = 0;
 
 function onCompositionStart() {
   composing.value = true;
+  imeGuard.onCompositionStart();
 }
 
 function onCompositionEnd() {
   composing.value = false;
-  lastCompositionEndAt = performance.now();
+  imeGuard.onCompositionEnd();
   updateSlashTrigger(props.value);
-}
-
-function isImeComposing(e: KeyboardEvent) {
-  return (
-    composing.value ||
-    e.isComposing ||
-    e.keyCode === 229 ||
-    performance.now() - lastCompositionEndAt < 100
-  );
+  scheduleScrollSenderCaretIntoView(senderRef.value?.nativeElement);
 }
 
 const running = computed(() => props.live.status === "running");
@@ -831,6 +826,10 @@ function updateSlashTrigger(val: string) {
 }
 
 function onComposerSelectionChange(e?: KeyboardEvent) {
+  if (e) {
+    imeGuard.onKeyup();
+    scheduleScrollSenderCaretIntoView(senderRef.value?.nativeElement);
+  }
   if (composing.value) return;
   if (e && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === "Tab" || e.key === "Escape")) {
     return;
@@ -881,6 +880,7 @@ function onSenderChange(val: string, _event?: Event, slotConfig?: SlotConfigType
   if (!composing.value) {
     updateSlashTrigger(val);
   }
+  scheduleScrollSenderCaretIntoView(senderRef.value?.nativeElement);
 }
 
 function skillBadgeText(item: SkillEntry): string {
@@ -978,13 +978,20 @@ function renderProjectPopup(menu: VNode) {
 }
 
 function submit(msgFromSender?: string) {
-  if (!canSend.value) return;
-  const blocks: Block[] = [];
+  if (props.disabled) return;
+  // Call getValue() first so SlotTextAreaProseMirror flushes its DOMObserver
+  // synchronously — avoids dropping Enter right after an IME commit or fast typing.
+  const editorVal = senderRef.value?.getValue?.();
   const rawText =
     typeof msgFromSender === "string"
       ? msgFromSender
-      : (senderRef.value?.getValue?.().value ?? props.value);
+      : (editorVal?.value ?? props.value);
   const text = rawText.trim();
+  const hasSkills =
+    selectedSkillNames.value.length > 0 ||
+    (editorVal?.slotConfig?.some((s) => s.type === "custom") ?? false);
+  if (!text && !hasSkills && attached.value.length === 0) return;
+  const blocks: Block[] = [];
   if (text) blocks.push({ type: "text", text });
   for (const a of attached.value) blocks.push(a);
   if (running.value) {
@@ -1003,9 +1010,9 @@ function submit(msgFromSender?: string) {
 }
 
 function onKeydown(e: KeyboardEvent): void | false {
-  if (isImeComposing(e)) {
-    if (e.key === "Enter") return false;
-    return;
+  const ime = imeGuard.consumeKeydown(e);
+  if (ime.active) {
+    return handleImeKeydownForSender(e, ime);
   }
   if (slashOpen.value) {
     const count = slashItems.value.length;
@@ -1033,7 +1040,7 @@ function onKeydown(e: KeyboardEvent): void | false {
       }
     }
   }
-  if (shouldCustomSubmitOnKeydown(store.settings?.sendKey, e, isMac.value)) {
+  if (shouldSubmitOnKeydown(store.settings?.sendKey, e, isMac.value)) {
     e.preventDefault();
     if (!e.repeat) submit();
     return false;

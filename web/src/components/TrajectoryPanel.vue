@@ -191,8 +191,6 @@ watch(
 
 const query = ref("");
 const sourceFilter = ref<SourceFilter>("all");
-const foldTurns = ref(false);
-const foldCalls = ref(false);
 const collapsedTurns = ref<Set<number>>(new Set());
 const collapsedCalls = ref<Set<string>>(new Set());
 const selectedId = ref<string | null>(null);
@@ -300,18 +298,33 @@ function visibleRecord(rec: TrajectoryRecord): boolean {
   return matchesSource(rec) && matchesQuery(rec) && intersectsSelection(rec);
 }
 
-const rows = computed<Row[]>(() => {
+const visibleTurns = computed(() => {
   const tr = trajectory.value;
   if (!tr) return [];
-  const out: Row[] = [];
+  const out: { turn: (typeof tr.turns)[number]; records: TrajectoryRecord[] }[] = [];
   for (const turn of tr.turns) {
     const turnRecords = turn.recordIds
       .map((id) => tr.records[id])
       .filter((r): r is TrajectoryRecord => Boolean(r) && visibleRecord(r));
-    if (!turnRecords.length) continue;
+    if (turnRecords.length) out.push({ turn, records: turnRecords });
+  }
+  return out;
+});
+
+const visibleTurnIndices = computed<number[]>(() => visibleTurns.value.map((entry) => entry.turn.index));
+
+const allTurnsCollapsed = computed(
+  () =>
+    visibleTurnIndices.value.length > 0 &&
+    visibleTurnIndices.value.every((idx) => collapsedTurns.value.has(idx)),
+);
+
+const rows = computed<Row[]>(() => {
+  const out: Row[] = [];
+  for (const { turn, records: turnRecords } of visibleTurns.value) {
     const turnStart = turnRecords[0].startedAt;
     const turnEnd = turnRecords.reduce((m, r) => Math.max(m, r.endedAt ?? r.startedAt), turnStart);
-    const turnFolded = foldTurns.value || collapsedTurns.value.has(turn.index);
+    const turnFolded = collapsedTurns.value.has(turn.index);
     out.push({
       id: `turn:${turn.id}`,
       type: "turn",
@@ -324,7 +337,7 @@ const rows = computed<Row[]>(() => {
     if (turnFolded) continue;
 
     for (const rec of turnRecords) {
-      if (rec.parentToolCallId && (foldCalls.value || collapsedCalls.value.has(rec.parentToolCallId))) {
+      if (rec.parentToolCallId && collapsedCalls.value.has(rec.parentToolCallId)) {
         continue;
       }
       out.push({
@@ -523,12 +536,22 @@ function recSummary(rec: TrajectoryRecord): string {
 
 const subCallCounts = computed(() => {
   const counts = new Map<string, number>();
-  for (const rec of records.value) {
-    if (!rec.parentToolCallId) continue;
-    counts.set(rec.parentToolCallId, (counts.get(rec.parentToolCallId) ?? 0) + 1);
+  for (const { records: turnRecords } of visibleTurns.value) {
+    for (const rec of turnRecords) {
+      if (!rec.parentToolCallId) continue;
+      counts.set(rec.parentToolCallId, (counts.get(rec.parentToolCallId) ?? 0) + 1);
+    }
   }
   return counts;
 });
+
+const parentCallIds = computed<string[]>(() => Array.from(subCallCounts.value.keys()));
+
+const allCallsCollapsed = computed(
+  () =>
+    parentCallIds.value.length > 0 &&
+    parentCallIds.value.every((id) => collapsedCalls.value.has(id)),
+);
 
 function subCallCount(callId?: string): number {
   return callId ? subCallCounts.value.get(callId) ?? 0 : 0;
@@ -577,6 +600,15 @@ function toggleTurn(index: number) {
   collapsedTurns.value = next;
 }
 
+function toggleAllTurns() {
+  if (!visibleTurnIndices.value.length) return;
+  if (allTurnsCollapsed.value) {
+    collapsedTurns.value = new Set();
+  } else {
+    collapsedTurns.value = new Set(visibleTurnIndices.value);
+  }
+}
+
 function toggleCall(callId: string) {
   const next = new Set(collapsedCalls.value);
   if (next.has(callId)) next.delete(callId);
@@ -584,8 +616,17 @@ function toggleCall(callId: string) {
   collapsedCalls.value = next;
 }
 
+function toggleAllCalls() {
+  if (!parentCallIds.value.length) return;
+  if (allCallsCollapsed.value) {
+    collapsedCalls.value = new Set();
+  } else {
+    collapsedCalls.value = new Set(parentCallIds.value);
+  }
+}
+
 function rowClasses(row: Row): string[] {
-  if (row.type === "turn") return ["border-line-strong bg-surface-2"];
+  if (row.type === "turn") return ["border-line-strong bg-surface-2 cursor-pointer hover:bg-hover"];
   return [
     "border-line cursor-pointer group hover:bg-hover",
     selectedId.value === row.id ? "bg-active" : "",
@@ -593,7 +634,11 @@ function rowClasses(row: Row): string[] {
 }
 
 function selectRow(row: Row) {
-  if (row.type !== "record" || !row.record) return;
+  if (row.type === "turn") {
+    toggleTurn(row.turnIndex);
+    return;
+  }
+  if (!row.record) return;
   selectedId.value = selectedId.value === row.id ? null : row.id;
   inspectorTab.value = "summary";
 }
@@ -830,21 +875,23 @@ onBeforeUnmount(() => {
       <div class="flex items-center gap-1 text-[10.5px] text-ink-3">
         <button
           type="button"
-          class="inline-flex items-center gap-1 px-1.5 py-[2px] rounded-[5px] border border-solid cursor-pointer transition-colors duration-120"
-          :class="foldTurns ? 'border-line-strong bg-active text-ink' : 'border-transparent bg-transparent hover:bg-hover'"
-          @click="foldTurns = !foldTurns"
+          :disabled="!visibleTurnIndices.length"
+          class="inline-flex items-center gap-1 px-1.5 py-[2px] rounded-[5px] border border-solid cursor-pointer transition-colors duration-120 disabled:opacity-40 disabled:cursor-default"
+          :class="allTurnsCollapsed ? 'border-line-strong bg-active text-ink' : 'border-transparent bg-transparent hover:bg-hover'"
+          @click="toggleAllTurns"
         >
-          <Icon :icon="foldTurns ? 'lucide:chevrons-down-up' : 'lucide:chevrons-up-down'" :width="10" :height="10" />
-          折叠轮次
+          <Icon :icon="allTurnsCollapsed ? 'lucide:chevrons-up-down' : 'lucide:chevrons-down-up'" :width="10" :height="10" />
+          {{ allTurnsCollapsed ? "展开轮次" : "折叠轮次" }}
         </button>
         <button
           type="button"
-          class="inline-flex items-center gap-1 px-1.5 py-[2px] rounded-[5px] border border-solid cursor-pointer transition-colors duration-120"
-          :class="foldCalls ? 'border-line-strong bg-active text-ink' : 'border-transparent bg-transparent hover:bg-hover'"
-          @click="foldCalls = !foldCalls"
+          :disabled="!parentCallIds.length"
+          class="inline-flex items-center gap-1 px-1.5 py-[2px] rounded-[5px] border border-solid cursor-pointer transition-colors duration-120 disabled:opacity-40 disabled:cursor-default"
+          :class="allCallsCollapsed ? 'border-line-strong bg-active text-ink' : 'border-transparent bg-transparent hover:bg-hover'"
+          @click="toggleAllCalls"
         >
-          <Icon :icon="foldCalls ? 'lucide:chevrons-down-up' : 'lucide:chevrons-up-down'" :width="10" :height="10" />
-          折叠子调用
+          <Icon :icon="allCallsCollapsed ? 'lucide:chevrons-up-down' : 'lucide:chevrons-down-up'" :width="10" :height="10" />
+          {{ allCallsCollapsed ? "展开子调用" : "折叠子调用" }}
         </button>
         <button
           v-if="selection || domain"
@@ -1027,15 +1074,17 @@ onBeforeUnmount(() => {
       <!-- Virtual sticky Turn header: shown once the real header scrolls out -->
       <div
         v-if="stickyTurn"
-        class="absolute inset-x-0 top-0 flex items-center gap-1.5 px-2.5 border-0 border-b border-solid border-line-strong bg-surface-2 z-[2]"
+        class="absolute inset-x-0 top-0 flex items-center gap-1.5 px-2.5 border-0 border-b border-solid border-line-strong bg-surface-2 hover:bg-hover cursor-pointer z-[2]"
         :style="{ height: `${ROW_H}px` }"
+        @click="toggleTurn(stickyTurn.turnIndex)"
       >
         <button
           type="button"
           class="inline-grid place-items-center w-[18px] h-[18px] border-0 p-0 rounded-[4px] bg-transparent text-ink-3 cursor-pointer hover:bg-hover"
+          :aria-label="collapsedTurns.has(stickyTurn.turnIndex) ? '展开轮次' : '折叠轮次'"
           @click.stop="toggleTurn(stickyTurn.turnIndex)"
         >
-          <Icon :icon="collapsedTurns.has(stickyTurn.turnIndex) || foldTurns ? 'lucide:chevron-right' : 'lucide:chevron-down'" :width="12" :height="12" />
+          <Icon :icon="collapsedTurns.has(stickyTurn.turnIndex) ? 'lucide:chevron-right' : 'lucide:chevron-down'" :width="12" :height="12" />
         </button>
         <span class="w-[6px] h-[6px] rounded-full bg-ink-2 opacity-60 flex-none" />
         <span class="text-[11px] fw-650 tracking-[0.02em] text-ink uppercase">{{ stickyTurn.label }}</span>
@@ -1082,9 +1131,10 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="inline-grid place-items-center w-[18px] h-[18px] border-0 p-0 rounded-[4px] bg-transparent text-ink-3 cursor-pointer hover:bg-hover"
+              :aria-label="collapsedTurns.has(row.turnIndex) ? '展开轮次' : '折叠轮次'"
               @click.stop="toggleTurn(row.turnIndex)"
             >
-              <Icon :icon="collapsedTurns.has(row.turnIndex) || foldTurns ? 'lucide:chevron-right' : 'lucide:chevron-down'" :width="12" :height="12" />
+              <Icon :icon="collapsedTurns.has(row.turnIndex) ? 'lucide:chevron-right' : 'lucide:chevron-down'" :width="12" :height="12" />
             </button>
             <span class="w-[6px] h-[6px] rounded-full bg-ink-2 opacity-60 flex-none" />
             <span class="text-[11px] fw-650 tracking-[0.02em] text-ink uppercase">{{ row.label }}</span>
@@ -1117,7 +1167,7 @@ onBeforeUnmount(() => {
             </span>
             <span class="text-[10px] font-mono text-ink-3 flex-none tabular-nums">{{ fmtDuration(row.durationMs) }}</span>
             <button
-              v-if="row.record.kind === 'tool'"
+              v-if="row.record.kind === 'tool' && subCallCount(row.record.toolCall?.toolCallId) > 0"
               type="button"
               class="inline-grid place-items-center w-[16px] h-[16px] border-0 p-0 rounded-[4px] bg-transparent text-ink-3 cursor-pointer hover:bg-active"
               :title="collapsedCalls.has(row.record.toolCall?.toolCallId ?? '') ? '展开子调用' : '折叠子调用'"

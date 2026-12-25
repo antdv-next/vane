@@ -18,7 +18,9 @@ import { computed, h, nextTick, onBeforeUnmount, onMounted, provide, ref, shallo
 import { api, inApp, spaceArtifactUrl } from "../api";
 import { bindAttachmentFile } from "../attachmentPreview";
 import { createSpaceMarkdownConfig } from "../markdown";
-import { sendKeyShortcutLabel, senderSubmitTypeFor, shouldCustomSubmitOnKeydown } from "../sendKey";
+import { createImeGuard, handleImeKeydownForSender } from "../imeGuard";
+import { scheduleScrollSenderCaretIntoView } from "../senderScroll";
+import { sendKeyShortcutLabel, senderSubmitTypeFor, shouldSubmitOnKeydown } from "../sendKey";
 import {
   LEADER_BOT_ID,
   activeSpace,
@@ -408,25 +410,18 @@ const sendTooltip = computed(() => {
 });
 const senderPlaceholder = "发消息，@ 提及成员";
 const composing = ref(false);
-let lastCompositionEndAt = 0;
+const imeGuard = createImeGuard();
 
 function onCompositionStart() {
   composing.value = true;
+  imeGuard.onCompositionStart();
 }
 
 function onCompositionEnd() {
   composing.value = false;
-  lastCompositionEndAt = performance.now();
+  imeGuard.onCompositionEnd();
   updateMentionTrigger(draft.value);
-}
-
-function isImeComposing(e: KeyboardEvent) {
-  return (
-    composing.value ||
-    e.isComposing ||
-    e.keyCode === 229 ||
-    performance.now() - lastCompositionEndAt < 100
-  );
+  scheduleScrollSenderCaretIntoView(senderRef.value?.nativeElement);
 }
 
 const attachedFiles = ref<Block[]>([]);
@@ -600,9 +595,14 @@ function onDraftChange(val: string) {
   if (!composing.value) {
     updateMentionTrigger(val);
   }
+  scheduleScrollSenderCaretIntoView(senderRef.value?.nativeElement);
 }
 
 function onComposerSelectionChange(e?: KeyboardEvent) {
+  if (e) {
+    imeGuard.onKeyup();
+    scheduleScrollSenderCaretIntoView(senderRef.value?.nativeElement);
+  }
   if (composing.value) return;
   if (e && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === "Tab" || e.key === "Escape")) {
     return;
@@ -765,7 +765,7 @@ function openMentionPicker() {
 }
 
 function onComposerKeydownCapture(e: KeyboardEvent) {
-  if (isImeComposing(e)) return;
+  if (imeGuard.isComposing(e)) return;
   if (!mentionOpen.value || filteredMentionTargets.value.length === 0) return;
   if (e.key === "ArrowDown") {
     e.preventDefault();
@@ -795,9 +795,9 @@ function onComposerKeydownCapture(e: KeyboardEvent) {
 }
 
 function onComposerKeydown(e: KeyboardEvent): void | false {
-  if (isImeComposing(e)) {
-    if (e.key === "Enter") return false;
-    return;
+  const ime = imeGuard.consumeKeydown(e);
+  if (ime.active) {
+    return handleImeKeydownForSender(e, ime);
   }
   if (mentionOpen.value && filteredMentionTargets.value.length > 0) {
     if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === "Tab" || e.key === "Escape") {
@@ -805,7 +805,7 @@ function onComposerKeydown(e: KeyboardEvent): void | false {
       return false;
     }
   }
-  if (shouldCustomSubmitOnKeydown(store.settings?.sendKey, e, isMac.value)) {
+  if (shouldSubmitOnKeydown(store.settings?.sendKey, e, isMac.value)) {
     e.preventDefault();
     if (!e.repeat) void onSendClick();
     return false;
