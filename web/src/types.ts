@@ -1031,6 +1031,7 @@ export interface DirListing {
   parent: string;
   dirs: string[];
   isRepo: boolean;
+  roots: string[];
 }
 
 export interface GitInfo {

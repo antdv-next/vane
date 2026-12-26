@@ -1188,6 +1188,9 @@ type DirListing struct {
 	Parent string   `json:"parent"`
 	Dirs   []string `json:"dirs"`
 	IsRepo bool     `json:"isRepo"`
+	// Roots are the volumes the picker can go back to above Path: a Windows
+	// drive root has no Parent, so without these the user is stranded on one drive.
+	Roots []string `json:"roots"`
 }
 
 // GitInfo describes the git repository and local branches for a directory.

@@ -784,6 +784,37 @@ func TestListDirCanonicalizesCwd(t *testing.T) {
 	}
 }
 
+func TestListDirRootsStayReachableAboveADrive(t *testing.T) {
+	dir := t.TempDir()
+	listing, err := listDir(dir)
+	if err != nil {
+		t.Fatalf("listDir(%q): %v", dir, err)
+	}
+	if len(listing.Roots) == 0 {
+		t.Fatal("listDir returned no roots for the picker to go back to")
+	}
+
+	volume := filepath.VolumeName(listing.Path)
+	want := "/"
+	if volume != "" {
+		want = volume + string(filepath.Separator)
+	}
+	if !slices.Contains(listing.Roots, want) {
+		t.Fatalf("listDir roots = %v, want one of them to be %q", listing.Roots, want)
+	}
+
+	root, err := listDir(want)
+	if err != nil {
+		t.Fatalf("listDir(%q): %v", want, err)
+	}
+	if root.Parent != "" {
+		t.Errorf("listDir(%q) parent = %q, want no parent above a volume root", want, root.Parent)
+	}
+	if !slices.Equal(root.Roots, listing.Roots) {
+		t.Errorf("listDir(%q) roots = %v, want %v", want, root.Roots, listing.Roots)
+	}
+}
+
 func TestPrependRecentDirNormalizesDedupsAndCaps(t *testing.T) {
 	got := prependRecentDir([]string{"/a/", "", "/b", "/a"}, "  /c/  ")
 	want := []string{"/c", "/a", "/b"}
