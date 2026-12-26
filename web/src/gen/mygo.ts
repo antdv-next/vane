@@ -243,6 +243,8 @@ export interface DirListing {
   parent: string;
   dirs: string[];
   isRepo: boolean;
+  /** Roots are the volumes the picker can go back to above Path. */
+  roots: string[];
 }
 
 /** EditorOpenRequest asks the detached desktop editor window to open or focus a file tab. */

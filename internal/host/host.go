@@ -2170,7 +2170,7 @@ func listDir(path string) (DirListing, error) {
 	if err != nil {
 		return DirListing{}, fmt.Errorf("打不开目录：%s", path)
 	}
-	out := DirListing{Path: path, Dirs: []string{}}
+	out := DirListing{Path: path, Dirs: []string{}, Roots: osRoots()}
 	if parent := filepath.Dir(path); parent != path {
 		out.Parent = parent
 	}
