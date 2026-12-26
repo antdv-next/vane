@@ -699,8 +699,8 @@ async function stopSpaceAll(spaceId: string, sessionId: string) {
 const isWindowsHost = computed(() => store.boot?.platform === "windows");
 
 const canOpenLocalPort = computed(() => {
-  if (inApp) return true;
   if (isRemoteActive()) return false;
+  if (inApp) return true;
   if (typeof window === "undefined") return true;
   const host = window.location.hostname;
   return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";

@@ -194,6 +194,17 @@ func buildManagedProcesses(
 	terminals []RuntimeTerminal,
 	selfPID int,
 ) ([]RuntimeProcess, int64, float64) {
+	return buildManagedProcessesWithOptions(rows, sidecarPID, adapters, terminals, selfPID, true)
+}
+
+func buildManagedProcessesWithOptions(
+	rows []osProcessRow,
+	sidecarPID int,
+	adapters []RuntimeAdapter,
+	terminals []RuntimeTerminal,
+	selfPID int,
+	includeSidecarChildren bool,
+) ([]RuntimeProcess, int64, float64) {
 	if len(rows) == 0 {
 		return []RuntimeProcess{}, 0, 0
 	}
@@ -298,7 +309,9 @@ func buildManagedProcesses(
 	}
 
 	// 3) Traverse remaining sidecar descendants (e.g. MCP bridge helpers or uncached probes).
-	if sidecarPID > 0 {
+	// When sidecar runtime_status failed, skip generic sidecar children so live
+	// adapter roots are never exposed as ordinary killable processes.
+	if sidecarPID > 0 && includeSidecarChildren {
 		visited[sidecarPID] = true
 		pushChildren(sidecarPID, "sidecar", "sidecar", "")
 	}
@@ -364,6 +377,7 @@ func (h *Host) runtimeOverview(ctx context.Context) (RuntimeOverview, error) {
 	}
 
 	sc := h.aliveSidecar()
+	sidecarStatusOK := true
 	if sc != nil {
 		res.SidecarAlive = true
 		if sc.cmd != nil && sc.cmd.Process != nil {
@@ -374,6 +388,7 @@ func (h *Host) runtimeOverview(ctx context.Context) (RuntimeOverview, error) {
 		err := sc.call(rpcCtx, "runtime_status", map[string]any{}, &status)
 		cancel()
 		if err != nil {
+			sidecarStatusOK = false
 			res.Warnings = append(res.Warnings, fmt.Sprintf("Sidecar 适配器状态采集失败：%v", err))
 		} else {
 			if status.PID > 0 {
@@ -419,7 +434,7 @@ func (h *Host) runtimeOverview(ctx context.Context) (RuntimeOverview, error) {
 		return res, nil
 	}
 
-	procs, sidecarMem, sidecarCPU := buildManagedProcesses(rows, res.SidecarPID, res.Adapters, res.Terminals, os.Getpid())
+	procs, sidecarMem, sidecarCPU := buildManagedProcessesWithOptions(rows, res.SidecarPID, res.Adapters, res.Terminals, os.Getpid(), sidecarStatusOK)
 	res.SidecarMemory = sidecarMem
 	res.SidecarCPU = sidecarCPU
 	res.Processes = procs
@@ -644,50 +659,35 @@ func collectDescendantPIDs(rows []osProcessRow, targetPID int, protected map[int
 	return out
 }
 
-func (h *Host) killRuntimeProcess(ctx context.Context, pid int, force bool, expectedCommand string) error {
-	if pid <= 1 || pid == os.Getpid() {
+func validateKillTarget(
+	rows []osProcessRow,
+	pid int,
+	sidecarPID int,
+	adapterPIDs []int,
+	termPIDs []int,
+	selfPID int,
+	adapterStatusUnavailable bool,
+	expectedCommand string,
+) error {
+	if pid <= 1 || pid == selfPID {
 		return errors.New("拒绝终止无效或受保护的进程")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	sidecarPID := 0
-	var adapterPIDs []int
-	if sc := h.aliveSidecar(); sc != nil {
-		if sc.cmd != nil && sc.cmd.Process != nil {
-			sidecarPID = sc.cmd.Process.Pid
-		}
-		rpcCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-		var status sidecarRuntimeStatus
-		if err := sc.call(rpcCtx, "runtime_status", map[string]any{}, &status); err == nil {
-			if status.PID > 0 {
-				sidecarPID = status.PID
-			}
-			for _, a := range status.Adapters {
-				if a.PID > 0 {
-					adapterPIDs = append(adapterPIDs, a.PID)
-				}
-			}
-		}
-		cancel()
-	}
 	for _, ap := range adapterPIDs {
-		if pid == ap {
+		if ap > 0 && pid == ap {
 			return errors.New("不能直接终止共享适配器根进程，请先停止对应会话或使用「回收空闲」")
 		}
 	}
-	terms := h.listTerms()
-	termPIDs := make([]int, 0, len(terms))
-	for _, t := range terms {
-		if t.PID > 0 && !t.Closed {
-			termPIDs = append(termPIDs, t.PID)
+	if adapterStatusUnavailable {
+		// Still allow terminating built-in terminal children even if sidecar RPC
+		// timed out, but never allow killing anything in the sidecar subtree when
+		// live adapter root PIDs could not be verified.
+		if !isManagedDescendantPIDWithProtected(rows, pid, 0, nil, termPIDs, selfPID) {
+			if sidecarPID <= 0 || isManagedDescendantPIDWithProtected(rows, pid, sidecarPID, nil, nil, selfPID) {
+				return errors.New("无法确认适配器状态，已拒绝终止操作，请稍后重试")
+			}
+			return errors.New("只能终止由当前工作台派生的子进程")
 		}
-	}
-	rows, err := inspectProcessTable(ctx)
-	if err != nil {
-		return errors.New("无法校验进程归属，已拒绝终止操作")
-	}
-	if !isManagedDescendantPIDWithProtected(rows, pid, sidecarPID, adapterPIDs, termPIDs, os.Getpid()) {
+	} else if !isManagedDescendantPIDWithProtected(rows, pid, sidecarPID, adapterPIDs, termPIDs, selfPID) {
 		return errors.New("只能终止由当前工作台派生的子进程")
 	}
 	if wantCmd := strings.TrimSpace(expectedCommand); wantCmd != "" {
@@ -701,6 +701,53 @@ func (h *Host) killRuntimeProcess(ctx context.Context, pid int, force bool, expe
 		if !matched {
 			return errors.New("目标进程已变更或 PID 已被复用，请刷新运行总览后重试")
 		}
+	}
+	return nil
+}
+
+func (h *Host) killRuntimeProcess(ctx context.Context, pid int, force bool, expectedCommand string) error {
+	if pid <= 1 || pid == os.Getpid() {
+		return errors.New("拒绝终止无效或受保护的进程")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	sidecarPID := 0
+	var adapterPIDs []int
+	adapterStatusUnavailable := false
+	if sc := h.aliveSidecar(); sc != nil {
+		if sc.cmd != nil && sc.cmd.Process != nil {
+			sidecarPID = sc.cmd.Process.Pid
+		}
+		rpcCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		var status sidecarRuntimeStatus
+		if err := sc.call(rpcCtx, "runtime_status", map[string]any{}, &status); err != nil {
+			adapterStatusUnavailable = true
+		} else {
+			if status.PID > 0 {
+				sidecarPID = status.PID
+			}
+			for _, a := range status.Adapters {
+				if a.PID > 0 {
+					adapterPIDs = append(adapterPIDs, a.PID)
+				}
+			}
+		}
+		cancel()
+	}
+	terms := h.listTerms()
+	termPIDs := make([]int, 0, len(terms))
+	for _, t := range terms {
+		if t.PID > 0 && !t.Closed {
+			termPIDs = append(termPIDs, t.PID)
+		}
+	}
+	rows, err := inspectProcessTable(ctx)
+	if err != nil {
+		return errors.New("无法校验进程归属，已拒绝终止操作")
+	}
+	if err := validateKillTarget(rows, pid, sidecarPID, adapterPIDs, termPIDs, os.Getpid(), adapterStatusUnavailable, expectedCommand); err != nil {
+		return err
 	}
 	protected := map[int]bool{os.Getpid(): true}
 	if sidecarPID > 0 {

@@ -223,3 +223,39 @@ Active Connections
 		t.Fatalf("unexpected netstat ports: %#v", got)
 	}
 }
+
+func TestValidateKillTargetWhenAdapterStatusUnavailable(t *testing.T) {
+	rows := []osProcessRow{
+		{PID: 100, PPID: 1, StartedAtUnix: 50, Name: "vane", Command: "vane"},
+		{PID: 200, PPID: 100, StartedAtUnix: 100, Name: "node", Command: "node sidecar.mjs"},
+		{PID: 300, PPID: 200, StartedAtUnix: 110, Name: "claude-acp", Command: "claude-code-acp"},
+		{PID: 301, PPID: 300, StartedAtUnix: 120, Name: "vite", Command: "vite --port 5173"},
+		{PID: 400, PPID: 100, StartedAtUnix: 105, Name: "zsh", Command: "/bin/zsh -l"},
+		{PID: 401, PPID: 400, StartedAtUnix: 130, Name: "go", Command: "go test ./..."},
+		{PID: 999, PPID: 1, StartedAtUnix: 60, Name: "unrelated", Command: "unrelated"},
+	}
+
+	// When runtime_status failed, sidecar subtree targets (including unknown adapter roots) must be rejected.
+	if err := validateKillTarget(rows, 300, 200, nil, []int{400}, 100, true, "claude-code-acp"); err == nil {
+		t.Fatalf("expected adapter root under sidecar to be rejected when adapter status is unavailable")
+	}
+	if err := validateKillTarget(rows, 301, 200, nil, []int{400}, 100, true, "vite --port 5173"); err == nil {
+		t.Fatalf("expected sidecar descendant to be rejected when adapter status is unavailable")
+	}
+	// Built-in terminal child remains killable even if sidecar RPC timed out.
+	if err := validateKillTarget(rows, 401, 200, nil, []int{400}, 100, true, "go test ./..."); err != nil {
+		t.Fatalf("expected terminal child to stay killable when adapter status is unavailable, got: %v", err)
+	}
+	// Unrelated process is still rejected.
+	if err := validateKillTarget(rows, 999, 200, nil, []int{400}, 100, true, "unrelated"); err == nil {
+		t.Fatalf("expected unrelated process to be rejected")
+	}
+
+	// When sidecar runtime_status fails in overview snapshot, sidecar children are omitted
+	// so adapter roots are not listed as killable generic processes, while terminal children stay visible.
+	terminals := []RuntimeTerminal{{ID: "term-1", Cwd: "/repo", Shell: "zsh", PID: 400}}
+	procs, _, _ := buildManagedProcessesWithOptions(rows, 200, nil, terminals, 100, false)
+	if len(procs) != 1 || procs[0].PID != 401 || procs[0].OwnerKind != "terminal" {
+		t.Fatalf("expected only terminal child 401 when sidecar status failed, got %+v", procs)
+	}
+}
