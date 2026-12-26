@@ -348,10 +348,27 @@ var defaultBoardTemplateComments = map[string]bool{
 	"<!-- 状态：[ ] 待验收 · [x] 已验收 -->":                              true,
 }
 
+func isStructuredBoardKind(kind string) bool {
+	switch kind {
+	case "tasks", "decisions", "issues", "acceptance":
+		return true
+	default:
+		return false
+	}
+}
+
+func isBoardEntryLine(line string) bool {
+	if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+		return false
+	}
+	trim := strings.TrimSpace(line)
+	return boardCheckboxRe.MatchString(trim) || strings.HasPrefix(trim, "- ") || strings.HasPrefix(trim, "* ")
+}
+
 // stripTemplateComments removes only built-in placeholder comments emitted by
 // defaultSpaceSessionBoard / renderSpaceBoardMarkdown, preserving all user-written
 // HTML comments and any trailing text on comment lines.
-func stripTemplateComments(lines []string) []string {
+func stripTemplateComments(lines []string, skipEntryLines bool) []string {
 	out := make([]string, 0, len(lines))
 	var state boardBlockState
 	for _, line := range lines {
@@ -359,7 +376,9 @@ func stripTemplateComments(lines []string) []string {
 		if !wasOpaque && defaultBoardTemplateComments[strings.TrimSpace(line)] {
 			continue
 		}
-		state.observe(line)
+		if wasOpaque || !skipEntryLines || !isBoardEntryLine(line) {
+			state.observe(line)
+		}
 		out = append(out, line)
 	}
 	return out
@@ -406,7 +425,7 @@ func formatRawBoardEntry(e rawBoardEntry) string {
 // preserving any leading free-form prose before the first list item and
 // respecting fenced code blocks and multiline HTML comments.
 func parseBoardEntries(lines []string) (leadingProse string, entries []rawBoardEntry) {
-	clean := stripTemplateComments(lines)
+	clean := stripTemplateComments(lines, true)
 	var proseLines []string
 	var cur *rawBoardEntry
 	var detailLines []string
@@ -555,7 +574,9 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 			}
 			continue
 		}
-		state.observe(line)
+		if wasOpaque || cur == nil || !isStructuredBoardKind(cur.kind) || !isBoardEntryLine(line) {
+			state.observe(line)
+		}
 		if cur != nil {
 			cur.lines = append(cur.lines, line)
 		} else {
@@ -566,7 +587,7 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 		blocks = append(blocks, *cur)
 	}
 
-	if preamble := strings.TrimSpace(strings.Join(stripTemplateComments(preambleLines), "\n")); preamble != "" {
+	if preamble := strings.TrimSpace(strings.Join(stripTemplateComments(preambleLines, false), "\n")); preamble != "" {
 		data.Preamble = preamble
 	}
 
@@ -574,7 +595,7 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 	for _, blk := range blocks {
 		switch blk.kind {
 		case "goal":
-			goalLines := stripTemplateComments(blk.lines)
+			goalLines := stripTemplateComments(blk.lines, false)
 			goal := strings.TrimSpace(strings.Join(goalLines, "\n"))
 			if goal != "" {
 				if data.Goal != "" {

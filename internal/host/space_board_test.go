@@ -814,6 +814,52 @@ func TestSpaceBoardMultilineHTMLCommentsIgnoredAndAutoClosed(t *testing.T) {
 	}
 }
 
+func TestSpaceBoardEntryHeaderWithHTMLCommentMarkerDoesNotSwallowSections(t *testing.T) {
+	base := SpaceBoardData{
+		Title: "会话任务板",
+		Tasks: []SpaceBoardTask{
+			{ID: "T1", Owner: "后端", Title: "支持 `<!--` 注释语法", Status: "todo", Note: "检查 <!-- 未闭合符号"},
+		},
+		Decisions: []SpaceBoardDecision{
+			{ID: "D1", Title: "pick A or B (`<!--`)", Status: "pending", Summary: "推荐 B <!-- 摘要"},
+		},
+		Issues: []SpaceBoardIssue{
+			{ID: "V1", Owner: "前端", Title: "排查 <!-- 边界", Status: "needs_verify"},
+		},
+		Acceptance: []SpaceBoardAcceptance{
+			{ID: "A1", Title: "验证 `<!--` 回归", Checked: false, Note: "go test <!--"},
+		},
+		Extra: "## 备注\n保留末尾自定义章节。",
+	}
+
+	rendered := renderSpaceBoardMarkdown(base)
+	reparsed := parseSpaceBoardMarkdown(rendered)
+	if len(reparsed.Tasks) != 1 || reparsed.Tasks[0].ID != "T1" || reparsed.Tasks[0].Title != "支持 `<!--` 注释语法" || reparsed.Tasks[0].Note != "检查 <!-- 未闭合符号" {
+		t.Fatalf("task with <!-- corrupted: %+v\nrendered:\n%s", reparsed.Tasks, rendered)
+	}
+	if len(reparsed.Decisions) != 1 || reparsed.Decisions[0].ID != "D1" || reparsed.Decisions[0].Status != "pending" {
+		t.Fatalf("decision swallowed after task with <!--: %+v\nrendered:\n%s", reparsed.Decisions, rendered)
+	}
+	if len(reparsed.Issues) != 1 || reparsed.Issues[0].ID != "V1" {
+		t.Fatalf("issue swallowed after decision with <!--: %+v\nrendered:\n%s", reparsed.Issues, rendered)
+	}
+	if len(reparsed.Acceptance) != 1 || reparsed.Acceptance[0].ID != "A1" {
+		t.Fatalf("acceptance swallowed after issue with <!--: %+v\nrendered:\n%s", reparsed.Acceptance, rendered)
+	}
+	if !strings.Contains(reparsed.Extra, "## 备注\n保留末尾自定义章节。") {
+		t.Fatalf("extra section swallowed after acceptance with <!--: %q", reparsed.Extra)
+	}
+
+	// Follow-up structured update must keep all sections intact as well.
+	patched := applySpaceBoardPatch(reparsed, SpaceBoardPatch{
+		Tasks: []SpaceBoardTaskPatch{{ID: "T1", Status: strPtr("done")}},
+	}, "你")
+	final := parseSpaceBoardMarkdown(renderSpaceBoardMarkdown(patched))
+	if len(final.Tasks) != 1 || final.Tasks[0].Status != "done" || len(final.Decisions) != 1 || final.Decisions[0].Status != "pending" || len(final.Issues) != 1 || len(final.Acceptance) != 1 {
+		t.Fatalf("follow-up update corrupted sections: %+v", final)
+	}
+}
+
 func TestSpaceBoardDirectDiskEditNotSwallowedByMcpGetOrSecondOpen(t *testing.T) {
 	var mu sync.Mutex
 	var pushes []Push
