@@ -2,6 +2,7 @@ import { reactive } from "vue";
 
 export type WorkspacePanelTabKind =
   | "new"
+  | "overview"
   | "files"
   | "search"
   | "changes"
@@ -13,6 +14,7 @@ export type WorkspacePanelTabKind =
   | "terminal";
 
 export type SingletonPanelTabKind =
+  | "overview"
   | "files"
   | "search"
   | "changes"
@@ -27,6 +29,7 @@ export interface WorkspacePanelTab {
   id: string;
   kind: WorkspacePanelTabKind;
   /** Set when kind === "terminal". */
+  termId?: string;
   termCwd?: string;
   termTitle?: string;
   termShell?: string;
@@ -36,6 +39,7 @@ export interface WorkspacePanelTab {
 const STORAGE_KEY = "x-chat.workspacePanelTabs.v1";
 const PERSISTABLE_KINDS = new Set<WorkspacePanelTabKind>([
   "new",
+  "overview",
   "files",
   "search",
   "notifications",
@@ -72,6 +76,7 @@ interface StoredTabSnapshot {
 
 function isSingletonKind(k: WorkspacePanelTabKind): k is SingletonPanelTabKind {
   return (
+    k === "overview" ||
     k === "files" ||
     k === "search" ||
     k === "changes" ||
@@ -288,14 +293,23 @@ export function openTerminalTab(cwd: string, replaceTabId?: string): WorkspacePa
 
 export function updateTerminalTabMeta(
   id: string,
-  patch: { title?: string; cwd?: string; shell?: string; exited?: boolean },
+  patch: { termId?: string; title?: string; cwd?: string; shell?: string; exited?: boolean },
 ) {
   const tab = workspaceTabs.tabs.find((t) => t.id === id && t.kind === "terminal");
   if (!tab) return;
+  if (patch.termId !== undefined) tab.termId = patch.termId;
   if (patch.title !== undefined) tab.termTitle = patch.title;
   if (patch.cwd !== undefined) tab.termCwd = patch.cwd;
   if (patch.shell !== undefined) tab.termShell = patch.shell;
   if (patch.exited !== undefined) tab.termExited = patch.exited;
+}
+
+export function focusTerminalTabByTermId(termId: string): boolean {
+  if (!termId) return false;
+  const tab = workspaceTabs.tabs.find((t) => t.kind === "terminal" && t.termId === termId);
+  if (!tab) return false;
+  selectPanelTab(tab.id);
+  return true;
 }
 
 export function closePanelTab(id: string): WorkspacePanelTab | null {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,12 +28,13 @@ const (
 )
 
 type termSession struct {
-	id     string
-	cwd    string
-	shell  string
-	ptmx   pty.Pty
-	cmd    *pty.Cmd
-	closed atomic.Bool
+	id        string
+	cwd       string
+	shell     string
+	startedAt int64
+	ptmx      pty.Pty
+	cmd       *pty.Cmd
+	closed    atomic.Bool
 
 	inMu     sync.Mutex
 	inCh     chan []byte
@@ -151,12 +153,13 @@ func (h *Host) termCreate(cwd string, cols, rows int) (TermInfo, error) {
 	id := "term-" + newID()
 	shellName := filepath.Base(shellPath)
 	sess := &termSession{
-		id:    id,
-		cwd:   dir,
-		shell: shellName,
-		ptmx:  ptmx,
-		cmd:   cmd,
-		inCh:  make(chan []byte, termInQueue),
+		id:        id,
+		cwd:       dir,
+		shell:     shellName,
+		startedAt: now(),
+		ptmx:      ptmx,
+		cmd:       cmd,
+		inCh:      make(chan []byte, termInQueue),
 	}
 
 	h.termMu.Lock()
@@ -339,6 +342,36 @@ func (h *Host) termClose(id string) error {
 		_ = sess.ptmx.Close()
 	}
 	return nil
+}
+
+func (h *Host) listTerms() []RuntimeTerminal {
+	h.termMu.Lock()
+	out := make([]RuntimeTerminal, 0, len(h.terms))
+	for _, sess := range h.terms {
+		if sess == nil {
+			continue
+		}
+		pid := 0
+		if sess.cmd != nil && sess.cmd.Process != nil {
+			pid = sess.cmd.Process.Pid
+		}
+		out = append(out, RuntimeTerminal{
+			ID:        sess.id,
+			Cwd:       sess.cwd,
+			Shell:     sess.shell,
+			PID:       pid,
+			StartedAt: sess.startedAt,
+			Closed:    sess.closed.Load(),
+		})
+	}
+	h.termMu.Unlock()
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].StartedAt != out[j].StartedAt {
+			return out[i].StartedAt < out[j].StartedAt
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
 }
 
 func (h *Host) closeAllTerms() {

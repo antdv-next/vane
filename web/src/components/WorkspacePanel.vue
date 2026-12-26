@@ -30,6 +30,7 @@ import {
   fileViewerMode,
   globalNotifCount,
   globalPendingCount,
+  globalRunningCount,
   openWorkspaceNotifications,
   revealWorkspaceFileInTree,
   store,
@@ -72,6 +73,7 @@ const TrajectoryPanel = defineSkeletonAsyncComponent(() => import("./TrajectoryP
 const WorkspaceChangesPane = defineSkeletonAsyncComponent(() => import("./WorkspaceChangesPane.vue"), "panel");
 const WorkspaceSearchPane = defineSkeletonAsyncComponent(() => import("./WorkspaceSearchPane.vue"), "panel");
 const NotificationPanel = defineSkeletonAsyncComponent(() => import("./NotificationPanel.vue"), "panel");
+const OverviewPanel = defineSkeletonAsyncComponent(() => import("./OverviewPanel.vue"), "panel");
 const BtwPanel = defineSkeletonAsyncComponent(() => import("./BtwPanel.vue"), "panel");
 
 const DirectoryTree = Tree.DirectoryTree;
@@ -128,6 +130,7 @@ const hasFilesTab = computed(() => workspaceTabs.tabs.some((t) => t.kind === "fi
 const hasSearchTab = computed(() => workspaceTabs.tabs.some((t) => t.kind === "search"));
 const hasChangesTab = computed(() => workspaceTabs.tabs.some((t) => t.kind === "changes"));
 const hasNotificationsTab = computed(() => workspaceTabs.tabs.some((t) => t.kind === "notifications"));
+const hasOverviewTab = computed(() => workspaceTabs.tabs.some((t) => t.kind === "overview"));
 const hasBtwTab = computed(() => workspaceTabs.tabs.some((t) => t.kind === "btw"));
 const hasTrajectoryTab = computed(
   () => store.navMode === "chat" && workspaceTabs.tabs.some((t) => t.kind === "trajectory"),
@@ -226,6 +229,8 @@ function panelTabLabel(tab: WorkspacePanelTab): string {
   switch (tab.kind) {
     case "new":
       return "新标签页";
+    case "overview":
+      return "运行总览";
     case "files":
       return "文件";
     case "search":
@@ -258,6 +263,11 @@ function panelTabTitleAttr(tab: WorkspacePanelTab): string {
       : globalNotifCount.value > 0
         ? `通知中心 · ${globalNotifCount.value} 条未读`
         : "通知中心";
+  }
+  if (tab.kind === "overview") {
+    return globalRunningCount.value > 0
+      ? `运行总览 · ${globalRunningCount.value} 个运行中`
+      : "运行总览 · Agent / 子 Agent / 进程";
   }
   if (tab.kind === "btw") {
     return "旁聊 · 临时问答，不写入对话";
@@ -1314,6 +1324,14 @@ async function refreshFiles() {
                 <Icon icon="lucide:square-terminal" :width="13.5" :height="13.5" class="flex-none opacity-80" />
               </template>
               <Icon
+                v-else-if="tab.kind === 'overview'"
+                icon="lucide:activity"
+                :width="13.5"
+                :height="13.5"
+                class="flex-none opacity-85"
+                :class="globalRunningCount > 0 ? 'text-ok' : ''"
+              />
+              <Icon
                 v-else-if="tab.kind === 'files'"
                 icon="lucide:folder"
                 :width="13.5"
@@ -1388,6 +1406,12 @@ async function refreshFiles() {
                 :class="globalPendingCount > 0 ? 'bg-warn-soft text-warn' : 'bg-hover text-ink-3'"
               >
                 {{ globalNotifCount > 99 ? "99+" : globalNotifCount }}
+              </span>
+              <span
+                v-else-if="tab.kind === 'overview' && globalRunningCount > 0"
+                class="flex-none min-w-[16px] h-[16px] px-1 rounded-full inline-flex items-center justify-center text-[9.5px] font-mono leading-none bg-ok-soft text-ok"
+              >
+                {{ globalRunningCount > 99 ? "99+" : globalRunningCount }}
               </span>
               <!-- Close Button -->
               <button
@@ -1663,6 +1687,11 @@ async function refreshFiles() {
           <NotificationPanel />
         </div>
 
+        <!-- Overview Tab (live agents, subagents, managed processes, terminals) -->
+        <div v-if="hasOverviewTab" v-show="activeTab?.kind === 'overview'" class="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <OverviewPanel :open="props.open && activeTab?.kind === 'overview'" />
+        </div>
+
         <!-- Btw Tab (ephemeral in-memory side chat for the active conversation) -->
         <div v-if="hasBtwTab" v-show="activeTab?.kind === 'btw'" class="flex-1 min-h-0 flex flex-col overflow-hidden">
           <BtwPanel />
@@ -1678,7 +1707,7 @@ async function refreshFiles() {
           <SingleTerminalPane
             :cwd="t.termCwd ?? props.cwd"
             :visible="props.open && activeTab?.id === t.id"
-            @ready="(info) => updateTerminalTabMeta(t.id, { title: info.title, cwd: info.cwd, shell: info.shell, exited: false })"
+            @ready="(info) => updateTerminalTabMeta(t.id, { termId: info.id, title: info.title, cwd: info.cwd, shell: info.shell, exited: false })"
             @exit="() => updateTerminalTabMeta(t.id, { exited: true })"
           />
         </div>

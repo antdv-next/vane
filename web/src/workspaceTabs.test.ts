@@ -3,6 +3,7 @@ import {
   closeAllPanelTabs,
   closePanelTab,
   ensureVisibleTabForMode,
+  focusTerminalTabByTermId,
   getActivePanelTab,
   getVisiblePanelTabs,
   openNewTab,
@@ -68,6 +69,30 @@ describe("workspaceTabs", () => {
     for (const mode of ["chat", "bot", "space"] as const) {
       expect(getVisiblePanelTabs(mode).map((t) => t.kind)).toContain("notifications");
     }
+  });
+
+  it("keeps overview as a reusable singleton module visible in every nav mode", () => {
+    const blankId = workspaceTabs.activeId;
+    const ov = openSingletonTab("overview", blankId);
+    expect(workspaceTabs.tabs.map((t) => t.kind)).toEqual(["overview"]);
+    expect(workspaceTabs.activeId).toBe(ov.id);
+    expect(openSingletonTab("overview").id).toBe(ov.id);
+
+    for (const mode of ["chat", "bot", "space"] as const) {
+      expect(getVisiblePanelTabs(mode).map((t) => t.kind)).toContain("overview");
+    }
+  });
+
+  it("focuses terminal tabs by host termId", () => {
+    const t1 = openTerminalTab("/repo/a", workspaceTabs.activeId);
+    updateTerminalTabMeta(t1.id, { termId: "term-a" });
+    const t2 = openTerminalTab("/repo/b");
+    updateTerminalTabMeta(t2.id, { termId: "term-b" });
+    expect(workspaceTabs.activeId).toBe(t2.id);
+
+    expect(focusTerminalTabByTermId("term-a")).toBe(true);
+    expect(workspaceTabs.activeId).toBe(t1.id);
+    expect(focusTerminalTabByTermId("term-missing")).toBe(false);
   });
 
   it("keeps btw as a chat-only singleton module", () => {

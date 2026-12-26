@@ -2533,6 +2533,69 @@ function syncSpacePendingPermissions(spaceId: string, sessionId: string, members
   store.pendingPermissions = [...next, ...rest];
 }
 
+/** Whether the right workspace panel is showing the overview module. */
+export const overviewOpen = computed(
+  () =>
+    store.workspaceOpen &&
+    workspaceTabs.tabs.some((t) => t.id === workspaceTabs.activeId && t.kind === "overview"),
+);
+
+/** Opens the right workspace panel directly on the overview module. */
+export function openWorkspaceOverview() {
+  store.workspaceOpen = true;
+  openSingletonTab("overview");
+}
+
+/** Toggles the runtime overview tab in the right workspace panel. */
+export function toggleOverviewPanel(open?: boolean) {
+  const next = open === undefined ? !overviewOpen.value : open;
+  if (next) {
+    openWorkspaceOverview();
+  } else if (overviewOpen.value) {
+    store.workspaceOpen = false;
+  }
+}
+
+/** Opens the right workspace panel directly on the trajectory module (chat mode). */
+export function openWorkspaceTrajectory() {
+  store.workspaceOpen = true;
+  openSingletonTab("trajectory");
+}
+
+/** Global count of currently running agents/workers/scheduled jobs across the workbench. */
+export const globalRunningCount = computed(() => {
+  let n = 0;
+  for (const m of Object.values(store.metas)) {
+    if (m.archived || m.ephemeral) continue;
+    const st = store.lives[m.id]?.status ?? m.status;
+    if (st === "running" || st === "connecting") n += 1;
+  }
+  const countedSpaces = new Set<string>();
+  for (const sp of Object.values(store.spaces)) {
+    if (sp.archived) continue;
+    let sessionBusy = 0;
+    for (const s of sp.sessions ?? []) {
+      if (s.archived) continue;
+      const members = store.spaceMembers[s.id];
+      if (members && members.length > 0) {
+        const busy = members.filter((m) => m.status === "running" || m.status === "connecting").length;
+        if (busy > 0) {
+          sessionBusy += busy;
+          countedSpaces.add(sp.id);
+        }
+      }
+    }
+    if (sessionBusy > 0) {
+      n += sessionBusy;
+    } else if (!countedSpaces.has(sp.id)) {
+      const fallbackRunning = sp.runningBotIds?.length ?? 0;
+      if (fallbackRunning > 0) n += fallbackRunning;
+      else if (sp.status === "running" || sp.status === "connecting") n += 1;
+    }
+  }
+  return n;
+});
+
 /** Whether the right workspace panel is showing the notifications module. */
 export const notificationsOpen = computed(
   () =>

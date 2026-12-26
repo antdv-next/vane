@@ -63,6 +63,7 @@ import ProjectDialog from "./ProjectDialog.vue";
 import ForkDivider from "./ForkDivider.vue";
 import ProviderIcon from "./ProviderIcon.vue";
 import TurnView from "./TurnView.vue";
+import OverviewActivityPill from "./OverviewActivityPill.vue";
 import WindowControls from "./WindowControls.vue";
 
 const meta = computed(() => activeMeta.value!);
@@ -863,6 +864,7 @@ async function changeDir(path: string) {
               <PushpinOutlined v-else />
             </button>
           </Tooltip>
+          <OverviewActivityPill />
           <Tooltip :title="`工作区面板 (${isMac ? '⌘' : 'Ctrl'} J)`" :mouse-enter-delay="0.4">
             <button
               class="icon-btn text-[14px]"

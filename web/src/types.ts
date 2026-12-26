@@ -1325,3 +1325,73 @@ export interface AgentUpdateReport {
   summary: AgentUpdateSummary;
   warnings?: string[];
 }
+
+export interface RuntimeAdapter {
+  key: string;
+  agentId: string;
+  agentName: string;
+  cwd?: string;
+  command?: string;
+  pid?: number;
+  startedAt?: number;
+  users: number;
+  idle: boolean;
+  sessionKeys: string[];
+  cpuPercent?: number;
+  memoryKb?: number;
+  elapsedSec?: number;
+  ports?: number[];
+}
+
+export interface RuntimeTerminal {
+  id: string;
+  cwd: string;
+  shell: string;
+  pid?: number;
+  startedAt?: number;
+  closed: boolean;
+}
+
+export interface RuntimeProcess {
+  pid: number;
+  ppid: number;
+  ownerKind: "adapter" | "terminal" | "sidecar" | string;
+  ownerId: string;
+  sessionKey?: string;
+  name: string;
+  command: string;
+  cpuPercent?: number;
+  memoryKb?: number;
+  elapsedSec?: number;
+  ports?: number[];
+  internal?: boolean;
+}
+
+export interface RuntimeBtwThread {
+  id: string;
+  parentId: string;
+  status: Status;
+  agentId?: string;
+}
+
+export interface RuntimeJobSummary {
+  jobId: string;
+  name: string;
+  botId: string;
+  conversationId?: string;
+  startedAt?: number;
+}
+
+export interface RuntimeOverview {
+  capturedAt: number;
+  sidecarPid?: number;
+  sidecarAlive: boolean;
+  sidecarMemoryKb?: number;
+  sidecarCpuPercent?: number;
+  adapters: RuntimeAdapter[];
+  terminals: RuntimeTerminal[];
+  processes: RuntimeProcess[];
+  btwThreads?: RuntimeBtwThread[];
+  activeInstalls?: string[];
+  activeJobs?: RuntimeJobSummary[];
+}

@@ -17,7 +17,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  ready: [info: { title: string; cwd: string; shell?: string }];
+  ready: [info: { id: string; title: string; cwd: string; shell?: string }];
   exit: [exitCode: number];
 }>();
 
@@ -354,7 +354,7 @@ async function startTerminal() {
     activeCwd.value = dir;
     shellName.value = info.shell || "";
     const title = folderLabelFor(dir, info.shell || "终端");
-    emit("ready", { title, cwd: dir, shell: info.shell });
+    emit("ready", { id: info.id, title, cwd: dir, shell: info.shell });
     await nextTick();
     mountXterm();
     requestAnimationFrame(() => {

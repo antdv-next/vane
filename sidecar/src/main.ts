@@ -491,6 +491,10 @@ function steerExtensionMethod(caps: AgentCapabilities | undefined): string | nul
 
 interface AdapterEntry {
   key: string;
+  agentId: string;
+  cwd: string;
+  command: string;
+  startedAt: number;
   adapter: AcpAgentAdapter;
   caps: AgentCapabilities;
   users: number;
@@ -498,6 +502,7 @@ interface AdapterEntry {
   baseKey: string;
 }
 
+const sidecarStartedAt = Date.now();
 const adapters = new Map<string, AdapterEntry>();
 const lives = new Map<string, Live>();
 // Unique tokens invalidate in-flight opens even before a live session exists.
@@ -1463,7 +1468,18 @@ async function adapterFor(
     // A superseded connect must not replace the new open's cached process.
     // The catch below also disposes this not-yet-counted adapter.
     checkCurrent();
-    const entry = { key, adapter, caps, users: 1, stderrTail, baseKey };
+    const entry: AdapterEntry = {
+      key,
+      agentId: agent.id,
+      cwd,
+      command: resolved.command,
+      startedAt: Date.now(),
+      adapter,
+      caps,
+      users: 1,
+      stderrTail,
+      baseKey,
+    };
     adapters.set(key, entry);
     return entry;
   } catch (error) {
@@ -2561,6 +2577,51 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
     await live.session.dispose().catch(() => {});
     await release(live.agentEntry, forced);
     return { ok: true };
+  },
+
+  async runtime_status() {
+    const sessionsByAdapter = new Map<string, string[]>();
+    for (const [sessionKey, live] of lives) {
+      const list = sessionsByAdapter.get(live.agentKey);
+      if (list) list.push(sessionKey);
+      else sessionsByAdapter.set(live.agentKey, [sessionKey]);
+    }
+    const adapterList = [...adapters.values()].map((entry) => {
+      const pid = entry.adapter.pid ?? entry.adapter.rawConnection?.pid ?? 0;
+      const sessionKeys = sessionsByAdapter.get(entry.key) ?? [];
+      sessionKeys.sort();
+      return {
+        key: entry.key,
+        agentId: entry.agentId,
+        cwd: entry.cwd,
+        command: entry.command,
+        pid,
+        startedAt: entry.startedAt,
+        users: entry.users,
+        idle: entry.users <= 0 && sessionKeys.length === 0,
+        sessionKeys,
+      };
+    });
+    adapterList.sort((a, b) => a.startedAt - b.startedAt);
+    return {
+      pid: process.pid,
+      startedAt: sidecarStartedAt,
+      adapters: adapterList,
+    };
+  },
+
+  async reclaim_adapter(params) {
+    const key = String(params?.key ?? "");
+    if (!key) throw new AdapterError("unknown", "reclaim_adapter 需要 key");
+    const entry = adapters.get(key);
+    if (!entry) return { ok: true, reclaimed: false };
+    if (entry.users > 0) {
+      throw new AdapterError("busy", "该 Agent 进程仍有活跃会话，无法回收");
+    }
+    adapters.delete(key);
+    agentTurnTails.delete(key);
+    await entry.adapter.dispose().catch(() => {});
+    return { ok: true, reclaimed: true };
   },
 
   async shutdown() {

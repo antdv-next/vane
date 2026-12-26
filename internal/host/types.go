@@ -1086,3 +1086,82 @@ type WorktreeStatus struct {
 
 // Block is one piece of a user's message (ACP ContentBlock).
 type Block = map[string]any
+
+// RuntimeOverview is an on-demand snapshot of managed runtime entities
+// (sidecar, ACP agent adapters, built-in terminals, managed child processes,
+// active installs, and running scheduled jobs) displayed in the Overview panel.
+type RuntimeOverview struct {
+	CapturedAt     int64               `json:"capturedAt"`
+	SidecarPID     int                 `json:"sidecarPid,omitempty"`
+	SidecarAlive   bool                `json:"sidecarAlive"`
+	SidecarMemory  int64               `json:"sidecarMemoryKb,omitempty"`
+	SidecarCPU     float64             `json:"sidecarCpuPercent,omitempty"`
+	Adapters       []RuntimeAdapter    `json:"adapters"`
+	Terminals      []RuntimeTerminal   `json:"terminals"`
+	Processes      []RuntimeProcess    `json:"processes"`
+	BtwThreads     []RuntimeBtwThread  `json:"btwThreads,omitempty"`
+	ActiveInstalls []string            `json:"activeInstalls,omitempty"`
+	ActiveJobs     []RuntimeJobSummary `json:"activeJobs,omitempty"`
+}
+
+// RuntimeAdapter describes one live ACP agent adapter process cached by sidecar.
+type RuntimeAdapter struct {
+	Key         string   `json:"key"`
+	AgentID     string   `json:"agentId"`
+	AgentName   string   `json:"agentName"`
+	Cwd         string   `json:"cwd,omitempty"`
+	Command     string   `json:"command,omitempty"`
+	PID         int      `json:"pid,omitempty"`
+	StartedAt   int64    `json:"startedAt,omitempty"`
+	Users       int      `json:"users"`
+	Idle        bool     `json:"idle"`
+	SessionKeys []string `json:"sessionKeys"`
+	CPUPercent  float64  `json:"cpuPercent,omitempty"`
+	MemoryKB    int64    `json:"memoryKb,omitempty"`
+	ElapsedSec  int64    `json:"elapsedSec,omitempty"`
+	Ports       []int    `json:"ports,omitempty"`
+}
+
+// RuntimeTerminal describes one live built-in PTY terminal owned by Host.
+type RuntimeTerminal struct {
+	ID        string `json:"id"`
+	Cwd       string `json:"cwd"`
+	Shell     string `json:"shell"`
+	PID       int    `json:"pid,omitempty"`
+	StartedAt int64  `json:"startedAt,omitempty"`
+	Closed    bool   `json:"closed"`
+}
+
+// RuntimeProcess describes one OS child process discovered under the host's
+// managed roots (sidecar / ACP agent adapters / built-in terminals).
+type RuntimeProcess struct {
+	PID        int     `json:"pid"`
+	PPID       int     `json:"ppid"`
+	OwnerKind  string  `json:"ownerKind"`            // "adapter" | "terminal" | "sidecar"
+	OwnerID    string  `json:"ownerId"`              // adapter key, terminal id, or "sidecar"
+	SessionKey string  `json:"sessionKey,omitempty"` // uniquely attributed session key when available
+	Name       string  `json:"name"`
+	Command    string  `json:"command"`
+	CPUPercent float64 `json:"cpuPercent,omitempty"`
+	MemoryKB   int64   `json:"memoryKb,omitempty"`
+	ElapsedSec int64   `json:"elapsedSec,omitempty"`
+	Ports      []int   `json:"ports,omitempty"`
+	Internal   bool    `json:"internal,omitempty"` // internal helper such as space MCP bridge
+}
+
+// RuntimeBtwThread links an ephemeral in-memory btw (旁聊) thread to its parent conversation.
+type RuntimeBtwThread struct {
+	ID       string `json:"id"`
+	ParentID string `json:"parentId"`
+	Status   string `json:"status"`
+	AgentID  string `json:"agentId,omitempty"`
+}
+
+// RuntimeJobSummary describes an actively running scheduled job.
+type RuntimeJobSummary struct {
+	JobID          string `json:"jobId"`
+	Name           string `json:"name"`
+	BotID          string `json:"botId"`
+	ConversationID string `json:"conversationId,omitempty"`
+	StartedAt      int64  `json:"startedAt,omitempty"`
+}
