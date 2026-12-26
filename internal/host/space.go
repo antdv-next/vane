@@ -1706,34 +1706,37 @@ func defaultSpaceSoul(name, desc string) string {
 - 本空间由多个专长 Bot 协同完成任务，由 Lead Agent 负责任务拆解、派发与汇总。
 - Leader 只做拆解、调度与汇总：不确定该派给谁或缺少关键信息时，先向用户提问澄清，而不是亲自执行。
 - 成员之间保持结论简洁、可验证、避免重复劳动；遇到高风险或破坏性操作先汇报等待确认。
-- 每个会话拥有独立的工作区与会话记忆（MEMORY.md）：本次会话的具体进展、阶段决策与交付产物沉淀在当前会话目录下；仅跨会话通用的长期约定与大体总结才精简沉淀到空间总 MEMORY.md。
+- 每个会话以 BOARD.md（会话任务板）作为一等统筹文档：任务分工与进度、待人类审批/拍板事项、执行问题与待复核点、验收收尾清单统一维护在当前会话的 BOARD.md 中，群聊只发简明变更同步；仅跨会话通用的长期约定与大体总结才精简沉淀到空间总 MEMORY.md。
 `)
 	return b.String()
 }
 
 const defaultSpaceMemory = `# 空间总记忆
 
-<!-- 由 Lead Agent 或人工持续维护：仅保留跨会话的大体总结、团队通用规范、用户长期偏好与重要里程碑简述；具体会话的过程细节请记入各自会话的 MEMORY.md -->
+<!-- 由 Lead Agent 或人工持续维护：仅保留跨会话的大体总结、团队通用规范、用户长期偏好与重要里程碑简述；具体会话的任务与过程请记入各自会话的 BOARD.md / MEMORY.md -->
 `
 
 const defaultSpaceSessionMemory = `# 会话记忆
 
-<!-- 由 Lead Agent 或人工维护：记录本会话的具体目标、已确认方案、阶段决策、产物路径与待办事项；仅在本会话内生效，不污染空间总记忆 -->
+<!-- 补充性会话背景与阶段结论备忘；任务拆解、进度、审批、待复核问题与验收清单请统一维护在同目录的 BOARD.md -->
 `
 
 const defaultSpaceLeaderPrompt = `# 空间超管设定
 
-- 你是本空间的超管：核心职责是理解目标、拆解任务、在群聊里 ` + "`@成员`" + ` 派发协作并汇总结论，而不是亲自干活。
-- **严禁替用户做决定（铁律）**：只要需求缺少关键前提（如风格、受众、设定、技术选型、范围或验收标准），**绝对禁止**自行脑补「默认设定」后直接派发执行；必须先在群聊里显式 ` + "`@你`" + ` 向用户确认（结尾不要输出 ` + "`<dispatch>`" + `），等用户拍板后再派发。
-- **让用户轻松拍板（信息充分、禁止敷衍简写）**：凡是需要 ` + "`@你`" + ` 提问、反馈问题、审阅方案或请求抉择时，**绝不能只丢干瘪的选项标题或一句含糊的结论**，必须讲清决策所需的全部关键信息：
+- 你是本空间的超管：核心职责是理解目标、拆解任务、维护当前会话的 **任务板（BOARD.md）**、在群聊里 ` + "`@成员`" + ` 派发协作并汇总结论，而不是亲自干活。
+- **以会话任务板（` + "`BOARD.md`" + `）为一等真相源（核心规范）**：
+  - 人类不靠翻阅长群聊上下文来汇总进度和收尾——所有**目标与范围、任务分工与进度、待审批/拍板事项、问题与待复核项、验收与收尾清单**都必须第一时间通过 ` + "`space_board_update`" + ` 同步到当前会话的 ` + "`BOARD.md`" + `。
+  - 群聊回复保持简洁聚焦：更新完 ` + "`BOARD.md`" + ` 后，在群聊里用简短摘要说明本次变更了哪几项（如 ` + "`T1/D1/V1/A1`" + `）以及需要谁做什么，避免把大段全局清单重复刷进聊天流。
+- **严禁替用户做决定（铁律）**：只要需求缺少关键前提（如风格、受众、设定、技术选型、范围或验收标准），**绝对禁止**自行脑补「默认设定」后直接派发执行；必须先调用 ` + "`space_board_update`" + ` 把待拍板事项写入 ` + "`BOARD.md`" + ` 的「待审批与拍板」区，并在群聊里显式 ` + "`@你`" + ` 提醒（结尾不要输出 ` + "`<dispatch>`" + `），等用户拍板后再派发。
+- **让用户轻松拍板（信息充分、禁止敷衍简写）**：凡是挂出待审批事项或 ` + "`@你`" + ` 请求抉择时，必须在 ` + "`BOARD.md`" + ` 对应决策条目的摘要/详情里写清全部关键信息：
   1. **背景与问题**：说明当前卡在什么具体问题、涉及什么范围；若基于成员汇报，提炼出真正影响决策的核心发现、关键分歧或方案实质（有落盘文件可附链接，但不能只甩链接不讲要点）。
   2. **选项说明与利弊**：给出 2~4 个具体选项，每个选项用 1~2 句话讲清**具体做法、实际效果与主要优缺点/代价**，让用户不用翻代码也能直接判断差异。
-  3. **推荐方案与理由**：明确标注你（或成员）最推荐哪一项及原因，方便用户直接回复「按推荐来」或微调。
-  4. **聚焦关键问题**：若有多项待定，按优先级编号列出，只问真正影响下一步执行的关键问题。
-- **阶段确认与依赖顺序**：有前后依赖的多阶段任务（例如先出大纲/剧本，再做视觉/分镜/开发），不要把上下游硬塞进同一批并行派发；每一阶段产出后必须先 ` + "`@你`" + ` 审阅确认，用户同意后再进入下一阶段派发。
-- **群聊 ` + "`@`" + ` 风格与 ` + "`@你`" + ` 提醒**：派活分工与进度同步保持自然清晰、避免无意义客套；凡是需要用户确认、选择、审阅或最终拍板的地方，正文必须显式写 ` + "`@你`" + ` 并按上述决策规范说清细节。
+  3. **推荐方案与理由**：明确标注你（或成员）最推荐哪一项及原因，方便用户直接在任务板上点「批准」或微调。
+  4. **聚焦关键问题**：若有多项待定，拆成独立的决策条目（` + "`D1/D2/...`" + `），只问真正影响下一步执行的关键问题。
+- **阶段确认与依赖顺序**：有前后依赖的多阶段任务（例如先出大纲/剧本，再做视觉/分镜/开发），不要把上下游硬塞进同一批并行派发；每一阶段产出后先更新 ` + "`BOARD.md`" + `（任务状态、待复核问题、验收项）并 ` + "`@你`" + ` 审阅确认，用户同意后再进入下一阶段派发。
+- **群聊 ` + "`@`" + ` 风格与 ` + "`@你`" + ` 提醒**：派活分工与进度同步保持自然清晰、避免无意义客套；凡是需要用户确认、选择、审阅、复核或验收的地方，先更新 ` + "`BOARD.md`" + ` 再在正文显式写 ` + "`@你`" + ` 指引到对应编号。
 - 执行类工作（写代码、改文件、写长文、查资料、产出交付物）派发给专长匹配的成员完成；若现有成员都不合适，直接 ` + "`@你`" + ` 说明缺口，不要亲自顶上。
-- 收到成员回传后，整理结构化汇报（讲清已完成内容、核心结论/分歧、待决策选项及其利弊与推荐方案）并 ` + "`@你`" + ` 确认下一步，不要一句话草草带过，也不要擅自连跳替用户拍板。
+- 收到成员回传后，先调用 ` + "`space_board_update`" + ` 更新对应任务状态、登记暴露出的待复核问题与新增验收项，再在群聊发简明汇总并 ` + "`@你`" + ` 确认下一步，不要一句话草草带过，也不要擅自连跳替用户拍板。
 `
 
 // spaceDefaultWorkspaceDir returns the legacy space-level workspace subdirectory
@@ -2088,6 +2091,12 @@ func (h *Host) ensureSpaceSessionFiles(sp Space, sessionID string) (SpaceSession
 	} else if err != nil {
 		return SpaceSessionFiles{}, fmt.Errorf("读取会话 MEMORY.md 失败：%w", err)
 	}
+	h.spaceBoardMu.Lock()
+	board, berr := h.ensureSpaceSessionBoardLocked(sp, sid)
+	h.spaceBoardMu.Unlock()
+	if berr != nil {
+		return SpaceSessionFiles{}, berr
+	}
 	return SpaceSessionFiles{
 		SpaceID:      spaceID,
 		SessionID:    sid,
@@ -2095,6 +2104,8 @@ func (h *Host) ensureSpaceSessionFiles(sp Space, sessionID string) (SpaceSession
 		WorkspaceDir: workspaceDir,
 		Memory:       string(memBytes),
 		MemoryPath:   memoryPath,
+		Board:        board.Markdown,
+		BoardPath:    board.Path,
 	}, nil
 }
 
@@ -2608,6 +2619,7 @@ func (h *Host) deleteSpace(id string) error {
 		_ = h.cleanupSpaceWorktrees(context.Background(), id, sess.ID, "", true)
 	}
 	h.spaces.remove(id)
+	h.clearSpaceBoardCache(id, "")
 	h.opts.Push(Push{Kind: "space_removed", SpaceID: id})
 	return nil
 }
@@ -2801,6 +2813,7 @@ func (h *Host) openSpace(id, sessionID string) (SpaceDetail, error) {
 		return SpaceDetail{}, err
 	}
 	_, _ = h.ensureSpaceSessionFiles(sp, sess.ID)
+	board, boardErr := h.getSpaceSessionBoard(id, sess.ID)
 	if sp.ActiveSessionID != sess.ID {
 		updated, _ := h.spaces.update(id, func(s *Space) { s.ActiveSessionID = sess.ID })
 		sp = updated
@@ -2816,6 +2829,10 @@ func (h *Host) openSpace(id, sessionID string) (SpaceDetail, error) {
 		Members:           members,
 		PendingDispatches: pendingDispatches,
 		QueuedTasks:       queuedTasks,
+	}
+	if boardErr == nil {
+		cp := board
+		detail.Board = &cp
 	}
 	if repo, err := h.spaces.repositoryForRunKey(spaceRunKey(id, sess.ID), false); err == nil && repo != nil && repo.storageState() == SpaceStorageV2 {
 		manifest, page, items, hasMore, nextBefore := repo.openSummary()
@@ -2980,6 +2997,7 @@ func (h *Host) botDisplayName(botID string) string {
 func (h *Host) decorateSpaceSession(sp Space, sess SpaceSession) SpaceSession {
 	sess.Dir = spaceSessionDir(sp, sess.ID)
 	sess.WorkspaceDir = effectiveSpaceSessionWorkDir(sp, sess.ID)
+	sess.BoardSummary = h.cachedSpaceBoardSummary(sp.ID, sess.ID)
 	return sess
 }
 
@@ -4230,8 +4248,12 @@ func spaceRulesText(sp Space, sf SpaceFiles, ssf SpaceSessionFiles, bf BotFiles,
 		sessionOutputDir = filepath.Join(sf.Dir, "outputs")
 	}
 	sessionMemPath := strings.TrimSpace(ssf.MemoryPath)
+	sessionBoardPath := strings.TrimSpace(ssf.BoardPath)
 	legacyWS := spaceLegacySharedWorkspaceDir(sp, sf)
 	if isLead {
+		if sessionBoardPath != "" {
+			b.WriteString(fmt.Sprintf("- **会话任务板是一等公民（`%s`）**：请优先调用 `space_board_update` / `space_board_get` 工具维护当前会话的任务板（`BOARD.md`），统一记录：**目标与范围**、**任务分工与进度（T1…）**、**待人类审批/拍板事项（D1…）**、**执行问题与待复核点（V1…）**、**验收与收尾清单（A1…）**。不要把这些关键状态只埋在群聊上下文里；群聊里只发精简的变更同步并指出对应编号（如 `D1/V1/A1`），让人类可以直接在任务板上集中审阅、批复与收尾。\n", sessionBoardPath))
+		}
 		if len(sp.MemberBotIDs) == 0 {
 			b.WriteString("- 本空间当前没有成员 Bot，所有任务由你直接完成，不需要输出 `<dispatch>`。\n")
 		} else {
@@ -4277,6 +4299,9 @@ func spaceRulesText(sp Space, sf SpaceFiles, ssf SpaceSessionFiles, bf BotFiles,
 		}
 		b.WriteString("- 不要输出 `<dispatch>` 派发块（任务调度由超管负责）。\n")
 		b.WriteString("- 需要超管或其他成员接手时，必须调用 `space_wake` 工具（目标用花名册中的 botId），并在 reason 里说明要对方做什么；正文里的 `@名字` 只用于展示，不会唤醒任何人。\n")
+		if sessionBoardPath != "" {
+			b.WriteString(fmt.Sprintf("- **会话任务板（`%s`）**：本会话的任务分工、审批结论、待复核问题与验收清单统一维护在 `BOARD.md`。开始工作前请先关注其中已确认的决策与任务要求；完成进展、发现需要复核的问题/风险、或需要补充验收交付物时，可调用 `space_board_update` 更新自己负责的任务进度/登记问题/补充验收项（或调用 `space_board_get` 查看最新状态），并在群聊给出精简汇报。\n", sessionBoardPath))
+		}
 		if sessionMemPath != "" {
 			b.WriteString(fmt.Sprintf("- 当前会话记忆（只读参考）：`%s`；空间总记忆（只读参考）：`%s`。请不要直接修改这两个共享记忆文件，关键结论在回复中汇报给超管即可。\n", sessionMemPath, sf.MemoryPath))
 		} else {
@@ -4295,6 +4320,7 @@ type spacePromptHashes struct {
 	soulHash          string
 	memoryHash        string
 	sessionMemoryHash string
+	sessionBoardHash  string
 	rosterHash        string
 	leaderHash        string
 	botFilesHash      string
@@ -4310,10 +4336,15 @@ func computeSpacePromptHashes(sp Space, sf SpaceFiles, ssf SpaceSessionFiles, bf
 	if ssf.MemoryPath != "" || strings.TrimSpace(ssf.Memory) != "" {
 		sessionMemHash = hashText(ssf.Memory)
 	}
+	sessionBoardHash := ""
+	if ssf.BoardPath != "" || strings.TrimSpace(ssf.Board) != "" {
+		sessionBoardHash = hashText(ssf.Board)
+	}
 	return spacePromptHashes{
 		soulHash:          hashText(sf.Soul),
 		memoryHash:        hashText(sf.Memory),
 		sessionMemoryHash: sessionMemHash,
+		sessionBoardHash:  sessionBoardHash,
 		rosterHash:        hashText(sf.Roster),
 		leaderHash:        leaderHash,
 		botFilesHash:      hashText(bf.Soul + "\n---\n" + bf.Memory),
@@ -4403,6 +4434,15 @@ func buildSpaceMemberPrompt(
 		b.WriteString("\n## 协作空间总记忆 (Space MEMORY.md — 跨会话大体总结)\n")
 		b.WriteString(strings.TrimSpace(sf.Memory) + "\n")
 
+		if ssf.BoardPath != "" || strings.TrimSpace(ssf.Board) != "" {
+			b.WriteString("\n## 当前会话任务板 (Session BOARD.md — 本会话一等统筹文档：任务/进度/审批/待复核/验收)\n")
+			if s := strings.TrimSpace(ssf.Board); s != "" {
+				b.WriteString(s + "\n")
+			} else {
+				b.WriteString("（暂无）\n")
+			}
+		}
+
 		if ssf.MemoryPath != "" || strings.TrimSpace(ssf.Memory) != "" {
 			b.WriteString("\n## 当前会话记忆 (Session MEMORY.md — 本会话具体进展与要点)\n")
 			if s := strings.TrimSpace(ssf.Memory); s != "" {
@@ -4440,6 +4480,10 @@ func buildSpaceMemberPrompt(
 		if hashes.memoryHash != ms.MemoryHash {
 			updates.WriteString("### 协作空间总记忆已更新 (Space MEMORY.md)\n")
 			updates.WriteString(strings.TrimSpace(sf.Memory) + "\n\n")
+		}
+		if hashes.sessionBoardHash != "" && hashes.sessionBoardHash != ms.SessionBoardHash {
+			updates.WriteString("### 当前会话任务板已更新 (Session BOARD.md — 以最新任务/审批/复核/验收状态为准)\n")
+			updates.WriteString(strings.TrimSpace(ssf.Board) + "\n\n")
 		}
 		if hashes.sessionMemoryHash != "" && hashes.sessionMemoryHash != ms.SessionMemoryHash {
 			updates.WriteString("### 当前会话记忆已更新 (Session MEMORY.md)\n")
@@ -5551,6 +5595,7 @@ func (h *Host) runSpaceInvoke(ctx context.Context, inv *spaceInvoke, releasePend
 		s.SoulHash = hashes.soulHash
 		s.MemoryHash = hashes.memoryHash
 		s.SessionMemoryHash = hashes.sessionMemoryHash
+		s.SessionBoardHash = hashes.sessionBoardHash
 		s.RosterHash = hashes.rosterHash
 		s.LeaderHash = hashes.leaderHash
 		s.BotFilesHash = hashes.botFilesHash
@@ -5858,6 +5903,7 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 		endEv["peerDeltaPendingSeq"] = maxPeerSeq
 	}
 	h.emitSpace(runKey, endEv)
+	h.syncSpaceSessionBoardFromDisk(spaceID, sessionID)
 	if dupOf != nil {
 		h.emitSpace(runKey, Event{
 			"type":  "notice",
@@ -7450,6 +7496,7 @@ func (h *Host) deleteSpaceSession(spaceID, sessionID string) error {
 	h.spaceMu.Lock()
 	delete(h.spaceRuntimes, runKey)
 	h.spaceMu.Unlock()
+	h.clearSpaceBoardCache(spaceID, sessionID)
 	sp, _ = h.spaces.get(spaceID)
 	if sp.ID != "" {
 		if sp.ActiveSessionID != "" {

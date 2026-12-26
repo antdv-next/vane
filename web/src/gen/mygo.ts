@@ -451,7 +451,7 @@ export interface PendingPermission {
 
 /** Push is what the host tells the pages, as the "push" event. */
 export interface Push {
-  /** events | live | meta | removed | focus | settings | agent_update | term_out | term_exit | space_events | space_meta | space_live | space_done | space_session_removed | space_removed | editor_open | editor_sync | remote_status | schedule_update | transfer */
+  /** events | live | meta | removed | focus | settings | agent_update | term_out | term_exit | space_events | space_meta | space_live | space_done | space_board | space_session_removed | space_removed | editor_open | editor_sync | remote_status | schedule_update | transfer */
   kind: string;
   seq?: number;
   pushEpoch?: string;
@@ -468,6 +468,7 @@ export interface Push {
   spacePendingDispatches?: SpacePendingDispatch[];
   spaceQueuedTasks?: SpaceQueuedTask[];
   spaceDone?: SpaceSessionDone;
+  spaceBoard?: SpaceSessionBoard;
   settings?: Settings;
   agentUpdate?: AgentUpdateProgress;
   termOut?: TermOut;
@@ -757,6 +758,124 @@ export interface SpaceArtifactRef {
   preview?: string;
 }
 
+/** SpaceBoardAcceptance is one closing/acceptance checklist item. */
+export interface SpaceBoardAcceptance {
+  id: string;
+  title: string;
+  checked: boolean;
+  note?: string;
+  detail?: string;
+}
+
+/** SpaceBoardAcceptancePatch upserts or removes one acceptance checklist item on BOARD.md. */
+export interface SpaceBoardAcceptancePatch {
+  id?: string;
+  title?: string;
+  checked?: boolean;
+  note?: string;
+  detail?: string;
+  remove?: boolean;
+}
+
+/** SpaceBoardData is the structured view parsed from a session's canonical BOARD.md. */
+export interface SpaceBoardData {
+  title?: string;
+  goal?: string;
+  tasks: SpaceBoardTask[];
+  decisions: SpaceBoardDecision[];
+  issues: SpaceBoardIssue[];
+  acceptance: SpaceBoardAcceptance[];
+  extra?: string;
+}
+
+/** SpaceBoardDecision is one approval or decision point waiting on or resolved by the human. */
+export interface SpaceBoardDecision {
+  id: string;
+  title: string;
+  /** pending | approved | rejected */
+  status: string;
+  summary?: string;
+  detail?: string;
+  resolution?: string;
+}
+
+/** SpaceBoardDecisionPatch upserts or removes one approval/decision item on BOARD.md. */
+export interface SpaceBoardDecisionPatch {
+  id?: string;
+  title?: string;
+  status?: string;
+  summary?: string;
+  detail?: string;
+  resolution?: string;
+  remove?: boolean;
+}
+
+/** SpaceBoardIssue is one problem, risk, or item needing re-verification. */
+export interface SpaceBoardIssue {
+  id: string;
+  title: string;
+  /** open | needs_verify | verified */
+  status: string;
+  owner?: string;
+  detail?: string;
+  verification?: string;
+}
+
+/** SpaceBoardIssuePatch upserts or removes one issue/verification item on BOARD.md. */
+export interface SpaceBoardIssuePatch {
+  id?: string;
+  title?: string;
+  owner?: string;
+  status?: string;
+  detail?: string;
+  verification?: string;
+  remove?: boolean;
+}
+
+/** SpaceBoardPatch applies atomic structured updates to a session's BOARD.md. */
+export interface SpaceBoardPatch {
+  goal?: string;
+  tasks?: SpaceBoardTaskPatch[];
+  decisions?: SpaceBoardDecisionPatch[];
+  issues?: SpaceBoardIssuePatch[];
+  acceptance?: SpaceBoardAcceptancePatch[];
+}
+
+/** SpaceBoardSummary aggregates live counters for a session's BOARD.md. */
+export interface SpaceBoardSummary {
+  totalTasks: number;
+  doneTasks: number;
+  inProgressTasks: number;
+  blockedTasks: number;
+  pendingDecisions: number;
+  openIssues: number;
+  totalAcceptance: number;
+  doneAcceptance: number;
+  needsHuman: number;
+}
+
+/** SpaceBoardTask is one tracked task item on a session's BOARD.md. */
+export interface SpaceBoardTask {
+  id: string;
+  title: string;
+  owner?: string;
+  /** todo | in_progress | blocked | review | done */
+  status: string;
+  note?: string;
+  detail?: string;
+}
+
+/** SpaceBoardTaskPatch upserts or removes one task on BOARD.md. */
+export interface SpaceBoardTaskPatch {
+  id?: string;
+  title?: string;
+  owner?: string;
+  status?: string;
+  note?: string;
+  detail?: string;
+  remove?: boolean;
+}
+
 /** SpaceDetail is a space with one session's paged transcript metadata and live member states. */
 export interface SpaceDetail {
   space: Space;
@@ -765,6 +884,7 @@ export interface SpaceDetail {
   members: SpaceMemberLive[];
   pendingDispatches?: SpacePendingDispatch[];
   queuedTasks?: SpaceQueuedTask[];
+  board?: SpaceSessionBoard;
   manifest?: SpaceSessionManifest;
   indexPage?: SpaceIndexPage;
   items?: SpaceIndexItem[];
@@ -1030,6 +1150,19 @@ export interface SpaceSession {
   /** Derived on-disk directories (not persisted in sessions.json): */
   dir?: string;
   workspaceDir?: string;
+  boardSummary?: SpaceBoardSummary;
+}
+
+/** SpaceSessionBoard represents the first-class session control document (BOARD.md). */
+export interface SpaceSessionBoard {
+  spaceId: string;
+  sessionId: string;
+  path: string;
+  markdown: string;
+  hash: string;
+  updatedAt: number;
+  data: SpaceBoardData;
+  summary: SpaceBoardSummary;
 }
 
 /** SpaceSessionDone reports that a space session has settled to idle after a run chain. */
@@ -1041,7 +1174,7 @@ export interface SpaceSessionDone {
   error?: string;
 }
 
-/** SpaceSessionFiles holds a single session's on-disk MEMORY.md and workspace paths. */
+/** SpaceSessionFiles holds a single session's on-disk BOARD.md, MEMORY.md and workspace paths. */
 export interface SpaceSessionFiles {
   spaceId: string;
   sessionId: string;
@@ -1049,6 +1182,8 @@ export interface SpaceSessionFiles {
   workspaceDir: string;
   memory: string;
   memoryPath: string;
+  board: string;
+  boardPath: string;
 }
 
 /** SpaceSessionManifest is the small, authoritative entry point for a v2 session. */
@@ -1617,7 +1752,9 @@ export const Host = {
   getSpaceFiles: bind<[string], SpaceFiles>("Host.GetSpaceFiles", (id: string) => [id]),
   getSpaceIndexPage: bind<[string, string, string], SpaceIndexPageResult>("Host.GetSpaceIndexPage", (id: string, sessionID: string, pageID: string) => [id, sessionID, pageID]),
   getSpaceIndexPageBySeq: bind<[string, string, number], SpaceIndexPageResult>("Host.GetSpaceIndexPageBySeq", (id: string, sessionID: string, beforeSeq: number) => [id, sessionID, beforeSeq]),
-  /** GetSpaceSessionFiles returns one session's on-disk MEMORY.md and workspace paths. */
+  /** GetSpaceSessionBoard returns one session's first-class BOARD.md document and parsed state. */
+  getSpaceSessionBoard: bind<[string, string], SpaceSessionBoard>("Host.GetSpaceSessionBoard", (id: string, sessionID: string) => [id, sessionID]),
+  /** GetSpaceSessionFiles returns one session's on-disk BOARD.md, MEMORY.md and workspace paths. */
   getSpaceSessionFiles: bind<[string, string], SpaceSessionFiles>("Host.GetSpaceSessionFiles", (id: string, sessionID: string) => [id, sessionID]),
   getSpaceShard: bind<[string, string, string], SpaceShard>("Host.GetSpaceShard", (id: string, sessionID: string, itemID: string) => [id, sessionID, itemID]),
   getSpaceToolDetail: bind<[string, string, string], SpaceToolDetail>("Host.GetSpaceToolDetail", (id: string, sessionID: string, toolCallID: string) => [id, sessionID, toolCallID]),
@@ -1702,6 +1839,8 @@ export const Host = {
    * (or most recent) session.
    */
   openSpace: bind<[string, string], SpaceDetail>("Host.OpenSpace", (id: string, sessionID: string) => [id, sessionID]),
+  /** PatchSpaceSessionBoard applies atomic structured updates (tasks, approvals, issues, acceptance) to BOARD.md. */
+  patchSpaceSessionBoard: bind<[string, string, SpaceBoardPatch], SpaceSessionBoard>("Host.PatchSpaceSessionBoard", (id: string, sessionID: string, patch: SpaceBoardPatch) => [id, sessionID, patch]),
   /** PickFolder shows the system's folder dialog; "" when canceled or unavailable. */
   pickFolder: bind<[], string>("Host.PickFolder", () => []),
   pickTransferFile: bind<[], TransferInspection>("Host.PickTransferFile", () => []),
@@ -1800,6 +1939,8 @@ export const Host = {
   saveSettings: bind<[Settings], Settings>("Host.SaveSettings", (s: Settings) => [s]),
   /** SaveSpaceFiles saves edits to a space's SOUL.md, MEMORY.md, and LEADER.md. */
   saveSpaceFiles: bind<[string, string, string, string], SpaceFiles>("Host.SaveSpaceFiles", (id: string, soul: string, memory: string, leader: string) => [id, soul, memory, leader]),
+  /** SaveSpaceSessionBoard saves raw Markdown edits to one session's BOARD.md. */
+  saveSpaceSessionBoard: bind<[string, string, string], SpaceSessionBoard>("Host.SaveSpaceSessionBoard", (id: string, sessionID: string, markdown: string) => [id, sessionID, markdown]),
   /** SaveSpaceSessionMemory saves edits to one session's on-disk MEMORY.md. */
   saveSpaceSessionMemory: bind<[string, string, string], SpaceSessionFiles>("Host.SaveSpaceSessionMemory", (id: string, sessionID: string, memory: string) => [id, sessionID, memory]),
   /**

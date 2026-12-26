@@ -231,7 +231,14 @@ function startSpaceMcpBridge(): Promise<void> {
       if (req.url === "/space-tool") {
         const tool = "tool" in raw && typeof raw.tool === "string" ? raw.tool : "";
         const args = "args" in raw && raw.args && typeof raw.args === "object" ? (raw.args as Record<string, unknown>) : {};
-        if (tool !== spaceWakeTool && tool !== spaceClaimTool && tool !== spaceReleaseTool && tool !== spaceClaimsTool) {
+        if (
+          tool !== spaceWakeTool &&
+          tool !== spaceClaimTool &&
+          tool !== spaceReleaseTool &&
+          tool !== spaceClaimsTool &&
+          tool !== spaceBoardGetTool &&
+          tool !== spaceBoardUpdateTool
+        ) {
           reply(400, { ok: false, error: `unsupported tool ${tool}` });
           return;
         }
@@ -294,6 +301,8 @@ const spaceWakeTool = "space_wake";
 const spaceClaimTool = "space_claim";
 const spaceReleaseTool = "space_release";
 const spaceClaimsTool = "space_claims";
+const spaceBoardGetTool = "space_board_get";
+const spaceBoardUpdateTool = "space_board_update";
 
 // ----------------------------------------------------------------- catalog
 
@@ -2748,7 +2757,105 @@ const spaceClaimsToolDef = {
   },
 };
 
-const spaceToolDefs = [spaceWakeToolDef, spaceClaimToolDef, spaceReleaseToolDef, spaceClaimsToolDef];
+const spaceBoardGetToolDef = {
+  name: spaceBoardGetTool,
+  description:
+    "读取当前协作会话的一等统筹文档 BOARD.md（目标、任务分工与进度、待审批事项、问题与待复核、验收收尾清单）及统计摘要。",
+  inputSchema: {
+    type: "object",
+    properties: {},
+    additionalProperties: false,
+  },
+};
+
+const spaceBoardUpdateToolDef = {
+  name: spaceBoardUpdateTool,
+  description:
+    "原子更新当前协作会话的一等统筹文档 BOARD.md。用于维护目标与范围、增改任务状态（todo/in_progress/blocked/review/done）、挂出或更新待人类审批事项（pending/approved/rejected）、登记执行问题与待复核项（open/needs_verify/verified）、管理验收与收尾清单。传入已有 id 即局部更新该项，省略 id 自动递增编号（T1/D1/V1/A1），remove=true 删除该项。",
+  inputSchema: {
+    type: "object",
+    properties: {
+      goal: { type: "string", description: "更新本会话的目标与范围说明（Markdown）" },
+      tasks: {
+        type: "array",
+        description: "新增、更新或删除任务项（T1…）",
+        items: {
+          type: "object",
+          properties: {
+            id: { type: "string", description: "已有任务编号（如 T1）；新建时可省略自动编号" },
+            title: { type: "string", description: "任务标题" },
+            owner: { type: "string", description: "负责人（成员名称；省略时默认为当前调用者）" },
+            status: { type: "string", enum: ["todo", "in_progress", "blocked", "review", "done"] },
+            note: { type: "string", description: "简短进展摘要或交付物链接" },
+            detail: { type: "string", description: "补充详情（支持多行 Markdown）" },
+            remove: { type: "boolean" },
+          },
+          additionalProperties: false,
+        },
+      },
+      decisions: {
+        type: "array",
+        description: "新增、更新或删除待人类审批/拍板事项（D1…）",
+        items: {
+          type: "object",
+          properties: {
+            id: { type: "string", description: "已有决策编号（如 D1）；新建时可省略自动编号" },
+            title: { type: "string", description: "待审批/拍板事项标题" },
+            status: { type: "string", enum: ["pending", "approved", "rejected"] },
+            summary: { type: "string", description: "一句话推荐方案或核心选项摘要" },
+            detail: { type: "string", description: "背景、各选项做法与利弊对比、推荐理由（多行 Markdown）" },
+            resolution: { type: "string", description: "最终审批结论" },
+            remove: { type: "boolean" },
+          },
+          additionalProperties: false,
+        },
+      },
+      issues: {
+        type: "array",
+        description: "新增、更新或删除执行中遇到的问题/风险/待复核点（V1…）",
+        items: {
+          type: "object",
+          properties: {
+            id: { type: "string", description: "已有问题编号（如 V1）；新建时可省略自动编号" },
+            title: { type: "string", description: "问题或待复核点标题" },
+            owner: { type: "string", description: "提出者或处理人" },
+            status: { type: "string", enum: ["open", "needs_verify", "verified"] },
+            detail: { type: "string", description: "复现路径、风险影响或待核验依据" },
+            verification: { type: "string", description: "复核结果或解决说明" },
+            remove: { type: "boolean" },
+          },
+          additionalProperties: false,
+        },
+      },
+      acceptance: {
+        type: "array",
+        description: "新增、更新或删除验收与收尾清单项（A1…）",
+        items: {
+          type: "object",
+          properties: {
+            id: { type: "string", description: "已有验收项编号（如 A1）；新建时可省略自动编号" },
+            title: { type: "string", description: "验收项描述" },
+            checked: { type: "boolean", description: "是否已通过验收" },
+            note: { type: "string", description: "交付物路径、测试命令或验收证据" },
+            detail: { type: "string", description: "补充验收细节" },
+            remove: { type: "boolean" },
+          },
+          additionalProperties: false,
+        },
+      },
+    },
+    additionalProperties: false,
+  },
+};
+
+const spaceToolDefs = [
+  spaceWakeToolDef,
+  spaceClaimToolDef,
+  spaceReleaseToolDef,
+  spaceClaimsToolDef,
+  spaceBoardGetToolDef,
+  spaceBoardUpdateToolDef,
+];
 
 /**
  * Minimal MCP stdio server (`sidecar.mjs --space-mcp`). It is spawned by the
@@ -2785,7 +2892,13 @@ function runSpaceMcp(): void {
         return;
       }
       payload = { key, to, reason };
-    } else if (toolName === spaceClaimTool || toolName === spaceReleaseTool || toolName === spaceClaimsTool) {
+    } else if (
+      toolName === spaceClaimTool ||
+      toolName === spaceReleaseTool ||
+      toolName === spaceClaimsTool ||
+      toolName === spaceBoardGetTool ||
+      toolName === spaceBoardUpdateTool
+    ) {
       endpoint = url.replace(/\/space-wake$/, "/space-tool");
       payload = { key, tool: toolName, args };
     } else {

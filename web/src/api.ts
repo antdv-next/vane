@@ -39,12 +39,14 @@ import type {
   SkillInfo,
   Space,
   SpaceArtifact,
+  SpaceBoardPatch,
   SpaceDetail,
   SpaceIndexPage,
   SpaceIndexPageResult,
   SpaceResourceClaim,
   SpaceResumeResult,
   SpaceSession,
+  SpaceSessionBoard,
   SpaceSessionFiles,
   SpaceShard,
   SpaceToolDetail,
@@ -236,6 +238,12 @@ export const api = {
     call<SpaceSessionFiles>("GetSpaceSessionFiles", id, sessionId),
   saveSpaceSessionMemory: (id: string, sessionId: string, memory: string) =>
     call<SpaceSessionFiles>("SaveSpaceSessionMemory", id, sessionId, memory),
+  getSpaceSessionBoard: (id: string, sessionId: string) =>
+    call<SpaceSessionBoard>("GetSpaceSessionBoard", id, sessionId),
+  saveSpaceSessionBoard: (id: string, sessionId: string, markdown: string) =>
+    call<SpaceSessionBoard>("SaveSpaceSessionBoard", id, sessionId, markdown),
+  patchSpaceSessionBoard: (id: string, sessionId: string, patch: SpaceBoardPatch) =>
+    call<SpaceSessionBoard>("PatchSpaceSessionBoard", id, sessionId, patch),
   pinSpace: (id: string, pinned: boolean) => call<Space>("PinSpace", id, pinned),
   archiveSpace: (id: string, archived: boolean) => call<Space>("ArchiveSpace", id, archived),
   listDir: (path: string) => call<DirListing>("ListDir", path),

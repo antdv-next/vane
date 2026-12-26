@@ -1211,7 +1211,7 @@ func (a *API) SaveSpaceFiles(id, soul, memory, leader string) (SpaceFiles, error
 	return a.h.saveSpaceFiles(id, soul, memory, leader)
 }
 
-// GetSpaceSessionFiles returns one session's on-disk MEMORY.md and workspace paths.
+// GetSpaceSessionFiles returns one session's on-disk BOARD.md, MEMORY.md and workspace paths.
 func (a *API) GetSpaceSessionFiles(id, sessionID string) (SpaceSessionFiles, error) {
 	return a.h.getSpaceSessionFiles(id, sessionID)
 }
@@ -1219,6 +1219,21 @@ func (a *API) GetSpaceSessionFiles(id, sessionID string) (SpaceSessionFiles, err
 // SaveSpaceSessionMemory saves edits to one session's on-disk MEMORY.md.
 func (a *API) SaveSpaceSessionMemory(id, sessionID, memory string) (SpaceSessionFiles, error) {
 	return a.h.saveSpaceSessionMemory(id, sessionID, memory)
+}
+
+// GetSpaceSessionBoard returns one session's first-class BOARD.md document and parsed state.
+func (a *API) GetSpaceSessionBoard(id, sessionID string) (SpaceSessionBoard, error) {
+	return a.h.getSpaceSessionBoard(id, sessionID)
+}
+
+// SaveSpaceSessionBoard saves raw Markdown edits to one session's BOARD.md.
+func (a *API) SaveSpaceSessionBoard(id, sessionID, markdown string) (SpaceSessionBoard, error) {
+	return a.h.saveSpaceSessionBoard(id, sessionID, markdown)
+}
+
+// PatchSpaceSessionBoard applies atomic structured updates (tasks, approvals, issues, acceptance) to BOARD.md.
+func (a *API) PatchSpaceSessionBoard(id, sessionID string, patch SpaceBoardPatch) (SpaceSessionBoard, error) {
+	return a.h.patchSpaceSessionBoard(id, sessionID, patch, "你")
 }
 
 // PinSpace pins or unpins a space in the sidebar.

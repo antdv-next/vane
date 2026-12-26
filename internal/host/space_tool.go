@@ -10,10 +10,12 @@ import (
 // Space MCP tools exposed to agents through the sidecar; the host owns every
 // routing, claim, and coordination decision.
 const (
-	spaceWakeTool    = "space_wake"
-	spaceClaimTool   = "space_claim"
-	spaceReleaseTool = "space_release"
-	spaceClaimsTool  = "space_claims"
+	spaceWakeTool        = "space_wake"
+	spaceClaimTool       = "space_claim"
+	spaceReleaseTool     = "space_release"
+	spaceClaimsTool      = "space_claims"
+	spaceBoardGetTool    = "space_board_get"
+	spaceBoardUpdateTool = "space_board_update"
 )
 
 type spaceWakeRequest struct {
@@ -47,6 +49,19 @@ type spaceClaimsRequest struct {
 	Key string `json:"key"`
 }
 
+type spaceBoardGetRequest struct {
+	Key string `json:"key"`
+}
+
+type spaceBoardUpdateRequest struct {
+	Key        string                      `json:"key"`
+	Goal       *string                     `json:"goal,omitempty"`
+	Tasks      []SpaceBoardTaskPatch       `json:"tasks,omitempty"`
+	Decisions  []SpaceBoardDecisionPatch   `json:"decisions,omitempty"`
+	Issues     []SpaceBoardIssuePatch      `json:"issues,omitempty"`
+	Acceptance []SpaceBoardAcceptancePatch `json:"acceptance,omitempty"`
+}
+
 // onSidecarCall answers requests the sidecar makes back to the host.
 func (h *Host) onSidecarCall(method string, params json.RawMessage) (any, error) {
 	switch method {
@@ -74,8 +89,75 @@ func (h *Host) onSidecarCall(method string, params json.RawMessage) (any, error)
 			return nil, fmt.Errorf("space_claims 参数无效：%w", err)
 		}
 		return h.requestSpaceClaims(req), nil
+	case spaceBoardGetTool:
+		var req spaceBoardGetRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, fmt.Errorf("space_board_get 参数无效：%w", err)
+		}
+		return h.requestSpaceBoardGet(req), nil
+	case spaceBoardUpdateTool:
+		var req spaceBoardUpdateRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, fmt.Errorf("space_board_update 参数无效：%w", err)
+		}
+		return h.requestSpaceBoardUpdate(req), nil
 	default:
 		return nil, fmt.Errorf("未知的 sidecar 调用：%s", method)
+	}
+}
+
+func (h *Host) requestSpaceBoardGet(req spaceBoardGetRequest) map[string]any {
+	spaceID, sessionID, _, ok := parseSpaceSessionKey(req.Key)
+	if !ok {
+		return map[string]any{"ok": false, "error": "仅可在协作空间会话中调用 space_board_get"}
+	}
+	board, err := h.getSpaceSessionBoard(spaceID, sessionID)
+	if err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	return map[string]any{
+		"ok":       true,
+		"path":     board.Path,
+		"summary":  board.Summary,
+		"data":     board.Data,
+		"markdown": board.Markdown,
+	}
+}
+
+func (h *Host) requestSpaceBoardUpdate(req spaceBoardUpdateRequest) map[string]any {
+	spaceID, sessionID, callerID, ok := parseSpaceSessionKey(req.Key)
+	if !ok {
+		return map[string]any{"ok": false, "error": "仅可在协作空间会话中调用 space_board_update"}
+	}
+	sp, ok := h.spaces.get(spaceID)
+	if !ok {
+		return map[string]any{"ok": false, "error": "协作空间不存在"}
+	}
+	defaultOwner := h.botDisplayName(callerID)
+	if callerID == spaceLeaderBotID {
+		defaultOwner = h.spaceLeaderDisplayName(sp)
+	}
+	patch := SpaceBoardPatch{
+		Goal:       req.Goal,
+		Tasks:      req.Tasks,
+		Decisions:  req.Decisions,
+		Issues:     req.Issues,
+		Acceptance: req.Acceptance,
+	}
+	board, err := h.patchSpaceSessionBoard(spaceID, sessionID, patch, defaultOwner)
+	if err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	// Mark the caller's own SessionBoardHash up to date so it doesn't receive
+	// a redundant echo on its next turn while peers still see the update.
+	h.spaces.setMemberState(spaceID, sessionID, callerID, func(s *SpaceMemberState) {
+		s.SessionBoardHash = board.Hash
+	})
+	return map[string]any{
+		"ok":      true,
+		"path":    board.Path,
+		"summary": board.Summary,
+		"data":    board.Data,
 	}
 }
 

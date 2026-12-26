@@ -150,6 +150,122 @@ export interface SpaceSession {
   updatedAt: number;
   dir?: string;
   workspaceDir?: string;
+  boardSummary?: SpaceBoardSummary | null;
+}
+
+export interface SpaceBoardTask {
+  id: string;
+  title: string;
+  owner?: string;
+  status: "todo" | "in_progress" | "blocked" | "review" | "done" | string;
+  note?: string;
+  detail?: string;
+}
+
+export interface SpaceBoardDecision {
+  id: string;
+  title: string;
+  status: "pending" | "approved" | "rejected" | string;
+  summary?: string;
+  detail?: string;
+  resolution?: string;
+}
+
+export interface SpaceBoardIssue {
+  id: string;
+  title: string;
+  status: "open" | "needs_verify" | "verified" | string;
+  owner?: string;
+  detail?: string;
+  verification?: string;
+}
+
+export interface SpaceBoardAcceptance {
+  id: string;
+  title: string;
+  checked: boolean;
+  note?: string;
+  detail?: string;
+}
+
+export interface SpaceBoardData {
+  title?: string;
+  goal?: string;
+  tasks: SpaceBoardTask[];
+  decisions: SpaceBoardDecision[];
+  issues: SpaceBoardIssue[];
+  acceptance: SpaceBoardAcceptance[];
+  extra?: string;
+}
+
+export interface SpaceBoardSummary {
+  totalTasks: number;
+  doneTasks: number;
+  inProgressTasks: number;
+  blockedTasks: number;
+  pendingDecisions: number;
+  openIssues: number;
+  totalAcceptance: number;
+  doneAcceptance: number;
+  needsHuman: number;
+}
+
+export interface SpaceSessionBoard {
+  spaceId: string;
+  sessionId: string;
+  path: string;
+  markdown: string;
+  hash: string;
+  updatedAt: number;
+  data: SpaceBoardData;
+  summary: SpaceBoardSummary;
+}
+
+export interface SpaceBoardTaskPatch {
+  id?: string;
+  title?: string;
+  owner?: string;
+  status?: string;
+  note?: string;
+  detail?: string;
+  remove?: boolean;
+}
+
+export interface SpaceBoardDecisionPatch {
+  id?: string;
+  title?: string;
+  status?: string;
+  summary?: string;
+  detail?: string;
+  resolution?: string;
+  remove?: boolean;
+}
+
+export interface SpaceBoardIssuePatch {
+  id?: string;
+  title?: string;
+  owner?: string;
+  status?: string;
+  detail?: string;
+  verification?: string;
+  remove?: boolean;
+}
+
+export interface SpaceBoardAcceptancePatch {
+  id?: string;
+  title?: string;
+  checked?: boolean;
+  note?: string;
+  detail?: string;
+  remove?: boolean;
+}
+
+export interface SpaceBoardPatch {
+  goal?: string;
+  tasks?: SpaceBoardTaskPatch[];
+  decisions?: SpaceBoardDecisionPatch[];
+  issues?: SpaceBoardIssuePatch[];
+  acceptance?: SpaceBoardAcceptancePatch[];
 }
 
 export interface SpaceInput {
@@ -197,6 +313,8 @@ export interface SpaceSessionFiles {
   workspaceDir: string;
   memory: string;
   memoryPath: string;
+  board?: string;
+  boardPath?: string;
 }
 
 export interface SpaceMemberLive {
@@ -484,6 +602,7 @@ export interface SpaceDetail {
   members: SpaceMemberLive[];
   pendingDispatches?: SpacePendingDispatch[];
   queuedTasks?: SpaceQueuedTask[];
+  board?: SpaceSessionBoard | null;
   manifest?: SpaceSessionManifest | null;
   indexPage?: SpaceIndexPage | null;
   items?: SpaceIndexItem[];
@@ -1260,6 +1379,7 @@ export type Push = PushEnvelope & (
       spaceQueuedTasks?: SpaceQueuedTask[];
     }
   | { kind: "space_done"; spaceId: string; sessionId?: string; spaceDone: SpaceSessionDone }
+  | { kind: "space_board"; spaceId: string; sessionId?: string; spaceBoard: SpaceSessionBoard }
   | { kind: "space_session_removed"; spaceId: string; sessionId: string }
   | { kind: "space_removed"; spaceId: string }
   | { kind: "editor_open"; editorOpen: EditorOpenRequest }

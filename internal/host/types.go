@@ -280,11 +280,12 @@ type SpaceSession struct {
 	CreatedAt int64  `json:"createdAt"`
 	UpdatedAt int64  `json:"updatedAt"`
 	// Derived on-disk directories (not persisted in sessions.json):
-	Dir          string `json:"dir,omitempty"`
-	WorkspaceDir string `json:"workspaceDir,omitempty"`
+	Dir          string             `json:"dir,omitempty"`
+	WorkspaceDir string             `json:"workspaceDir,omitempty"`
+	BoardSummary *SpaceBoardSummary `json:"boardSummary,omitempty"`
 }
 
-// SpaceSessionFiles holds a single session's on-disk MEMORY.md and workspace paths.
+// SpaceSessionFiles holds a single session's on-disk BOARD.md, MEMORY.md and workspace paths.
 type SpaceSessionFiles struct {
 	SpaceID      string `json:"spaceId"`
 	SessionID    string `json:"sessionId"`
@@ -292,6 +293,135 @@ type SpaceSessionFiles struct {
 	WorkspaceDir string `json:"workspaceDir"`
 	Memory       string `json:"memory"`
 	MemoryPath   string `json:"memoryPath"`
+	Board        string `json:"board"`
+	BoardPath    string `json:"boardPath"`
+}
+
+// SpaceBoardTask is one tracked task item on a session's BOARD.md.
+type SpaceBoardTask struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Owner  string `json:"owner,omitempty"`
+	Status string `json:"status"` // todo | in_progress | blocked | review | done
+	Note   string `json:"note,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// SpaceBoardDecision is one approval or decision point waiting on or resolved by the human.
+type SpaceBoardDecision struct {
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	Status     string `json:"status"` // pending | approved | rejected
+	Summary    string `json:"summary,omitempty"`
+	Detail     string `json:"detail,omitempty"`
+	Resolution string `json:"resolution,omitempty"`
+}
+
+// SpaceBoardIssue is one problem, risk, or item needing re-verification.
+type SpaceBoardIssue struct {
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	Status       string `json:"status"` // open | needs_verify | verified
+	Owner        string `json:"owner,omitempty"`
+	Detail       string `json:"detail,omitempty"`
+	Verification string `json:"verification,omitempty"`
+}
+
+// SpaceBoardAcceptance is one closing/acceptance checklist item.
+type SpaceBoardAcceptance struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Checked bool   `json:"checked"`
+	Note    string `json:"note,omitempty"`
+	Detail  string `json:"detail,omitempty"`
+}
+
+// SpaceBoardData is the structured view parsed from a session's canonical BOARD.md.
+type SpaceBoardData struct {
+	Title      string                 `json:"title,omitempty"`
+	Goal       string                 `json:"goal,omitempty"`
+	Tasks      []SpaceBoardTask       `json:"tasks"`
+	Decisions  []SpaceBoardDecision   `json:"decisions"`
+	Issues     []SpaceBoardIssue      `json:"issues"`
+	Acceptance []SpaceBoardAcceptance `json:"acceptance"`
+	Extra      string                 `json:"extra,omitempty"`
+}
+
+// SpaceBoardSummary aggregates live counters for a session's BOARD.md.
+type SpaceBoardSummary struct {
+	TotalTasks       int `json:"totalTasks"`
+	DoneTasks        int `json:"doneTasks"`
+	InProgressTasks  int `json:"inProgressTasks"`
+	BlockedTasks     int `json:"blockedTasks"`
+	PendingDecisions int `json:"pendingDecisions"`
+	OpenIssues       int `json:"openIssues"`
+	TotalAcceptance  int `json:"totalAcceptance"`
+	DoneAcceptance   int `json:"doneAcceptance"`
+	NeedsHuman       int `json:"needsHuman"`
+}
+
+// SpaceSessionBoard represents the first-class session control document (BOARD.md).
+type SpaceSessionBoard struct {
+	SpaceID   string            `json:"spaceId"`
+	SessionID string            `json:"sessionId"`
+	Path      string            `json:"path"`
+	Markdown  string            `json:"markdown"`
+	Hash      string            `json:"hash"`
+	UpdatedAt int64             `json:"updatedAt"`
+	Data      SpaceBoardData    `json:"data"`
+	Summary   SpaceBoardSummary `json:"summary"`
+}
+
+// SpaceBoardTaskPatch upserts or removes one task on BOARD.md.
+type SpaceBoardTaskPatch struct {
+	ID     string  `json:"id,omitempty"`
+	Title  *string `json:"title,omitempty"`
+	Owner  *string `json:"owner,omitempty"`
+	Status *string `json:"status,omitempty"`
+	Note   *string `json:"note,omitempty"`
+	Detail *string `json:"detail,omitempty"`
+	Remove bool    `json:"remove,omitempty"`
+}
+
+// SpaceBoardDecisionPatch upserts or removes one approval/decision item on BOARD.md.
+type SpaceBoardDecisionPatch struct {
+	ID         string  `json:"id,omitempty"`
+	Title      *string `json:"title,omitempty"`
+	Status     *string `json:"status,omitempty"`
+	Summary    *string `json:"summary,omitempty"`
+	Detail     *string `json:"detail,omitempty"`
+	Resolution *string `json:"resolution,omitempty"`
+	Remove     bool    `json:"remove,omitempty"`
+}
+
+// SpaceBoardIssuePatch upserts or removes one issue/verification item on BOARD.md.
+type SpaceBoardIssuePatch struct {
+	ID           string  `json:"id,omitempty"`
+	Title        *string `json:"title,omitempty"`
+	Owner        *string `json:"owner,omitempty"`
+	Status       *string `json:"status,omitempty"`
+	Detail       *string `json:"detail,omitempty"`
+	Verification *string `json:"verification,omitempty"`
+	Remove       bool    `json:"remove,omitempty"`
+}
+
+// SpaceBoardAcceptancePatch upserts or removes one acceptance checklist item on BOARD.md.
+type SpaceBoardAcceptancePatch struct {
+	ID      string  `json:"id,omitempty"`
+	Title   *string `json:"title,omitempty"`
+	Checked *bool   `json:"checked,omitempty"`
+	Note    *string `json:"note,omitempty"`
+	Detail  *string `json:"detail,omitempty"`
+	Remove  bool    `json:"remove,omitempty"`
+}
+
+// SpaceBoardPatch applies atomic structured updates to a session's BOARD.md.
+type SpaceBoardPatch struct {
+	Goal       *string                     `json:"goal,omitempty"`
+	Tasks      []SpaceBoardTaskPatch       `json:"tasks,omitempty"`
+	Decisions  []SpaceBoardDecisionPatch   `json:"decisions,omitempty"`
+	Issues     []SpaceBoardIssuePatch      `json:"issues,omitempty"`
+	Acceptance []SpaceBoardAcceptancePatch `json:"acceptance,omitempty"`
 }
 
 // SpaceInput carries user-editable fields when creating or updating a Space.
@@ -612,6 +742,7 @@ type SpaceDetail struct {
 	Members           []SpaceMemberLive      `json:"members"`
 	PendingDispatches []SpacePendingDispatch `json:"pendingDispatches,omitempty"`
 	QueuedTasks       []SpaceQueuedTask      `json:"queuedTasks,omitempty"`
+	Board             *SpaceSessionBoard     `json:"board,omitempty"`
 	Manifest          *SpaceSessionManifest  `json:"manifest,omitempty"`
 	IndexPage         *SpaceIndexPage        `json:"indexPage,omitempty"`
 	Items             []SpaceIndexItem       `json:"items,omitempty"`
@@ -639,6 +770,7 @@ type SpaceMemberState struct {
 	SoulHash            string `json:"soulHash,omitempty"`
 	MemoryHash          string `json:"memoryHash,omitempty"`
 	SessionMemoryHash   string `json:"sessionMemoryHash,omitempty"`
+	SessionBoardHash    string `json:"sessionBoardHash,omitempty"`
 	RosterHash          string `json:"rosterHash,omitempty"`
 	LeaderHash          string `json:"leaderHash,omitempty"`
 	BotFilesHash        string `json:"botFilesHash,omitempty"`
@@ -879,7 +1011,7 @@ type SpaceSessionDone struct {
 
 // Push is what the host tells the pages, as the "push" event.
 type Push struct {
-	Kind                   string                 `json:"kind"` // events | live | meta | removed | focus | settings | agent_update | term_out | term_exit | space_events | space_meta | space_live | space_done | space_session_removed | space_removed | editor_open | editor_sync | remote_status | schedule_update | transfer
+	Kind                   string                 `json:"kind"` // events | live | meta | removed | focus | settings | agent_update | term_out | term_exit | space_events | space_meta | space_live | space_done | space_board | space_session_removed | space_removed | editor_open | editor_sync | remote_status | schedule_update | transfer
 	Seq                    uint64                 `json:"seq,omitempty"`
 	PushEpoch              string                 `json:"pushEpoch,omitempty"`
 	ConversationID         string                 `json:"conversationId,omitempty"`
@@ -895,6 +1027,7 @@ type Push struct {
 	SpacePendingDispatches []SpacePendingDispatch `json:"spacePendingDispatches,omitempty"`
 	SpaceQueuedTasks       []SpaceQueuedTask      `json:"spaceQueuedTasks,omitempty"`
 	SpaceDone              *SpaceSessionDone      `json:"spaceDone,omitempty"`
+	SpaceBoard             *SpaceSessionBoard     `json:"spaceBoard,omitempty"`
 	Settings               *Settings              `json:"settings,omitempty"`
 	AgentUpdate            *AgentUpdateProgress   `json:"agentUpdate,omitempty"`
 	TermOut                *TermOut               `json:"termOut,omitempty"`
