@@ -18,6 +18,7 @@ import {
 import type { Block, ChatModelPref, WorktreeInfo } from "../types";
 import Composer from "./Composer.vue";
 import ProjectDialog from "./ProjectDialog.vue";
+import OverviewActivityPill from "./OverviewActivityPill.vue";
 import WindowControls from "./WindowControls.vue";
 
 const selected = ref<string>("");
@@ -339,6 +340,7 @@ const noAgent = computed(() => agents.value.length === 0);
         </button>
       </Tooltip>
       <div class="drag flex-1 h-full" />
+      <OverviewActivityPill />
       <Tooltip :title="`工作区面板 (${isMac ? '⌘' : 'Ctrl'} J)`" :mouse-enter-delay="0.4">
         <button
           class="icon-btn text-[14px] no-drag"

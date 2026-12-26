@@ -4,6 +4,7 @@ import type { ThinkingOrbActivity } from "@antdv-next/x-pro";
 import { message } from "antdv-next";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { api, inApp, spaceArtifactUrl } from "../api";
+import { isSubagentToolCall } from "../overview";
 import { activeMeta, activeSpace, openWorkspaceFile } from "../store";
 import { vScrollFade } from "../scrollFade";
 import { useThinkingPhrase } from "../thinkingPhrases";
@@ -362,10 +363,23 @@ const headerTitle = computed(() => {
   return parts.join(" · ");
 });
 
+const subtoolCountByParent = computed(() => {
+  const counts = new Map<string, number>();
+  for (const c of allToolCalls.value) {
+    if (c.parentToolCallId) {
+      counts.set(c.parentToolCallId, (counts.get(c.parentToolCallId) ?? 0) + 1);
+    }
+  }
+  return counts;
+});
+
 function iconOf(item: TimelineItem): string {
   if (item.kind === "thought") return "lucide:brain";
   const call = item.call;
   if (call.status === "failed") return "lucide:x";
+  if (!call.parentToolCallId && isSubagentToolCall(call, new Set(subtoolCountByParent.value.keys()))) {
+    return "lucide:bot";
+  }
   return (call.kind && KIND_META[call.kind]?.icon) || "lucide:wrench";
 }
 
@@ -384,7 +398,9 @@ function stepOf(item: TimelineItem): TraceStepModel {
   }
   const call = item.call;
   const kind = call.kind ?? "";
-  const label = KIND_META[kind]?.label;
+  const childCount = subtoolCountByParent.value.get(call.toolCallId) ?? 0;
+  const isSubagent = !call.parentToolCallId && isSubagentToolCall(call, new Set(subtoolCountByParent.value.keys()));
+  const label = isSubagent ? "子 Agent" : KIND_META[kind]?.label;
   const path = pathOf(call);
   const status: TraceStatus | undefined =
     call.status === "failed"
@@ -396,6 +412,7 @@ function stepOf(item: TimelineItem): TraceStepModel {
   const code = kind === "execute" ? commandOf(call) || title : path ? fileName(path) : !label ? title : "";
   const line = call.locations?.[0]?.line;
   const plain = !code && title !== label ? title : "";
+  const desc = line ? `行 ${line}` : childCount > 0 ? `${childCount} 步` : undefined;
   return {
     id: item.id,
     icon,
@@ -403,9 +420,10 @@ function stepOf(item: TimelineItem): TraceStepModel {
     code: code || undefined,
     text: plain || undefined,
     note: status === "error" ? "失败" : undefined,
-    desc: line ? `行 ${line}` : undefined,
+    desc,
     status,
     detail: hasDetail(call),
+    indent: Boolean(call.parentToolCallId),
     item,
   };
 }

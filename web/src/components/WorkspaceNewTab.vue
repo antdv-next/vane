@@ -2,7 +2,7 @@
 import { Icon } from "@iconify/vue";
 import { computed, nextTick, ref, watch } from "vue";
 import { renderFileIcon } from "../fileIcons";
-import { btwAvailable, globalNotifCount, isMac, store } from "../store";
+import { btwAvailable, globalNotifCount, globalRunningCount, isMac, store } from "../store";
 import type { WorkspaceNode } from "../types";
 import { folderLabelFor, workspaceTabs, type SingletonPanelTabKind } from "../workspaceTabs";
 
@@ -155,6 +155,13 @@ interface LauncherCard {
 const cards = computed<LauncherCard[]>(() => {
   const list: LauncherCard[] = [
     {
+      key: "overview",
+      label: "运行总览",
+      icon: "lucide:activity",
+      hint: globalRunningCount.value > 0 ? `${globalRunningCount.value} 个运行中` : "Agent / 进程 / 端口",
+      onClick: () => emit("openTool", "overview"),
+    },
+    {
       key: "files",
       label: "文件",
       icon: "lucide:folder",
@@ -192,7 +199,7 @@ const cards = computed<LauncherCard[]>(() => {
       onClick: () => emit("openTool", "search"),
     },
   ];
-  if (store.navMode === "chat") {
+  if (store.navMode !== "space") {
     list.push({
       key: "trajectory",
       label: "调用轨迹",

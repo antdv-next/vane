@@ -8,6 +8,7 @@ import { hasTrafficLights, isMac, openBotChat, openBotPanel, openBots, probeMode
 import type { Bot } from "../types";
 import BotAvatar from "./BotAvatar.vue";
 import BotPlayground from "./BotPlayground.vue";
+import OverviewActivityPill from "./OverviewActivityPill.vue";
 import ProviderIcon from "./ProviderIcon.vue";
 import WindowControls from "./WindowControls.vue";
 
@@ -66,7 +67,21 @@ async function chatWith(botId: string) {
           </button>
         </Tooltip>
       </div>
-      <div class="no-drag">
+      <div class="flex items-center gap-[2px] no-drag">
+        <OverviewActivityPill />
+        <Tooltip :title="`工作区面板 (${isMac ? '⌘' : 'Ctrl'} J)`" :mouse-enter-delay="0.4">
+          <button
+            class="icon-btn text-[14px]"
+            :class="{ 'text-ink': store.workspaceOpen }"
+            aria-label="切换工作区面板"
+            @click="store.workspaceOpen = !store.workspaceOpen"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" class="w-[15px] h-[15px] block">
+              <rect width="18" height="18" x="3" y="3" rx="2" />
+              <path d="M15 3v18" />
+            </svg>
+          </button>
+        </Tooltip>
         <WindowControls />
       </div>
     </header>

@@ -114,6 +114,12 @@ type Host struct {
 	installMu sync.Mutex
 	installs  map[string]context.CancelFunc
 
+	// Short-lived listening port cache for RuntimeOverview so 2s polling
+	// does not invoke lsof/netstat on every tick.
+	portCacheMu sync.Mutex
+	portCacheAt time.Time
+	portCache   map[int][]int
+
 	// Conversation import/export files and background jobs. Initialized lazily
 	// so tests that construct a Host literal still get a working temp area.
 	transferOnce sync.Once

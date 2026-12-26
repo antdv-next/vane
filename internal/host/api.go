@@ -1549,6 +1549,26 @@ func (a *API) TermClose(id string) error {
 	return a.h.termClose(id)
 }
 
+// RuntimeOverview returns an on-demand snapshot of managed runtime entities
+// (sidecar, ACP agent adapters, built-in terminals, managed child processes,
+// active installs, and running scheduled jobs).
+func (a *API) RuntimeOverview(ctx context.Context) (RuntimeOverview, error) {
+	return a.h.runtimeOverview(ctx)
+}
+
+// KillRuntimeProcess terminates a child process (and its descendant subtree)
+// verified to belong to this host's sidecar or built-in terminal process trees.
+// When expectedCommand is non-empty, it must still match the live process
+// command line so PID reuse during confirmation cannot kill an unrelated process.
+func (a *API) KillRuntimeProcess(ctx context.Context, pid int, force bool, expectedCommand string) error {
+	return a.h.killRuntimeProcess(ctx, pid, force, expectedCommand)
+}
+
+// ReclaimIdleAdapter disposes an idle cached ACP agent process inside sidecar.
+func (a *API) ReclaimIdleAdapter(ctx context.Context, adapterKey string) error {
+	return a.h.reclaimIdleAdapter(ctx, adapterKey)
+}
+
 // RemoteStatus returns the live status of this host's E2EE remote control bridge.
 func (a *API) RemoteStatus() RemoteStatus {
 	return a.h.remote.Status()

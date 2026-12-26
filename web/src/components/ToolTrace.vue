@@ -14,6 +14,8 @@ export interface TraceStep {
   desc?: string;
   status?: TraceStatus;
   detail?: boolean;
+  /** Visually indent nested subagent tool steps beneath their parent. */
+  indent?: boolean;
 }
 </script>
 
@@ -175,7 +177,11 @@ function onSummaryClick() {
       <div class="overflow-hidden min-h-0">
         <div ref="traceBodyRef" v-scroll-fade class="xc-trace-body xc-scroll-fade">
           <slot />
-          <div v-for="step in props.steps" :key="step.id">
+          <div
+            v-for="step in props.steps"
+            :key="step.id"
+            :class="step.indent ? 'pl-4 ml-2 border-0 border-l border-solid border-line' : ''"
+          >
             <button
               v-if="step.detail"
               type="button"

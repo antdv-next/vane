@@ -1,5 +1,5 @@
 diff --git a/dist/acp/adapter-impl.d.ts b/dist/acp/adapter-impl.d.ts
-index 3314955f8e3087d0fbc78ffbc404204ac0f4be64..defce6770c15b8f3ca6e7d72750306fc35853c3e 100644
+index 3314955..2dbe8f2 100644
 --- a/dist/acp/adapter-impl.d.ts
 +++ b/dist/acp/adapter-impl.d.ts
 @@ -1,4 +1,4 @@
@@ -8,8 +8,12 @@ index 3314955f8e3087d0fbc78ffbc404204ac0f4be64..defce6770c15b8f3ca6e7d72750306fc
  import type { SetSessionConfigOptionRequest, SetSessionConfigOptionResponse } from '@agentclientprotocol/sdk';
  import type { AgentCapabilities } from '../capabilities.js';
  import { AcpAgentConnection } from './connection.js';
-@@ -16,6 +16,8 @@ export declare class AcpAgentAdapter implements AgentAdapter {
+@@ -14,8 +14,12 @@ export declare class AcpAgentAdapter implements AgentAdapter {
+     constructor(agentId: string, launch: AgentLaunchSpec, options?: AdapterOptions);
+     /** Raw connection — escape hatch for brand extension methods. */
      get rawConnection(): AcpAgentConnection | undefined;
++    /** OS PID of the underlying agent subprocess when spawned. */
++    get pid(): number | undefined;
      connect(): Promise<AgentCapabilities>;
      createSession(options: CreateSessionOptions): Promise<AgentSession>;
 +    /** ACP session/fork — a new session carrying a copy of an existing session's history. */
@@ -18,10 +22,21 @@ index 3314955f8e3087d0fbc78ffbc404204ac0f4be64..defce6770c15b8f3ca6e7d72750306fc
      /** ACP `session/set_config_option` through the live connection. */
      setSessionConfigOption(params: SetSessionConfigOptionRequest): Promise<SetSessionConfigOptionResponse>;
 diff --git a/dist/acp/adapter-impl.js b/dist/acp/adapter-impl.js
-index d2329d38e6518f2ca78552b85e78dd11536246b0..1f948e4fc2c6f9d6b1bb88654e8bbc88fc88e173 100644
+index d2329d3..00f3aa9 100644
 --- a/dist/acp/adapter-impl.js
 +++ b/dist/acp/adapter-impl.js
-@@ -28,6 +28,13 @@ export class AcpAgentAdapter {
+@@ -17,6 +17,10 @@ export class AcpAgentAdapter {
+     get rawConnection() {
+         return this.#connection;
+     }
++    /** OS PID of the underlying agent subprocess when spawned. */
++    get pid() {
++        return this.#connection?.pid;
++    }
+     async connect() {
+         this.#connection ??= new AcpAgentConnection(this.launch, this.options);
+         return this.#connection.connect();
+@@ -28,6 +32,13 @@ export class AcpAgentAdapter {
              await connection.connect();
          return connection.createSession(options);
      }
@@ -36,7 +51,7 @@ index d2329d38e6518f2ca78552b85e78dd11536246b0..1f948e4fc2c6f9d6b1bb88654e8bbc88
          this.#connection ??= new AcpAgentConnection(this.launch, this.options);
          await this.#connection.authenticate(methodId);
 diff --git a/dist/acp/connection.d.ts b/dist/acp/connection.d.ts
-index 6058c5a380fcf9a0ffb8a1d4cd442746c751acd0..0d73db83c62042f623c7e1af4ce7bd7732abff8f 100644
+index 6058c5a..cc9c921 100644
 --- a/dist/acp/connection.d.ts
 +++ b/dist/acp/connection.d.ts
 @@ -1,5 +1,5 @@
@@ -46,8 +61,12 @@ index 6058c5a380fcf9a0ffb8a1d4cd442746c751acd0..0d73db83c62042f623c7e1af4ce7bd77
  import type { AgentCapabilities } from '../capabilities.js';
  import type { AgentSessionSummary } from '../adapter.js';
  import type { ContentBlock } from '../events.js';
-@@ -16,6 +16,8 @@ export declare class AcpAgentConnection {
+@@ -14,8 +14,12 @@ export declare class AcpAgentConnection {
+     get isConnected(): boolean;
+     /** Escape hatch for extension methods (`_brand/...` JSON-RPC). */
      get rawConnection(): acp.ClientSideConnection | undefined;
++    /** OS PID of the underlying agent subprocess when spawned. */
++    get pid(): number | undefined;
      connect(): Promise<AgentCapabilities>;
      createSession(options: CreateSessionOptions): Promise<AcpSession>;
 +    /** ACP session/fork — a new session carrying a copy of an existing session's history. */
@@ -56,10 +75,21 @@ index 6058c5a380fcf9a0ffb8a1d4cd442746c751acd0..0d73db83c62042f623c7e1af4ce7bd77
      cancel(sessionId: string): Promise<void>;
      setSessionMode(sessionId: string, modeId: string): Promise<void>;
 diff --git a/dist/acp/connection.js b/dist/acp/connection.js
-index 8e88430c5ea3964f8de69b6937839c51f672eecf..69b973863707e37eedb4c0b8fe29137c2d15d467 100644
+index 8e88430..b1314f3 100644
 --- a/dist/acp/connection.js
 +++ b/dist/acp/connection.js
-@@ -189,6 +189,23 @@ export class AcpAgentConnection {
+@@ -79,6 +79,10 @@ export class AcpAgentConnection {
+     get rawConnection() {
+         return this.#connection;
+     }
++    /** OS PID of the underlying agent subprocess when spawned. */
++    get pid() {
++        return this.#process?.pid;
++    }
+     async connect() {
+         if (this.isConnected && this.#initResponse)
+             return toCapabilities(this.#initResponse);
+@@ -189,6 +193,23 @@ export class AcpAgentConnection {
          this.#sessions.set(session.id, session);
          return session;
      }
@@ -83,8 +113,36 @@ index 8e88430c5ea3964f8de69b6937839c51f672eecf..69b973863707e37eedb4c0b8fe29137c
      async prompt(sessionId, blocks, meta) {
          const connection = this.#connection;
          if (!connection)
+diff --git a/dist/acp/translate.js b/dist/acp/translate.js
+index 7e34d78..489436a 100644
+--- a/dist/acp/translate.js
++++ b/dist/acp/translate.js
+@@ -3,6 +3,15 @@ export function extractTextBlock(block) {
+ }
+ export function mapAcpToolCall(toolCall) {
+     const status = ('status' in toolCall ? toolCall.status : undefined) ?? 'in_progress';
++    const meta = '_meta' in toolCall && toolCall._meta && typeof toolCall._meta === 'object'
++        ? toolCall._meta
++        : undefined;
++    const rawParent = ('parentToolCallId' in toolCall ? toolCall.parentToolCallId : undefined)
++        ?? meta?.parentToolCallId
++        ?? meta?.parentToolUseId
++        ?? meta?.parent_tool_use_id
++        ?? meta?.parent_tool_call_id;
++    const parentToolCallId = typeof rawParent === 'string' && rawParent.trim() ? rawParent.trim() : undefined;
+     return {
+         toolCallId: toolCall.toolCallId,
+         status,
+@@ -18,6 +27,7 @@ export function mapAcpToolCall(toolCall) {
+         ...('locations' in toolCall && toolCall.locations != null
+             ? { locations: toolCall.locations }
+             : {}),
++        ...(parentToolCallId != null ? { parentToolCallId } : {}),
+     };
+ }
+ export function mapPermissionOptions(options) {
 diff --git a/dist/adapter.d.ts b/dist/adapter.d.ts
-index b06bc1f23e67a9bbe238b134c26de462c01d629a..c69d1fc0faf32ca985bda82e7d4c86f371372b7c 100644
+index b06bc1f..c69d1fc 100644
 --- a/dist/adapter.d.ts
 +++ b/dist/adapter.d.ts
 @@ -37,6 +37,16 @@ export interface PromptOptions {
@@ -113,3 +171,15 @@ index b06bc1f23e67a9bbe238b134c26de462c01d629a..c69d1fc0faf32ca985bda82e7d4c86f3
      authenticate?(methodId: string): Promise<void>;
      /** List sessions known to the agent (only when it advertises `listSessions`). */
      listSessions?(options?: {
+diff --git a/dist/events.d.ts b/dist/events.d.ts
+index 3f45fbd..0892df9 100644
+--- a/dist/events.d.ts
++++ b/dist/events.d.ts
+@@ -21,6 +21,7 @@ export interface ToolCall {
+     rawOutput?: unknown;
+     content?: ToolCallContent[];
+     locations?: ToolCallLocation[];
++    parentToolCallId?: string;
+ }
+ export interface PlanEntry {
+     content: string;

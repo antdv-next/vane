@@ -95,6 +95,7 @@ import SpaceStopButton from "./SpaceStopButton.vue";
 import SpaceTranscriptScroller from "./SpaceTranscriptScroller.vue";
 import TextBlock from "./TextBlock.vue";
 import ToolTimeline from "./ToolTimeline.vue";
+import OverviewActivityPill from "./OverviewActivityPill.vue";
 import WindowControls from "./WindowControls.vue";
 
 const space = computed(() => activeSpace.value!);
@@ -2324,7 +2325,7 @@ async function confirmDelete() {
           </div>
         </div>
 
-        <!-- Right Controls: First-class Board/Split/Chat Switcher + Workspace Panel Toggle + More -->
+        <!-- Right Controls: First-class Board/Split/Chat Switcher + Overview Pill + Workspace Panel Toggle + More -->
         <div class="flex items-center gap-[4px] flex-none no-drag">
           <div
             class="inline-flex items-center p-[2px] rounded-[8px] bg-surface-2 border border-solid border-line mr-1"
@@ -2382,6 +2383,7 @@ async function confirmDelete() {
             </Tooltip>
           </div>
 
+          <OverviewActivityPill />
           <Tooltip :title="`成员、文件与终端面板 (${isMac ? '⌘' : 'Ctrl'} J)`" :mouse-enter-delay="0.35">
             <button
               class="icon-btn text-[14px]"
