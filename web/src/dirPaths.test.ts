@@ -26,8 +26,9 @@ describe("splitPath", () => {
     expect(splitPath("\\\\nas\\share\\proj")).toEqual({ root: "\\\\nas\\share", segments: ["proj"] });
   });
 
-  it("anchors a posix path at /", () => {
+  it("anchors a posix path at / and preserves literal backslashes", () => {
     expect(splitPath("/a/b")).toEqual({ root: "/", segments: ["a", "b"] });
+    expect(splitPath("/srv/a\\b/c")).toEqual({ root: "/", segments: ["srv", "a\\b", "c"] });
     expect(splitPath("/")).toEqual({ root: "/", segments: [] });
   });
 });
@@ -108,5 +109,13 @@ describe("breadcrumbs", () => {
       { label: "app", path: "/opt/app" },
     ]);
     expect(breadcrumbs("", { home: "/Users/carl", roots: ["/"] })).toEqual([]);
+  });
+
+  it("offers the volume list from a UNC share even on a single-drive Windows host", () => {
+    expect(breadcrumbs("\\\\nas\\share\\proj", { home: HOME, roots: ["C:\\"] })).toEqual([
+      { label: "此电脑", path: "", roots: true },
+      { label: "\\\\nas\\share", path: "\\\\nas\\share" },
+      { label: "proj", path: "\\\\nas\\share\\proj" },
+    ]);
   });
 });

@@ -25,15 +25,25 @@ export function isWindowsPath(p: string): boolean {
 
 /** Root returns the anchor a path cannot go above, plus the entries below it. */
 export function splitPath(p: string): { root: string; segments: string[] } {
-  const sep = sepOf(p);
-  const parts = p.split(SEPS).filter(Boolean);
   if (p.startsWith("\\\\")) {
+    const parts = p.split(SEPS).filter(Boolean);
     return { root: `\\\\${parts.slice(0, 2).join("\\")}`, segments: parts.slice(2) };
   }
   if (DRIVE.test(p)) {
+    const sep = sepOf(p);
+    const parts = p.split(SEPS).filter(Boolean);
     return { root: `${p[0].toUpperCase()}:${sep}`, segments: parts.slice(1) };
   }
-  return { root: "/", segments: parts };
+  return { root: "/", segments: p.split("/").filter(Boolean) };
+}
+
+/** True when the host offers a Windows volume distinct from path's own volume
+ *  (e.g. multiple drives, or a local drive to return to from a UNC share). */
+export function hasSwitchableRoots(path: string, roots: string[]): boolean {
+  if (!path || !isWindowsPath(path) || roots.length === 0) return false;
+  if (roots.length > 1) return true;
+  const currentRoot = unify(splitPath(path).root);
+  return roots.some((r) => unify(splitPath(r).root) !== currentRoot);
 }
 
 export function joinPath(dir: string, name: string): string {
@@ -56,7 +66,7 @@ export function breadcrumbs(path: string, opts: CrumbOptions = {}): DirCrumb[] {
   const win = isWindowsPath(path);
   const roots = opts.roots ?? [];
   const crumbs: DirCrumb[] = [];
-  if (win && roots.length > 1) {
+  if (hasSwitchableRoots(path, roots)) {
     crumbs.push({ label: COMPUTER_LABEL, path: "", roots: true });
   }
 

@@ -3,7 +3,7 @@ import { FolderOutlined, HddOutlined, RightOutlined, SearchOutlined, UpOutlined 
 import { Button, Input, Spin } from "antdv-next";
 import { computed, ref, watch } from "vue";
 import { api, inApp } from "../api";
-import { breadcrumbs, COMPUTER_LABEL, joinPath, rootLabel } from "../dirPaths";
+import { breadcrumbs, COMPUTER_LABEL, hasSwitchableRoots, joinPath, rootLabel } from "../dirPaths";
 import { store } from "../store";
 import type { DirCrumb } from "../dirPaths";
 import type { DirListing } from "../types";
@@ -47,8 +47,9 @@ const volumes = computed<{ label: string; path: string }[]>(() =>
   roots.value.map((r) => ({ label: rootLabel(r), path: r })),
 );
 // POSIX has the single "/" root that ".." already reaches, so the volume list
-// only earns its place on Windows, where a drive root is a dead end.
-const switchable = computed(() => roots.value.length > 1);
+// only earns its place on Windows when another volume (or a local drive from a
+// UNC share) is reachable.
+const switchable = computed(() => hasSwitchableRoots(current.value?.path ?? "", roots.value));
 
 const crumbs = computed<DirCrumb[]>(() =>
   atVolumes.value
@@ -75,7 +76,10 @@ function open(crumb: DirCrumb) {
   void go(crumb.path);
 }
 
-defineExpose({ current, go });
+// The volume list is not a directory, so there is nothing to pick while it shows.
+const selected = computed(() => (atVolumes.value ? null : current.value));
+
+defineExpose({ current: selected, go });
 </script>
 
 <template>
