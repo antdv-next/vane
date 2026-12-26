@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,13 +18,14 @@ import (
 )
 
 type osProcessRow struct {
-	PID        int
-	PPID       int
-	CPUPercent float64
-	MemoryKB   int64
-	ElapsedSec int64
-	Name       string
-	Command    string
+	PID           int
+	PPID          int
+	CPUPercent    float64
+	MemoryKB      int64
+	ElapsedSec    int64
+	StartedAtUnix int64
+	Name          string
+	Command       string
 }
 
 func parsePsElapsed(raw string) int64 {
@@ -58,6 +60,10 @@ func parsePsElapsed(raw string) int64 {
 }
 
 func parsePsOutput(raw []byte) []osProcessRow {
+	return parsePsOutputAt(raw, time.Now().Unix())
+}
+
+func parsePsOutputAt(raw []byte, nowUnix int64) []osProcessRow {
 	rows := make([]osProcessRow, 0, 128)
 	sc := bufio.NewScanner(bytes.NewReader(raw))
 	sc.Buffer(make([]byte, 0, 64<<10), 2<<20)
@@ -66,10 +72,7 @@ func parsePsOutput(raw []byte) []osProcessRow {
 		if line == "" {
 			continue
 		}
-		// Fields: pid ppid pcpu rss etime comm args...
-		// Because comm itself can contain spaces on macOS (e.g. "Google Chrome Helper"),
-		// parse the first 5 numeric/time columns carefully, then take the remainder as args
-		// and derive Name from the first executable token when needed.
+		// Fields: pid ppid pcpu rss etime args...
 		fields := splitNFields(line, 6)
 		if len(fields) < 6 {
 			continue
@@ -82,16 +85,21 @@ func parsePsOutput(raw []byte) []osProcessRow {
 		cpu, _ := strconv.ParseFloat(fields[2], 64)
 		rss, _ := strconv.ParseInt(fields[3], 10, 64)
 		elapsed := parsePsElapsed(fields[4])
+		startedAt := int64(0)
+		if nowUnix > 0 && elapsed >= 0 {
+			startedAt = nowUnix - elapsed
+		}
 		cmdLine := strings.TrimSpace(fields[5])
 		name := deriveProcName(cmdLine)
 		rows = append(rows, osProcessRow{
-			PID:        pid,
-			PPID:       ppid,
-			CPUPercent: cpu,
-			MemoryKB:   rss,
-			ElapsedSec: elapsed,
-			Name:       name,
-			Command:    cmdLine,
+			PID:           pid,
+			PPID:          ppid,
+			CPUPercent:    cpu,
+			MemoryKB:      rss,
+			ElapsedSec:    elapsed,
+			StartedAtUnix: startedAt,
+			Name:          name,
+			Command:       cmdLine,
 		})
 	}
 	return rows
@@ -198,30 +206,92 @@ func parseLsofPorts(raw []byte) map[int][]int {
 	return out
 }
 
+var ssPIDRe = regexp.MustCompile(`pid=(\d+)`)
+
+// parseSsPorts parses `ss -ltnp` output on Linux when lsof is not installed.
+func parseSsPorts(raw []byte, wantPIDs map[int]bool) map[int][]int {
+	seen := map[int]map[int]struct{}{}
+	sc := bufio.NewScanner(bytes.NewReader(raw))
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "State") {
+			continue
+		}
+		fields := strings.Fields(line)
+		// LISTEN 0 511 127.0.0.1:5173 0.0.0.0:* users:(("node",pid=301,fd=21))
+		if len(fields) < 5 || !strings.EqualFold(fields[0], "LISTEN") {
+			continue
+		}
+		addr := fields[3]
+		idx := strings.LastIndexByte(addr, ':')
+		if idx < 0 || idx+1 >= len(addr) {
+			continue
+		}
+		port, err := strconv.Atoi(addr[idx+1:])
+		if err != nil || port <= 0 || port > 65535 {
+			continue
+		}
+		matches := ssPIDRe.FindAllStringSubmatch(line, -1)
+		for _, m := range matches {
+			pid, err := strconv.Atoi(m[1])
+			if err != nil || pid <= 0 {
+				continue
+			}
+			if len(wantPIDs) > 0 && !wantPIDs[pid] {
+				continue
+			}
+			if seen[pid] == nil {
+				seen[pid] = map[int]struct{}{}
+			}
+			seen[pid][port] = struct{}{}
+		}
+	}
+	out := make(map[int][]int, len(seen))
+	for pid, set := range seen {
+		ports := make([]int, 0, len(set))
+		for p := range set {
+			ports = append(ports, p)
+		}
+		sort.Ints(ports)
+		out[pid] = ports
+	}
+	return out
+}
+
 func inspectListeningPorts(ctx context.Context, pids []int) map[int][]int {
 	if len(pids) == 0 {
 		return nil
 	}
-	if _, err := exec.LookPath("lsof"); err != nil {
-		return nil
-	}
+	want := make(map[int]bool, len(pids))
 	parts := make([]string, 0, len(pids))
 	for _, p := range pids {
-		if p > 0 {
+		if p > 0 && !want[p] {
+			want[p] = true
 			parts = append(parts, strconv.Itoa(p))
 		}
 	}
 	if len(parts) == 0 {
 		return nil
 	}
-	runCtx, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
-	defer cancel()
-	cmd := exec.CommandContext(runCtx, "lsof", "-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-F", "pn", "-p", strings.Join(parts, ","))
-	out, err := cmd.Output()
-	if err != nil && len(out) == 0 {
-		return nil
+	if _, err := exec.LookPath("lsof"); err == nil {
+		runCtx, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
+		defer cancel()
+		cmd := exec.CommandContext(runCtx, "lsof", "-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-F", "pn", "-p", strings.Join(parts, ","))
+		out, err := cmd.Output()
+		if err == nil || len(out) > 0 {
+			return parseLsofPorts(out)
+		}
 	}
-	return parseLsofPorts(out)
+	if _, err := exec.LookPath("ss"); err == nil {
+		runCtx, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
+		defer cancel()
+		cmd := exec.CommandContext(runCtx, "ss", "-ltnp")
+		out, err := cmd.Output()
+		if err == nil || len(out) > 0 {
+			return parseSsPorts(out, want)
+		}
+	}
+	return nil
 }
 
 func terminatePID(pid int, force bool) error {
@@ -237,4 +307,17 @@ func terminatePID(pid int, force bool) error {
 		return nil
 	}
 	return err
+}
+
+// terminatePIDTree signals every PID in pids (ordered descendants-first, target
+// last) so killing wrapper processes (sh -c / npx / pnpm) also stops their
+// child dev servers without signaling sidecar's shared process group.
+func terminatePIDTree(pids []int, force bool) error {
+	var firstErr error
+	for _, pid := range pids {
+		if err := terminatePID(pid, force); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }

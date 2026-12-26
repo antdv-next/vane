@@ -133,7 +133,7 @@ const hasNotificationsTab = computed(() => workspaceTabs.tabs.some((t) => t.kind
 const hasOverviewTab = computed(() => workspaceTabs.tabs.some((t) => t.kind === "overview"));
 const hasBtwTab = computed(() => workspaceTabs.tabs.some((t) => t.kind === "btw"));
 const hasTrajectoryTab = computed(
-  () => store.navMode === "chat" && workspaceTabs.tabs.some((t) => t.kind === "trajectory"),
+  () => store.navMode !== "space" && workspaceTabs.tabs.some((t) => t.kind === "trajectory"),
 );
 const hasBotsTab = computed(() => store.navMode === "space" && workspaceTabs.tabs.some((t) => t.kind === "bots"));
 const hasBotPanelTab = computed(() => store.navMode === "bot" && workspaceTabs.tabs.some((t) => t.kind === "botPanel"));

@@ -174,11 +174,12 @@ describe("workspaceTabs", () => {
     expect(ensureVisibleTabForMode("bot").id).toBe(extraNew.id);
   });
 
-  it("keeps the trajectory tab visible only in chat mode", () => {
+  it("keeps the trajectory tab visible in chat and bot modes and hidden in space mode", () => {
     const tab = openSingletonTab("trajectory", workspaceTabs.activeId);
     expect(getVisiblePanelTabs("chat").map((t) => t.kind)).toEqual(["trajectory"]);
-    expect(getVisiblePanelTabs("bot")).toHaveLength(0);
+    expect(getVisiblePanelTabs("bot").map((t) => t.kind)).toEqual(["trajectory"]);
     expect(getVisiblePanelTabs("space")).toHaveLength(0);
     expect(ensureVisibleTabForMode("chat").id).toBe(tab.id);
+    expect(ensureVisibleTabForMode("bot").id).toBe(tab.id);
   });
 });

@@ -84,8 +84,8 @@ func TestBuildManagedProcessesAttributionAndFiltering(t *testing.T) {
 func TestIsManagedDescendantPIDSecurityBoundary(t *testing.T) {
 	rows := []osProcessRow{
 		{PID: 1, PPID: 0},
-		{PID: 99, PPID: 1},   // unrelated external process
-		{PID: 100, PPID: 1},  // host self
+		{PID: 99, PPID: 1},    // unrelated external process
+		{PID: 100, PPID: 1},   // host self
 		{PID: 200, PPID: 100}, // sidecar
 		{PID: 300, PPID: 200}, // adapter
 		{PID: 301, PPID: 300}, // child under adapter
@@ -129,11 +129,81 @@ func TestRuntimeOverviewAndKillRejectsUnrelatedPID(t *testing.T) {
 		t.Fatalf("expected non-nil slices in RuntimeOverview: %+v", ov)
 	}
 
-	if err := api.KillRuntimeProcess(context.Background(), os.Getpid(), false); err == nil {
+	if err := api.KillRuntimeProcess(context.Background(), os.Getpid(), false, ""); err == nil {
 		t.Fatalf("expected KillRuntimeProcess to reject host self PID")
 	}
-	if err := api.KillRuntimeProcess(context.Background(), 1, false); err == nil {
+	if err := api.KillRuntimeProcess(context.Background(), 1, false, ""); err == nil {
 		t.Fatalf("expected KillRuntimeProcess to reject PID 1")
+	}
+}
+
+func TestParseWindowsProcessJSONWithUTF8AndBOM(t *testing.T) {
+	// Include UTF-8 BOM + Chinese characters (including "誠", whose GBK second byte is 0x5C).
+	raw := append([]byte{0xEF, 0xBB, 0xBF}, []byte(`[{"ProcessId":301,"ParentProcessId":300,"Name":"誠n.exe","CommandLine":"C:\\用户\\誠n.exe --port 5173","WorkingSetSize":2097152,"StartUnix":1700000000}]`)...)
+	rows, err := parseWindowsProcessJSON(raw, 1700000045)
+	if err != nil {
+		t.Fatalf("parseWindowsProcessJSON failed: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("expected 1 row, got %d", len(rows))
+	}
+	r := rows[0]
+	if r.PID != 301 || r.PPID != 300 || r.MemoryKB != 2048 || r.ElapsedSec != 45 || r.StartedAtUnix != 1700000000 || r.Name != "誠n.exe" {
+		t.Fatalf("unexpected Windows process row: %+v", r)
+	}
+
+	// Single-object JSON (when CIM returns 1 process) must also parse cleanly.
+	single := []byte(`{"ProcessId":401,"ParentProcessId":400,"Name":"node.exe","CommandLine":"","WorkingSetSize":1024,"StartUnix":1700000040}`)
+	singleRows, err := parseWindowsProcessJSON(single, 1700000045)
+	if err != nil || len(singleRows) != 1 || singleRows[0].Command != "node.exe" || singleRows[0].ElapsedSec != 5 {
+		t.Fatalf("unexpected single-object parse: rows=%+v err=%v", singleRows, err)
+	}
+}
+
+func TestWindowsPIDReuseBreaksFalseParentChildLink(t *testing.T) {
+	// Simulate PID reuse: unrelated process 999 started at t=100 with stale PPID=300;
+	// new adapter PID=300 started much later at t=500.
+	rows := []osProcessRow{
+		{PID: 100, PPID: 1, StartedAtUnix: 50, Name: "vane", Command: "vane"},
+		{PID: 200, PPID: 100, StartedAtUnix: 400, Name: "node", Command: "node sidecar.mjs"},
+		{PID: 300, PPID: 200, StartedAtUnix: 500, Name: "claude-acp", Command: "claude-code-acp"},
+		{PID: 301, PPID: 300, StartedAtUnix: 510, Name: "vite", Command: "vite --port 5173"},
+		{PID: 999, PPID: 300, StartedAtUnix: 100, Name: "unrelated", Command: "unrelated.exe"},
+	}
+	adapters := []RuntimeAdapter{
+		{Key: "claude::/repo", AgentID: "claude-code", PID: 300, Users: 1, SessionKeys: []string{"c1"}},
+	}
+
+	procs, _, _ := buildManagedProcesses(rows, 200, adapters, nil, 100)
+	for _, p := range procs {
+		if p.PID == 999 {
+			t.Fatalf("PID-reused unrelated process 999 must not appear in managed processes: %+v", p)
+		}
+	}
+	if isManagedDescendantPIDWithProtected(rows, 999, 200, []int{300}, nil, 100) {
+		t.Fatalf("PID-reused unrelated process 999 must be rejected by isManagedDescendantPID")
+	}
+	if isManagedDescendantPIDWithProtected(rows, 300, 200, []int{300}, nil, 100) {
+		t.Fatalf("adapter root PID 300 must be rejected by isManagedDescendantPIDWithProtected")
+	}
+	if !isManagedDescendantPIDWithProtected(rows, 301, 200, []int{300}, nil, 100) {
+		t.Fatalf("real child PID 301 must be allowed")
+	}
+}
+
+func TestCollectDescendantPIDs(t *testing.T) {
+	rows := []osProcessRow{
+		{PID: 200, PPID: 100, StartedAtUnix: 100},
+		{PID: 300, PPID: 200, StartedAtUnix: 110}, // adapter root
+		{PID: 301, PPID: 300, StartedAtUnix: 120}, // wrapper sh -c
+		{PID: 302, PPID: 301, StartedAtUnix: 121}, // pnpm
+		{PID: 303, PPID: 302, StartedAtUnix: 122}, // vite dev server
+		{PID: 999, PPID: 301, StartedAtUnix: 50},  // stale PID reuse
+	}
+	got := collectDescendantPIDs(rows, 301, map[int]bool{100: true, 200: true, 300: true})
+	// Deepest descendants first, target last, excluding PID-reused 999.
+	if len(got) != 3 || got[0] != 303 || got[1] != 302 || got[2] != 301 {
+		t.Fatalf("collectDescendantPIDs = %v, want [303 302 301]", got)
 	}
 }
 

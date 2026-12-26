@@ -1238,6 +1238,7 @@ type RuntimeOverview struct {
 	BtwThreads     []RuntimeBtwThread  `json:"btwThreads,omitempty"`
 	ActiveInstalls []string            `json:"activeInstalls,omitempty"`
 	ActiveJobs     []RuntimeJobSummary `json:"activeJobs,omitempty"`
+	Warnings       []string            `json:"warnings,omitempty"`
 }
 
 // RuntimeAdapter describes one live ACP agent adapter process cached by sidecar.

@@ -1,8 +1,11 @@
 package host
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"sort"
 	"strings"
@@ -25,6 +28,74 @@ type sidecarRuntimeAdapter struct {
 	Users       int      `json:"users"`
 	Idle        bool     `json:"idle"`
 	SessionKeys []string `json:"sessionKeys"`
+}
+
+type winProcessJSONEntry struct {
+	ProcessId       int    `json:"ProcessId"`
+	ParentProcessId int    `json:"ParentProcessId"`
+	Name            string `json:"Name"`
+	CommandLine     string `json:"CommandLine"`
+	WorkingSetSize  int64  `json:"WorkingSetSize"`
+	StartUnix       int64  `json:"StartUnix"`
+}
+
+// parseWindowsProcessJSON parses UTF-8 JSON emitted by Get-CimInstance
+// Win32_Process (array or single object, with optional UTF-8 BOM) into
+// osProcessRow entries with StartedAtUnix and ElapsedSec populated.
+func parseWindowsProcessJSON(raw []byte, nowUnix int64) ([]osProcessRow, error) {
+	trimmed := strings.TrimSpace(string(bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})))
+	if trimmed == "" {
+		return nil, errors.New("进程列表输出为空")
+	}
+	var entries []winProcessJSONEntry
+	if strings.HasPrefix(trimmed, "[") {
+		if err := json.Unmarshal([]byte(trimmed), &entries); err != nil {
+			return nil, err
+		}
+	} else if strings.HasPrefix(trimmed, "{") {
+		var single winProcessJSONEntry
+		if err := json.Unmarshal([]byte(trimmed), &single); err != nil {
+			return nil, err
+		}
+		entries = []winProcessJSONEntry{single}
+	} else {
+		return nil, errors.New("进程列表输出格式无效")
+	}
+	rows := make([]osProcessRow, 0, len(entries))
+	for _, e := range entries {
+		if e.ProcessId <= 0 {
+			continue
+		}
+		cmdLine := strings.TrimSpace(e.CommandLine)
+		if cmdLine == "" {
+			cmdLine = e.Name
+		}
+		elapsed := int64(0)
+		if e.StartUnix > 0 && nowUnix >= e.StartUnix {
+			elapsed = nowUnix - e.StartUnix
+		}
+		rows = append(rows, osProcessRow{
+			PID:           e.ProcessId,
+			PPID:          e.ParentProcessId,
+			MemoryKB:      e.WorkingSetSize / 1024,
+			ElapsedSec:    elapsed,
+			StartedAtUnix: e.StartUnix,
+			Name:          e.Name,
+			Command:       cmdLine,
+		})
+	}
+	return rows, nil
+}
+
+// isValidParentChildEdge guards against OS PID reuse (especially on Windows,
+// where ParentProcessId is not rewritten when a parent exits): when both
+// timestamps are known, a parent cannot have started strictly after its child
+// (allowing a small 2s tolerance for rounding/clock jitter).
+func isValidParentChildEdge(parent, child osProcessRow) bool {
+	if parent.StartedAtUnix > 0 && child.StartedAtUnix > 0 && parent.StartedAtUnix > child.StartedAtUnix+2 {
+		return false
+	}
+	return true
 }
 
 func (h *Host) listActiveInstalls() []string {
@@ -98,11 +169,16 @@ func (h *Host) listActiveJobs() []RuntimeJobSummary {
 }
 
 func isInternalRuntimeProcess(row osProcessRow) bool {
-	cmd := row.Command
+	cmd := strings.ToLower(row.Command)
 	if strings.Contains(cmd, "--space-mcp") {
 		return true
 	}
-	if row.Name == "ps" || row.Name == "lsof" {
+	name := strings.ToLower(row.Name)
+	switch name {
+	case "ps", "lsof", "ss", "netstat", "netstat.exe":
+		return true
+	}
+	if strings.Contains(cmd, "win32_process") && strings.Contains(name, "powershell") {
 		return true
 	}
 	return false
@@ -122,9 +198,14 @@ func buildManagedProcesses(
 		return []RuntimeProcess{}, 0, 0
 	}
 	byPID := make(map[int]osProcessRow, len(rows))
-	children := make(map[int][]int, len(rows))
 	for _, r := range rows {
 		byPID[r.PID] = r
+	}
+	children := make(map[int][]int, len(rows))
+	for _, r := range rows {
+		if parent, ok := byPID[r.PPID]; ok && !isValidParentChildEdge(parent, r) {
+			continue
+		}
 		children[r.PPID] = append(children[r.PPID], r.PID)
 	}
 
@@ -292,7 +373,9 @@ func (h *Host) runtimeOverview(ctx context.Context) (RuntimeOverview, error) {
 		var status sidecarRuntimeStatus
 		err := sc.call(rpcCtx, "runtime_status", map[string]any{}, &status)
 		cancel()
-		if err == nil {
+		if err != nil {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("Sidecar 适配器状态采集失败：%v", err))
+		} else {
 			if status.PID > 0 {
 				res.SidecarPID = status.PID
 			}
@@ -328,7 +411,11 @@ func (h *Host) runtimeOverview(ctx context.Context) (RuntimeOverview, error) {
 	}
 
 	rows, err := inspectProcessTable(ctx)
-	if err != nil || len(rows) == 0 {
+	if err != nil {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("受管进程表采集失败（可能超时或受限）：%v", err))
+		return res, nil
+	}
+	if len(rows) == 0 {
 		return res, nil
 	}
 
@@ -405,8 +492,8 @@ func (h *Host) cachedListeningPorts(ctx context.Context, pids []int) map[int][]i
 	return fresh
 }
 
-// parseNetstatListeningPorts parses `netstat -ano -p tcp` output (Windows)
-// and filters results to the requested PID set.
+// parseNetstatListeningPorts parses `netstat -ano` output (Windows, IPv4 + IPv6)
+// and filters results to TCP LISTENING rows in the requested PID set.
 func parseNetstatListeningPorts(raw []byte, wantPIDs map[int]bool) map[int][]int {
 	seen := map[int]map[int]struct{}{}
 	for _, line := range strings.Split(string(raw), "\n") {
@@ -462,18 +549,29 @@ func parseNetstatListeningPorts(raw []byte, wantPIDs map[int]bool) map[int][]int
 	return out
 }
 
-// isManagedDescendantPID checks that targetPID is strictly a descendant of the
-// host's alive sidecar or built-in terminals, never the host itself, sidecar
-// itself, or an unrelated OS process.
+// isManagedDescendantPID checks that targetPID is strictly a valid descendant of
+// the host's alive sidecar or built-in terminals, rejecting host self, sidecar
+// itself, adapter roots, terminal roots, unrelated OS processes, and false links
+// caused by PID reuse (parent StartedAtUnix > child StartedAtUnix + 2).
 func isManagedDescendantPID(rows []osProcessRow, targetPID int, sidecarPID int, termPIDs []int, selfPID int) bool {
+	return isManagedDescendantPIDWithProtected(rows, targetPID, sidecarPID, nil, termPIDs, selfPID)
+}
+
+func isManagedDescendantPIDWithProtected(rows []osProcessRow, targetPID int, sidecarPID int, adapterPIDs []int, termPIDs []int, selfPID int) bool {
 	if targetPID <= 1 || targetPID == selfPID || targetPID == sidecarPID {
 		return false
 	}
-	parentByPID := make(map[int]int, len(rows))
-	for _, r := range rows {
-		parentByPID[r.PID] = r.PPID
+	for _, ap := range adapterPIDs {
+		if ap > 0 && targetPID == ap {
+			return false
+		}
 	}
-	if _, exists := parentByPID[targetPID]; !exists {
+	byPID := make(map[int]osProcessRow, len(rows))
+	for _, r := range rows {
+		byPID[r.PID] = r
+	}
+	curRow, exists := byPID[targetPID]
+	if !exists {
 		return false
 	}
 	roots := map[int]bool{}
@@ -488,21 +586,65 @@ func isManagedDescendantPID(rows []osProcessRow, targetPID int, sidecarPID int, 
 	if len(roots) == 0 {
 		return false
 	}
-	cur := targetPID
 	for depth := 0; depth < 64; depth++ {
-		ppid, ok := parentByPID[cur]
-		if !ok || ppid <= 0 || ppid == cur {
+		ppid := curRow.PPID
+		if ppid <= 0 || ppid == curRow.PID {
+			return false
+		}
+		parentRow, hasParent := byPID[ppid]
+		if hasParent && !isValidParentChildEdge(parentRow, curRow) {
 			return false
 		}
 		if roots[ppid] {
 			return true
 		}
-		cur = ppid
+		if !hasParent {
+			return false
+		}
+		curRow = parentRow
 	}
 	return false
 }
 
-func (h *Host) killRuntimeProcess(ctx context.Context, pid int, force bool) error {
+// collectDescendantPIDs returns valid descendants of targetPID followed by
+// targetPID itself (deepest descendants first) while respecting creation-time
+// edges and skipping protected PIDs (host, sidecar, adapter roots, terminals).
+func collectDescendantPIDs(rows []osProcessRow, targetPID int, protected map[int]bool) []int {
+	if targetPID <= 1 {
+		return nil
+	}
+	byPID := make(map[int]osProcessRow, len(rows))
+	for _, r := range rows {
+		byPID[r.PID] = r
+	}
+	children := make(map[int][]int, len(rows))
+	for _, r := range rows {
+		if parent, ok := byPID[r.PPID]; ok && !isValidParentChildEdge(parent, r) {
+			continue
+		}
+		children[r.PPID] = append(children[r.PPID], r.PID)
+	}
+	visited := map[int]bool{targetPID: true}
+	bfs := []int{targetPID}
+	for i := 0; i < len(bfs); i++ {
+		p := bfs[i]
+		for _, ch := range children[p] {
+			if ch <= 1 || visited[ch] || protected[ch] {
+				continue
+			}
+			visited[ch] = true
+			bfs = append(bfs, ch)
+		}
+	}
+	// Reverse BFS order so grandchildren/children are signaled before their wrapper parent.
+	out := make([]int, len(bfs))
+	for i := range bfs {
+		out[i] = bfs[len(bfs)-1-i]
+	}
+	return out
+}
+
+func (h *Host) killRuntimeProcess(ctx context.Context, pid int, force bool, expectedCommand string) error {
 	if pid <= 1 || pid == os.Getpid() {
 		return errors.New("拒绝终止无效或受保护的进程")
 	}
@@ -510,8 +652,29 @@ func (h *Host) killRuntimeProcess(ctx context.Context, pid int, force bool) erro
 		ctx = context.Background()
 	}
 	sidecarPID := 0
-	if sc := h.aliveSidecar(); sc != nil && sc.cmd != nil && sc.cmd.Process != nil {
-		sidecarPID = sc.cmd.Process.Pid
+	var adapterPIDs []int
+	if sc := h.aliveSidecar(); sc != nil {
+		if sc.cmd != nil && sc.cmd.Process != nil {
+			sidecarPID = sc.cmd.Process.Pid
+		}
+		rpcCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		var status sidecarRuntimeStatus
+		if err := sc.call(rpcCtx, "runtime_status", map[string]any{}, &status); err == nil {
+			if status.PID > 0 {
+				sidecarPID = status.PID
+			}
+			for _, a := range status.Adapters {
+				if a.PID > 0 {
+					adapterPIDs = append(adapterPIDs, a.PID)
+				}
+			}
+		}
+		cancel()
+	}
+	for _, ap := range adapterPIDs {
+		if pid == ap {
+			return errors.New("不能直接终止共享适配器根进程，请先停止对应会话或使用「回收空闲」")
+		}
 	}
 	terms := h.listTerms()
 	termPIDs := make([]int, 0, len(terms))
@@ -524,10 +687,33 @@ func (h *Host) killRuntimeProcess(ctx context.Context, pid int, force bool) erro
 	if err != nil {
 		return errors.New("无法校验进程归属，已拒绝终止操作")
 	}
-	if !isManagedDescendantPID(rows, pid, sidecarPID, termPIDs, os.Getpid()) {
+	if !isManagedDescendantPIDWithProtected(rows, pid, sidecarPID, adapterPIDs, termPIDs, os.Getpid()) {
 		return errors.New("只能终止由当前工作台派生的子进程")
 	}
-	return terminatePID(pid, force)
+	if wantCmd := strings.TrimSpace(expectedCommand); wantCmd != "" {
+		matched := false
+		for _, r := range rows {
+			if r.PID == pid {
+				matched = strings.TrimSpace(r.Command) == wantCmd
+				break
+			}
+		}
+		if !matched {
+			return errors.New("目标进程已变更或 PID 已被复用，请刷新运行总览后重试")
+		}
+	}
+	protected := map[int]bool{os.Getpid(): true}
+	if sidecarPID > 0 {
+		protected[sidecarPID] = true
+	}
+	for _, ap := range adapterPIDs {
+		protected[ap] = true
+	}
+	for _, tp := range termPIDs {
+		protected[tp] = true
+	}
+	treePIDs := collectDescendantPIDs(rows, pid, protected)
+	return terminatePIDTree(treePIDs, force)
 }
 
 func (h *Host) reclaimIdleAdapter(ctx context.Context, adapterKey string) error {

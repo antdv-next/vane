@@ -1517,4 +1517,5 @@ export interface RuntimeOverview {
   btwThreads?: RuntimeBtwThread[];
   activeInstalls?: string[];
   activeJobs?: RuntimeJobSummary[];
+  warnings?: string[];
 }

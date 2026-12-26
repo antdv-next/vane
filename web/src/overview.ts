@@ -286,19 +286,18 @@ export function matchSharedAdapterProcessSession(
 
   let bestKey: string | null = null;
   let bestScore = 0;
+  let tied = false;
 
   for (const key of sessionKeys) {
     const cmds = activeCommandsBySession.get(key);
     if (!cmds || cmds.length === 0) continue;
+    let sessionBest = 0;
     for (const raw of cmds) {
       const target = raw.trim().toLowerCase();
       if (!target) continue;
       if (cmdLower.includes(target) || target.includes(cmdLower)) {
         const score = 100 + Math.min(target.length, 80);
-        if (score > bestScore) {
-          bestScore = score;
-          bestKey = key;
-        }
+        if (score > sessionBest) sessionBest = score;
         continue;
       }
       const tokens = tokenizeCommand(target);
@@ -308,12 +307,18 @@ export function matchSharedAdapterProcessSession(
       }
       if (hits > 0) {
         const score = hits * 10;
-        if (score > bestScore) {
-          bestScore = score;
-          bestKey = key;
-        }
+        if (score > sessionBest) sessionBest = score;
+      }
+    }
+    if (sessionBest > 0) {
+      if (sessionBest > bestScore) {
+        bestScore = sessionBest;
+        bestKey = key;
+        tied = false;
+      } else if (sessionBest === bestScore) {
+        tied = true;
       }
     }
   }
-  return bestKey;
+  return tied ? null : bestKey;
 }

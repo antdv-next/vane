@@ -43,3 +43,16 @@ func TestParseLsofPorts(t *testing.T) {
 		t.Fatalf("parseLsofPorts = %#v, want %#v", got, want)
 	}
 }
+
+func TestParseSsPorts(t *testing.T) {
+	raw := []byte(`State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process
+LISTEN 0      511    127.0.0.1:5173     0.0.0.0:*         users:(("node",pid=301,fd=21))
+LISTEN 0      511    [::1]:4311         [::]:*            users:(("vite",pid=301,fd=22))
+LISTEN 0      128    0.0.0.0:9000       0.0.0.0:*         users:(("other",pid=999,fd=9))
+`)
+	got := parseSsPorts(raw, map[int]bool{301: true})
+	want := map[int][]int{301: {4311, 5173}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("parseSsPorts = %#v, want %#v", got, want)
+	}
+}

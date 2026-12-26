@@ -752,6 +752,20 @@ async function focusTrajectoryToolCall(toolCallId: string) {
 }
 
 watch(
+  () => store.activeId,
+  () => {
+    store.trajectoryFocusTarget = null;
+  },
+);
+
+watch(
+  () => props.open,
+  (isOpen) => {
+    if (!isOpen) store.trajectoryFocusTarget = null;
+  },
+);
+
+watch(
   () => [store.trajectoryFocusTarget?.seq, props.open, records.value.length] as const,
   ([seq, isOpen]) => {
     if (!seq || !isOpen || !store.trajectoryFocusTarget) return;

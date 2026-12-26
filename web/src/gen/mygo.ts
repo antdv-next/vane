@@ -564,6 +564,94 @@ export interface RemoteWebhook {
   includeDetails?: boolean;
 }
 
+/** RuntimeAdapter describes one live ACP agent adapter process cached by sidecar. */
+export interface RuntimeAdapter {
+  key: string;
+  agentId: string;
+  agentName: string;
+  cwd?: string;
+  command?: string;
+  pid?: number;
+  startedAt?: number;
+  users: number;
+  idle: boolean;
+  sessionKeys: string[];
+  cpuPercent?: number;
+  memoryKb?: number;
+  elapsedSec?: number;
+  ports?: number[];
+}
+
+/** RuntimeBtwThread links an ephemeral in-memory btw (旁聊) thread to its parent conversation. */
+export interface RuntimeBtwThread {
+  id: string;
+  parentId: string;
+  status: string;
+  agentId?: string;
+}
+
+/** RuntimeJobSummary describes an actively running scheduled job. */
+export interface RuntimeJobSummary {
+  jobId: string;
+  name: string;
+  botId: string;
+  conversationId?: string;
+  startedAt?: number;
+}
+
+/**
+ * RuntimeOverview is an on-demand snapshot of managed runtime entities
+ * (sidecar, ACP agent adapters, built-in terminals, managed child processes,
+ * active installs, and running scheduled jobs) displayed in the Overview panel.
+ */
+export interface RuntimeOverview {
+  capturedAt: number;
+  sidecarPid?: number;
+  sidecarAlive: boolean;
+  sidecarMemoryKb?: number;
+  sidecarCpuPercent?: number;
+  adapters: RuntimeAdapter[];
+  terminals: RuntimeTerminal[];
+  processes: RuntimeProcess[];
+  btwThreads?: RuntimeBtwThread[];
+  activeInstalls?: string[];
+  activeJobs?: RuntimeJobSummary[];
+  warnings?: string[];
+}
+
+/**
+ * RuntimeProcess describes one OS child process discovered under the host's
+ * managed roots (sidecar / ACP agent adapters / built-in terminals).
+ */
+export interface RuntimeProcess {
+  pid: number;
+  ppid: number;
+  /** "adapter" | "terminal" | "sidecar" */
+  ownerKind: string;
+  /** adapter key, terminal id, or "sidecar" */
+  ownerId: string;
+  /** uniquely attributed session key when available */
+  sessionKey?: string;
+  name: string;
+  command: string;
+  cpuPercent?: number;
+  memoryKb?: number;
+  elapsedSec?: number;
+  ports?: number[];
+  /** internal helper such as space MCP bridge */
+  internal?: boolean;
+}
+
+/** RuntimeTerminal describes one live built-in PTY terminal owned by Host. */
+export interface RuntimeTerminal {
+  id: string;
+  cwd: string;
+  shell: string;
+  pid?: number;
+  startedAt?: number;
+  closed: boolean;
+}
+
 /** ScheduleRun records one execution attempt of a ScheduledJob. */
 export interface ScheduleRun {
   id: string;
@@ -1793,6 +1881,13 @@ export const Host = {
    * queue and explicitly cancels its active run so the task executes immediately.
    */
   interruptSpaceQueuedTask: bind<[string, string, string, string], void>("Host.InterruptSpaceQueuedTask", (id: string, sessionID: string, botID: string, runID: string) => [id, sessionID, botID, runID]),
+  /**
+   * KillRuntimeProcess terminates a child process (and its descendant subtree)
+   * verified to belong to this host's sidecar or built-in terminal process trees.
+   * When expectedCommand is non-empty, it must still match the live process
+   * command line so PID reuse during confirmation cannot kill an unrelated process.
+   */
+  killRuntimeProcess: bind<[number, boolean, string], void>("Host.KillRuntimeProcess", (pid: number, force: boolean, expectedCommand: string) => [pid, force, expectedCommand]),
   /** ListDir lists the subdirectories of path, for the folder picker. */
   listDir: bind<[string], DirListing>("Host.ListDir", (path: string) => [path]),
   /**
@@ -1868,6 +1963,8 @@ export const Host = {
    * keeps every JSON RPC frame comfortably under the remote-control frame cap.
    */
   readTransferArchive: bind<[string, number, number], TransferChunk>("Host.ReadTransferArchive", (token: string, offset: number, maxBytes: number) => [token, offset, maxBytes]),
+  /** ReclaimIdleAdapter disposes an idle cached ACP agent process inside sidecar. */
+  reclaimIdleAdapter: bind<[string], void>("Host.ReclaimIdleAdapter", (adapterKey: string) => [adapterKey]),
   /**
    * Refresh re-reads settings/Bots, conversation records, and collaboration
    * spaces from disk so changes made by an agent or another host process show up
@@ -1934,6 +2031,12 @@ export const Host = {
   reveal: bind<[string], void>("Host.Reveal", (path: string) => [path]),
   /** RunScheduleNow immediately triggers a scheduled job outside its normal schedule. */
   runScheduleNow: bind<[string], ScheduleRun>("Host.RunScheduleNow", (id: string) => [id]),
+  /**
+   * RuntimeOverview returns an on-demand snapshot of managed runtime entities
+   * (sidecar, ACP agent adapters, built-in terminals, managed child processes,
+   * active installs, and running scheduled jobs).
+   */
+  runtimeOverview: bind<[], RuntimeOverview>("Host.RuntimeOverview", () => []),
   /** SaveBotFiles writes a bot's SOUL.md and MEMORY.md atomically to disk. */
   saveBotFiles: bind<[string, string, string], BotFiles>("Host.SaveBotFiles", (botID: string, soul: string, memory: string) => [botID, soul, memory]),
   /** SaveSchedule creates or updates a scheduled job and persists it to schedules.json. */

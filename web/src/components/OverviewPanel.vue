@@ -5,6 +5,7 @@ import { Button, Modal, Segmented, Tooltip, message } from "antdv-next";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, inApp } from "../api";
 import {
+  extractToolCommand,
   extractTurnActivities,
   formatDurationMs,
   formatElapsedSec,
@@ -14,6 +15,7 @@ import {
   type CommandActivity,
   type SubagentActivity,
 } from "../overview";
+import { isRemoteActive } from "../remote/hosts";
 import { spaceActorLabel } from "../spaceInstances";
 import {
   activeMeta,
@@ -538,12 +540,39 @@ const terminalChildCounts = computed(() => {
 
 const activeCommandsBySession = computed(() => {
   const map = new Map<string, string[]>();
-  for (const row of chatRows.value) {
-    if (row.activeCommands.length > 0) {
+  // Always scan ALL conversations regardless of scopeMode so shared-adapter
+  // heuristic attribution never misattributes sibling sessions under "current".
+  for (const id of Object.keys(store.metas)) {
+    const acts = extractTurnActivities(store.transcripts[id]);
+    if (acts.activeCommands.length > 0) {
       map.set(
-        row.meta.id,
-        row.activeCommands.map((c) => c.command || c.title).filter(Boolean),
+        id,
+        acts.activeCommands.map((c) => c.command || c.title).filter(Boolean),
       );
+    }
+  }
+  // Include active Space worker execute commands too.
+  for (const sp of Object.values(store.spaces)) {
+    for (const sess of sp.sessions ?? []) {
+      const items = store.spaceTranscriptSessions[sess.id]?.state.items ?? store.spaceTranscripts[sess.id]?.items ?? [];
+      for (const item of items) {
+        if (item.kind !== "bot_run" || item.end) continue;
+        const cmds: string[] = [];
+        for (const seg of item.segments) {
+          if (seg.kind !== "tools") continue;
+          for (const call of seg.calls) {
+            if ((call.status === "in_progress" || call.status === "pending") && call.kind === "execute") {
+              const cmd = extractToolCommand(call) || call.title || "";
+              if (cmd) cmds.push(cmd);
+            }
+          }
+        }
+        if (cmds.length > 0) {
+          const key = `space:${sp.id}:${sess.id}:${spaceActorId(item)}`;
+          const prev = map.get(key);
+          map.set(key, prev ? [...prev, ...cmds] : cmds);
+        }
+      }
     }
   }
   return map;
@@ -667,8 +696,22 @@ async function stopSpaceAll(spaceId: string, sessionId: string) {
   }
 }
 
+const isWindowsHost = computed(() => store.boot?.platform === "windows");
+
+const canOpenLocalPort = computed(() => {
+  if (inApp) return true;
+  if (isRemoteActive()) return false;
+  if (typeof window === "undefined") return true;
+  const host = window.location.hostname;
+  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+});
+
 function openPort(port: number) {
-  const url = `http://127.0.0.1:${port}`;
+  if (!canOpenLocalPort.value) {
+    message.info(`端口 :${port} 监听在宿主机本机，远程访问模式下无法直接从当前设备打开`);
+    return;
+  }
+  const url = `http://localhost:${port}`;
   if (inApp) {
     void api.openLink(url, "").catch((e) => message.error(e instanceof Error ? e.message : String(e)));
   } else {
@@ -677,18 +720,19 @@ function openPort(port: number) {
 }
 
 function confirmKillProcess(proc: RuntimeProcess, force = false) {
+  const effectiveForce = isWindowsHost.value ? true : force;
   Modal.confirm({
     centered: true,
-    title: force ? `强制终止进程 ${proc.name}？` : `终止进程 ${proc.name}？`,
+    title: effectiveForce ? `强制终止进程 ${proc.name}？` : `终止进程 ${proc.name}？`,
     content: `PID ${proc.pid} · ${proc.command.slice(0, 140)}`,
-    okText: force ? "强制终止" : "终止",
+    okText: effectiveForce ? "强制终止" : "终止",
     cancelText: "取消",
     okButtonProps: { danger: true },
     onOk: async () => {
       const key = `kill:${proc.pid}`;
       setBusy(key, true);
       try {
-        await api.killRuntimeProcess(proc.pid, force);
+        await api.killRuntimeProcess(proc.pid, effectiveForce, proc.command);
         message.success(`已向进程 ${proc.pid} 发送终止信号`);
         setTimeout(() => void fetchSnapshot(), 350);
       } catch (e) {
@@ -865,6 +909,16 @@ const lastCapturedLabel = computed(() => {
       >
         <Icon icon="lucide:shield-alert" :width="14" :height="14" class="flex-none" />
         <span class="flex-1 min-w-0 truncate">采集运行时快照失败：{{ fetchError }}</span>
+      </div>
+
+      <div
+        v-if="snapshot?.warnings && snapshot.warnings.length > 0"
+        class="rounded-[9px] px-2.5 py-2 bg-warn-soft text-warn text-[11.5px] flex flex-col gap-1"
+      >
+        <div v-for="(w, idx) in snapshot.warnings" :key="idx" class="flex items-start gap-1.5">
+          <Icon icon="lucide:shield-alert" :width="13" :height="13" class="flex-none mt-[1px]" />
+          <span class="flex-1 min-w-0 break-words">{{ w }}</span>
+        </div>
       </div>
 
       <!-- 1. Attention / Pending -->
@@ -1288,7 +1342,7 @@ const lastCapturedLabel = computed(() => {
               <span v-if="proc.elapsedSec" class="text-[10px] font-mono text-ink-3">
                 · {{ formatElapsedSec(proc.elapsedSec) }}
               </span>
-              <Tooltip title="终止该进程（SIGTERM）" :mouse-enter-delay="0.35">
+              <Tooltip v-if="!isWindowsHost" title="终止该进程（SIGTERM）" :mouse-enter-delay="0.35">
                 <button
                   type="button"
                   class="w-[20px] h-[20px] inline-grid place-items-center border-0 p-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer hover:bg-err-soft hover:text-err"
@@ -1298,7 +1352,7 @@ const lastCapturedLabel = computed(() => {
                   <Icon icon="lucide:x" :width="11.5" :height="11.5" />
                 </button>
               </Tooltip>
-              <Tooltip title="强制终止该进程（SIGKILL）" :mouse-enter-delay="0.35">
+              <Tooltip :title="isWindowsHost ? '终止该进程（taskkill /F /T）' : '强制终止该进程（SIGKILL）'" :mouse-enter-delay="0.35">
                 <button
                   type="button"
                   class="w-[20px] h-[20px] inline-grid place-items-center border-0 p-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer hover:bg-err-soft hover:text-err"
@@ -1334,7 +1388,8 @@ const lastCapturedLabel = computed(() => {
                 :key="port"
                 type="button"
                 class="inline-flex items-center gap-1 h-[18px] px-1.5 rounded-[5px] border-0 bg-ok-soft text-ok text-[10px] font-mono cursor-pointer hover:opacity-85"
-                :title="`打开 http://127.0.0.1:${port}`"
+                :class="{ 'opacity-65': !canOpenLocalPort }"
+                :title="canOpenLocalPort ? `打开 http://localhost:${port}` : `宿主机本机端口 :${port}（远程模式下不可直达）`"
                 @click="openPort(port)"
               >
                 <Icon icon="lucide:globe" :width="10" :height="10" />

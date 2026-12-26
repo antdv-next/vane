@@ -130,5 +130,14 @@ describe("overview helpers", () => {
     expect(
       matchSharedAdapterProcessSession("pnpm test:web", ["conv-a", "conv-b"], activeCmds),
     ).toBe("conv-a");
+
+    // Tied top scores must return null instead of guessing the first session.
+    const tiedCmds = new Map<string, string[]>([
+      ["conv-a", ["vitest --watch"]],
+      ["conv-b", ["vitest --watch"]],
+    ]);
+    expect(
+      matchSharedAdapterProcessSession("vitest --watch", ["conv-a", "conv-b"], tiedCmds),
+    ).toBeNull();
   });
 });

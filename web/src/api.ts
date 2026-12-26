@@ -299,7 +299,8 @@ export const api = {
   termResize: (id: string, cols: number, rows: number) => call<void>("TermResize", id, cols, rows),
   termClose: (id: string) => call<void>("TermClose", id),
   runtimeOverview: () => call<RuntimeOverview>("RuntimeOverview"),
-  killRuntimeProcess: (pid: number, force = false) => call<void>("KillRuntimeProcess", pid, force),
+  killRuntimeProcess: (pid: number, force = false, expectedCommand = "") =>
+    call<void>("KillRuntimeProcess", pid, force, expectedCommand),
   reclaimIdleAdapter: (adapterKey: string) => call<void>("ReclaimIdleAdapter", adapterKey),
   remoteStatus: () => call<RemoteStatus>("RemoteStatus"),
   remoteStartPair: () => call<ActivePairSession>("RemoteStartPair"),

@@ -199,7 +199,7 @@ const cards = computed<LauncherCard[]>(() => {
       onClick: () => emit("openTool", "search"),
     },
   ];
-  if (store.navMode === "chat") {
+  if (store.navMode !== "space") {
     list.push({
       key: "trajectory",
       label: "调用轨迹",

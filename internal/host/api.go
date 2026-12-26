@@ -1556,10 +1556,12 @@ func (a *API) RuntimeOverview(ctx context.Context) (RuntimeOverview, error) {
 	return a.h.runtimeOverview(ctx)
 }
 
-// KillRuntimeProcess terminates a child process verified to belong to this
-// host's sidecar or built-in terminal process trees.
-func (a *API) KillRuntimeProcess(ctx context.Context, pid int, force bool) error {
-	return a.h.killRuntimeProcess(ctx, pid, force)
+// KillRuntimeProcess terminates a child process (and its descendant subtree)
+// verified to belong to this host's sidecar or built-in terminal process trees.
+// When expectedCommand is non-empty, it must still match the live process
+// command line so PID reuse during confirmation cannot kill an unrelated process.
+func (a *API) KillRuntimeProcess(ctx context.Context, pid int, force bool, expectedCommand string) error {
+	return a.h.killRuntimeProcess(ctx, pid, force, expectedCommand)
 }
 
 // ReclaimIdleAdapter disposes an idle cached ACP agent process inside sidecar.
