@@ -629,10 +629,12 @@ func TestSpaceMcpShim(t *testing.T) {
 	result, _ := list["result"].(map[string]any)
 	tools, _ := result["tools"].([]any)
 	wantTools := map[string]bool{
-		spaceWakeTool:    false,
-		spaceClaimTool:   false,
-		spaceReleaseTool: false,
-		spaceClaimsTool:  false,
+		spaceWakeTool:        false,
+		spaceClaimTool:       false,
+		spaceReleaseTool:     false,
+		spaceClaimsTool:      false,
+		spaceBoardGetTool:    false,
+		spaceBoardUpdateTool: false,
 	}
 	for _, rawTool := range tools {
 		tm, _ := rawTool.(map[string]any)
