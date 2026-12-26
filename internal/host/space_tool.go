@@ -111,7 +111,7 @@ func (h *Host) requestSpaceBoardGet(req spaceBoardGetRequest) map[string]any {
 	if !ok {
 		return map[string]any{"ok": false, "error": "仅可在协作空间会话中调用 space_board_get"}
 	}
-	board, err := h.getSpaceSessionBoard(spaceID, sessionID)
+	board, err := h.getSpaceSessionBoardReadOnly(spaceID, sessionID)
 	if err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}
 	}

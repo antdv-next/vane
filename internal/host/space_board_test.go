@@ -609,14 +609,206 @@ func TestSpaceBoardBotGuardrails(t *testing.T) {
 		t.Fatalf("human patch: %v", err)
 	}
 
-	// Bot MUST NOT delete human-approved D1 or human-checked A1.
-	delPayload, _ := json.Marshal(map[string]any{
-		"key":       feKey,
-		"decisions": []map[string]any{{"id": "D1", "remove": true}},
+	// Bot MUST NOT modify, reopen, or delete human-approved D1 or human-checked A1.
+	for _, tc := range []struct {
+		name    string
+		payload map[string]any
+	}{
+		{
+			name: "tamper approved decision title/summary/detail",
+			payload: map[string]any{
+				"key":       feKey,
+				"decisions": []map[string]any{{"id": "D1", "title": "偷偷改成方案 A", "summary": "改成 A", "detail": "新详情"}},
+			},
+		},
+		{
+			name: "reopen approved decision to pending",
+			payload: map[string]any{
+				"key":       feKey,
+				"decisions": []map[string]any{{"id": "D1", "status": "pending"}},
+			},
+		},
+		{
+			name: "delete approved decision",
+			payload: map[string]any{
+				"key":       feKey,
+				"decisions": []map[string]any{{"id": "D1", "remove": true}},
+			},
+		},
+		{
+			name: "tamper checked acceptance title",
+			payload: map[string]any{
+				"key":        feKey,
+				"acceptance": []map[string]any{{"id": "A1", "title": "篡改已签收验收项"}},
+			},
+		},
+		{
+			name: "uncheck checked acceptance",
+			payload: map[string]any{
+				"key":        feKey,
+				"acceptance": []map[string]any{{"id": "A1", "checked": false}},
+			},
+		},
+		{
+			name: "delete checked acceptance",
+			payload: map[string]any{
+				"key":        feKey,
+				"acceptance": []map[string]any{{"id": "A1", "remove": true}},
+			},
+		},
+	} {
+		raw, _ := json.Marshal(tc.payload)
+		res, err := h.onSidecarCall(spaceBoardUpdateTool, raw)
+		if err != nil {
+			t.Fatalf("%s: unexpected err: %v", tc.name, err)
+		}
+		if m, _ := res.(map[string]any); m["ok"] != false {
+			t.Fatalf("%s: expected rejected, got %+v", tc.name, m)
+		}
+	}
+
+	// Verify human-approved D1 and human-checked A1 remain completely unchanged.
+	after, err := api.GetSpaceSessionBoard(sp.ID, sid)
+	if err != nil {
+		t.Fatalf("GetSpaceSessionBoard after guardrail checks: %v", err)
+	}
+	if len(after.Data.Decisions) != 1 || after.Data.Decisions[0].Title != "选型确认" || after.Data.Decisions[0].Status != "approved" {
+		t.Fatalf("approved D1 mutated by bot: %+v", after.Data.Decisions)
+	}
+	if len(after.Data.Acceptance) != 1 || after.Data.Acceptance[0].Title != "全量单测通过" || !after.Data.Acceptance[0].Checked {
+		t.Fatalf("checked A1 mutated by bot: %+v", after.Data.Acceptance)
+	}
+}
+
+func TestSpaceBoardUnclosedCodeFenceDoesNotSwallowFollowingSections(t *testing.T) {
+	base := SpaceBoardData{
+		Title: "会话任务板",
+		Tasks: []SpaceBoardTask{
+			{ID: "T1", Owner: "后端", Title: "任务一", Status: "in_progress"},
+			{ID: "T2", Owner: "前端", Title: "任务二", Status: "todo"},
+		},
+		Decisions: []SpaceBoardDecision{
+			{ID: "D1", Title: "方案审批", Status: "pending", Summary: "推荐 B"},
+		},
+	}
+
+	// 1. Unclosed fence in goal must auto-close on render so T1/T2/D1 survive.
+	withUnclosedGoal := applySpaceBoardPatch(base, SpaceBoardPatch{
+		Goal: strPtr("x\n```\ncode without closing fence"),
+	}, "超管")
+	reparsedGoal := parseSpaceBoardMarkdown(renderSpaceBoardMarkdown(withUnclosedGoal))
+	if len(reparsedGoal.Tasks) != 2 || len(reparsedGoal.Decisions) != 1 {
+		t.Fatalf("unclosed fence in goal swallowed sections: tasks=%+v decisions=%+v", reparsedGoal.Tasks, reparsedGoal.Decisions)
+	}
+
+	// 2. Unclosed fence in item detail must auto-close on render so T2/D1 survive.
+	withUnclosedDetail := applySpaceBoardPatch(base, SpaceBoardPatch{
+		Tasks: []SpaceBoardTaskPatch{
+			{ID: "T1", Detail: strPtr("详情说明\n```go\nfmt.Println(\"unclosed\")")},
+		},
+	}, "后端")
+	reparsedDetail := parseSpaceBoardMarkdown(renderSpaceBoardMarkdown(withUnclosedDetail))
+	if len(reparsedDetail.Tasks) != 2 || reparsedDetail.Tasks[1].ID != "T2" || len(reparsedDetail.Decisions) != 1 {
+		t.Fatalf("unclosed fence in T1 detail swallowed T2/D1: tasks=%+v decisions=%+v", reparsedDetail.Tasks, reparsedDetail.Decisions)
+	}
+}
+
+func TestSpaceBoardPreservesTitlelessEntriesAndUserHTMLComments(t *testing.T) {
+	raw := `# 会话任务板
+
+<!-- 用户前言注释 --> 注释后的行尾文字
+
+## 目标与范围
+<!-- 用户目标注释 --> 目标正文
+
+## 任务与进度
+- [ ] T2 | bob |
+  无标题条目的详情也必须保留
+- [ ] T1 | alice | 正常任务
+`
+	parsed := parseSpaceBoardMarkdown(raw)
+	patched := applySpaceBoardPatch(parsed, SpaceBoardPatch{
+		Tasks: []SpaceBoardTaskPatch{{ID: "T1", Status: strPtr("done")}},
+	}, "你")
+	rendered := renderSpaceBoardMarkdown(patched)
+
+	for _, want := range []string{
+		"<!-- 用户前言注释 --> 注释后的行尾文字",
+		"<!-- 用户目标注释 --> 目标正文",
+		"- [ ] T2 | bob |",
+		"无标题条目的详情也必须保留",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("lost %q after structured update:\n%s", want, rendered)
+		}
+	}
+
+	// Verify idempotency on a second parse+render cycle.
+	reparsed := parseSpaceBoardMarkdown(rendered)
+	if len(reparsed.Tasks) != 1 || reparsed.Tasks[0].ID != "T1" || reparsed.Tasks[0].Status != "done" {
+		t.Fatalf("unexpected tasks on reparse: %+v", reparsed.Tasks)
+	}
+}
+
+func TestSpaceBoardDirectDiskEditNotSwallowedByMcpGetOrSecondOpen(t *testing.T) {
+	var mu sync.Mutex
+	var pushes []Push
+	h, api := newTestSpaceHost(t)
+	h.opts.Push = func(p Push) {
+		if p.Kind == "space_board" {
+			mu.Lock()
+			pushes = append(pushes, p)
+			mu.Unlock()
+		}
+	}
+
+	sp, err := api.CreateSpace(SpaceInput{
+		Name:         "space_board_get 防吞推送测试",
+		LeadBotID:    "bot-lead",
+		MemberBotIDs: []string{"bot-lead", "bot-fe"},
 	})
-	res, _ = h.onSidecarCall(spaceBoardUpdateTool, delPayload)
-	if m, _ := res.(map[string]any); m["ok"] != false {
-		t.Fatalf("expected deleting human-approved decision rejected, got %+v", m)
+	if err != nil {
+		t.Fatalf("CreateSpace: %v", err)
+	}
+	sid := sp.ActiveSessionID
+
+	detail, err := api.OpenSpace(sp.ID, sid)
+	if err != nil {
+		t.Fatalf("OpenSpace: %v", err)
+	}
+	mu.Lock()
+	before := len(pushes)
+	mu.Unlock()
+
+	// Scenario 1: Bot A edits BOARD.md directly -> Bot B calls space_board_get -> Bot A finishes.
+	if err := os.WriteFile(detail.Board.Path, []byte("# 会话任务板\n\n## 目标与范围\n直接编辑 1\n"), 0o644); err != nil {
+		t.Fatalf("direct write 1: %v", err)
+	}
+	getPayload, _ := json.Marshal(map[string]any{"key": spaceSessionKey(sp.ID, sid, "bot-fe")})
+	if _, err := h.onSidecarCall(spaceBoardGetTool, getPayload); err != nil {
+		t.Fatalf("space_board_get: %v", err)
+	}
+	h.syncSpaceSessionBoardFromDisk(sp.ID, sid)
+
+	mu.Lock()
+	after1 := len(pushes)
+	mu.Unlock()
+	if after1 != before+1 {
+		t.Fatalf("expected 1 push after direct edit + space_board_get + sync, got %d", after1-before)
+	}
+
+	// Scenario 2: Bot edits BOARD.md directly -> another tab calls OpenSpace -> must broadcast push so first tab updates too.
+	if err := os.WriteFile(detail.Board.Path, []byte("# 会话任务板\n\n## 目标与范围\n直接编辑 2\n"), 0o644); err != nil {
+		t.Fatalf("direct write 2: %v", err)
+	}
+	if _, err := api.OpenSpace(sp.ID, sid); err != nil {
+		t.Fatalf("second OpenSpace: %v", err)
+	}
+	mu.Lock()
+	after2 := len(pushes)
+	mu.Unlock()
+	if after2 != after1+1 {
+		t.Fatalf("expected second OpenSpace after disk change to broadcast push, got %d", after2-after1)
 	}
 }
 

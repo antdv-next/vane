@@ -2955,19 +2955,23 @@ export async function refreshSpaceBoard(spaceId: string, sessionId: string) {
 
 export async function saveSpaceBoard(spaceId: string, sessionId: string, markdown: string, baseHash = "") {
   const board = await api.saveSpaceSessionBoard(spaceId, sessionId, markdown, baseHash);
-  store.spaceBoards[sessionId] = board;
-  const sp = store.spaces[spaceId];
-  const target = sp?.sessions?.find((s) => s.id === sessionId);
-  if (target) target.boardSummary = board.summary;
+  if (shouldApplySpaceBoard(store.spaceBoards[sessionId], board)) {
+    store.spaceBoards[sessionId] = board;
+    const sp = store.spaces[spaceId];
+    const target = sp?.sessions?.find((s) => s.id === sessionId);
+    if (target) target.boardSummary = board.summary;
+  }
   return board;
 }
 
 export async function patchSpaceBoard(spaceId: string, sessionId: string, patch: SpaceBoardPatch) {
   const board = await api.patchSpaceSessionBoard(spaceId, sessionId, patch);
-  store.spaceBoards[sessionId] = board;
-  const sp = store.spaces[spaceId];
-  const target = sp?.sessions?.find((s) => s.id === sessionId);
-  if (target) target.boardSummary = board.summary;
+  if (shouldApplySpaceBoard(store.spaceBoards[sessionId], board)) {
+    store.spaceBoards[sessionId] = board;
+    const sp = store.spaces[spaceId];
+    const target = sp?.sessions?.find((s) => s.id === sessionId);
+    if (target) target.boardSummary = board.summary;
+  }
   return board;
 }
 

@@ -150,13 +150,23 @@ describe("space board store behaviors", () => {
     expect(storeMod.store.spaceBoards["ss-1"].revision).toBe(5);
   });
 
-  it("forwards baseHash in saveSpaceBoard", async () => {
+  it("forwards baseHash in saveSpaceBoard and ignores stale save/patch responses", async () => {
     const saved = makeBoard({ hash: "h3", revision: 6, updatedAt: 3000, markdown: "# saved" });
     mocks.api.saveSpaceSessionBoard.mockResolvedValueOnce(saved);
 
     const out = await storeMod.saveSpaceBoard("sp-1", "ss-1", "# saved", "h2");
     expect(mocks.api.saveSpaceSessionBoard).toHaveBeenCalledWith("sp-1", "ss-1", "# saved", "h2");
     expect(out.hash).toBe("h3");
+    expect(storeMod.store.spaceBoards["ss-1"].hash).toBe("h3");
+
+    // A stale save or patch response must not overwrite a newer board revision.
+    const stale = makeBoard({ hash: "h2", revision: 4, updatedAt: 2500, markdown: "# stale" });
+    mocks.api.saveSpaceSessionBoard.mockResolvedValueOnce(stale);
+    await storeMod.saveSpaceBoard("sp-1", "ss-1", "# stale", "h1");
+    expect(storeMod.store.spaceBoards["ss-1"].hash).toBe("h3");
+
+    mocks.api.patchSpaceSessionBoard.mockResolvedValueOnce(stale);
+    await storeMod.patchSpaceBoard("sp-1", "ss-1", { goal: "stale" });
     expect(storeMod.store.spaceBoards["ss-1"].hash).toBe("h3");
   });
 });

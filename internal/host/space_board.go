@@ -273,28 +273,28 @@ func (f *fenceTracker) observe(line string) {
 	}
 }
 
-func stripHTMLComments(lines []string) []string {
+var defaultBoardTemplateComments = map[string]bool{
+	"<!-- 说明本会话的核心目标、范围与约束 -->":                                  true,
+	"<!-- 格式：- [状态] T1 | 负责人 | 任务标题 | 进展或交付物 -->":                true,
+	"<!-- 状态：[ ] 待开始 · [/] 进行中 · [!] 阻塞 · [?] 待复核 · [x] 已完成 -->": true,
+	"<!-- 格式：- [状态] D1 | 审批事项 | 选项与推荐 | 审批结论 -->":                true,
+	"<!-- 状态：[?] 待审批 · [x] 已批准 · [-] 已驳回 -->":                    true,
+	"<!-- 格式：- [状态] V1 | 负责人/提出者 | 问题或待复核点 | 复核结论 -->":           true,
+	"<!-- 状态：[!] 待处理 · [?] 待复核 · [x] 已复核 -->":                    true,
+	"<!-- 格式：- [状态] A1 | 验收项 | 交付物或验证方式 -->":                     true,
+	"<!-- 状态：[ ] 待验收 · [x] 已验收 -->":                              true,
+}
+
+// stripTemplateComments removes only built-in placeholder comments emitted by
+// defaultSpaceSessionBoard / renderSpaceBoardMarkdown, preserving all user-written
+// HTML comments and any trailing text on comment lines.
+func stripTemplateComments(lines []string) []string {
 	out := make([]string, 0, len(lines))
 	var fence fenceTracker
-	inComment := false
 	for _, line := range lines {
 		wasInFence := fence.inFence
 		fence.observe(line)
-		if wasInFence || fence.inFence {
-			out = append(out, line)
-			continue
-		}
-		trim := strings.TrimSpace(line)
-		if inComment {
-			if strings.Contains(trim, "-->") {
-				inComment = false
-			}
-			continue
-		}
-		if strings.HasPrefix(trim, "<!--") {
-			if !strings.Contains(trim, "-->") {
-				inComment = true
-			}
+		if !wasInFence && !fence.inFence && defaultBoardTemplateComments[strings.TrimSpace(line)] {
 			continue
 		}
 		out = append(out, line)
@@ -302,8 +302,10 @@ func stripHTMLComments(lines []string) []string {
 	return out
 }
 
-// sanitizeGoalMarkdown ensures unindented "## " headings inside Goal prose
-// (outside fenced code blocks) cannot break top-level section parsing.
+// sanitizeGoalMarkdown ensures unindented "## " headings inside Goal/prose
+// blocks (outside fenced code blocks) cannot break top-level section parsing,
+// and closes any unclosed fenced code block so subsequent sections are never
+// swallowed.
 func sanitizeGoalMarkdown(goal string) string {
 	norm := strings.TrimSpace(strings.ReplaceAll(goal, "\r\n", "\n"))
 	if norm == "" {
@@ -318,20 +320,31 @@ func sanitizeGoalMarkdown(goal string) string {
 			lines[i] = "#" + line
 		}
 	}
+	if fence.inFence {
+		lines = append(lines, strings.Repeat(string(fence.fenceChar), fence.fenceLen))
+	}
 	return strings.Join(lines, "\n")
 }
 
 type rawBoardEntry struct {
-	mark   string
-	head   string
-	detail string
+	mark    string
+	head    string
+	rawLine string
+	detail  string
+}
+
+func formatRawBoardEntry(e rawBoardEntry) string {
+	var b strings.Builder
+	b.WriteString(strings.TrimRight(e.rawLine, " \t") + "\n")
+	writeIndentedBoardDetail(&b, e.detail)
+	return strings.TrimRight(b.String(), "\n")
 }
 
 // parseBoardEntries parses list entries inside a structured section while
 // preserving any leading free-form prose before the first list item and
 // respecting fenced code blocks.
 func parseBoardEntries(lines []string) (leadingProse string, entries []rawBoardEntry) {
-	clean := stripHTMLComments(lines)
+	clean := stripTemplateComments(lines)
 	var proseLines []string
 	var cur *rawBoardEntry
 	var detailLines []string
@@ -359,8 +372,9 @@ func parseBoardEntries(lines []string) (leadingProse string, entries []rawBoardE
 			if m := boardCheckboxRe.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
 				flush()
 				cur = &rawBoardEntry{
-					mark: m[1],
-					head: strings.TrimSpace(m[2]),
+					mark:    m[1],
+					head:    strings.TrimSpace(m[2]),
+					rawLine: line,
 				}
 				continue
 			}
@@ -368,8 +382,9 @@ func parseBoardEntries(lines []string) (leadingProse string, entries []rawBoardE
 			if strings.HasPrefix(trim, "- ") || strings.HasPrefix(trim, "* ") {
 				flush()
 				cur = &rawBoardEntry{
-					mark: " ",
-					head: strings.TrimSpace(trim[2:]),
+					mark:    " ",
+					head:    strings.TrimSpace(trim[2:]),
+					rawLine: line,
 				}
 				continue
 			}
@@ -492,7 +507,7 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 		blocks = append(blocks, *cur)
 	}
 
-	if preamble := strings.TrimSpace(strings.Join(stripHTMLComments(preambleLines), "\n")); preamble != "" {
+	if preamble := strings.TrimSpace(strings.Join(stripTemplateComments(preambleLines), "\n")); preamble != "" {
 		data.Preamble = preamble
 	}
 
@@ -500,7 +515,7 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 	for _, blk := range blocks {
 		switch blk.kind {
 		case "goal":
-			goalLines := stripHTMLComments(blk.lines)
+			goalLines := stripTemplateComments(blk.lines)
 			goal := strings.TrimSpace(strings.Join(goalLines, "\n"))
 			if goal != "" {
 				if data.Goal != "" {
@@ -518,6 +533,7 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 				var owner, title, note string
 				switch len(rest) {
 				case 0:
+					data.SectionNotes = appendSectionNote(data.SectionNotes, "tasks", formatRawBoardEntry(e))
 					continue
 				case 1:
 					title = rest[0]
@@ -530,6 +546,7 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 					note = cleanBoardPlaceholder(strings.Join(rest[2:], " | "))
 				}
 				if strings.TrimSpace(title) == "" {
+					data.SectionNotes = appendSectionNote(data.SectionNotes, "tasks", formatRawBoardEntry(e))
 					continue
 				}
 				data.Tasks = append(data.Tasks, SpaceBoardTask{
@@ -550,6 +567,7 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 				var title, summary, resolution string
 				switch len(rest) {
 				case 0:
+					data.SectionNotes = appendSectionNote(data.SectionNotes, "decisions", formatRawBoardEntry(e))
 					continue
 				case 1:
 					title = rest[0]
@@ -562,6 +580,7 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 					resolution = cleanBoardPlaceholder(strings.Join(rest[2:], " | "))
 				}
 				if strings.TrimSpace(title) == "" {
+					data.SectionNotes = appendSectionNote(data.SectionNotes, "decisions", formatRawBoardEntry(e))
 					continue
 				}
 				data.Decisions = append(data.Decisions, SpaceBoardDecision{
@@ -582,6 +601,7 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 				var owner, title, verification string
 				switch len(rest) {
 				case 0:
+					data.SectionNotes = appendSectionNote(data.SectionNotes, "issues", formatRawBoardEntry(e))
 					continue
 				case 1:
 					title = rest[0]
@@ -594,6 +614,7 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 					verification = cleanBoardPlaceholder(strings.Join(rest[2:], " | "))
 				}
 				if strings.TrimSpace(title) == "" {
+					data.SectionNotes = appendSectionNote(data.SectionNotes, "issues", formatRawBoardEntry(e))
 					continue
 				}
 				data.Issues = append(data.Issues, SpaceBoardIssue{
@@ -614,6 +635,7 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 				var title, note string
 				switch len(rest) {
 				case 0:
+					data.SectionNotes = appendSectionNote(data.SectionNotes, "acceptance", formatRawBoardEntry(e))
 					continue
 				case 1:
 					title = rest[0]
@@ -622,6 +644,7 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 					note = cleanBoardPlaceholder(strings.Join(rest[1:], " | "))
 				}
 				if strings.TrimSpace(title) == "" {
+					data.SectionNotes = appendSectionNote(data.SectionNotes, "acceptance", formatRawBoardEntry(e))
 					continue
 				}
 				checked := strings.EqualFold(strings.TrimSpace(e.mark), "x")
@@ -651,12 +674,17 @@ func writeIndentedBoardDetail(b *strings.Builder, detail string) {
 	if detail == "" {
 		return
 	}
+	var fence fenceTracker
 	for _, line := range strings.Split(detail, "\n") {
+		fence.observe(line)
 		if strings.TrimSpace(line) == "" {
 			b.WriteString("\n")
 		} else {
 			b.WriteString("  " + line + "\n")
 		}
+	}
+	if fence.inFence {
+		b.WriteString("  " + strings.Repeat(string(fence.fenceChar), fence.fenceLen) + "\n")
 	}
 }
 
@@ -827,8 +855,8 @@ func nextBoardItemID(existing []string, prefix string) string {
 }
 
 // validateBotSpaceBoardPatch enforces host-level guardrails so Bots cannot
-// self-approve human decisions, tamper with resolved decisions, or check off
-// human acceptance items.
+// self-approve human decisions, check off human acceptance items, or mutate,
+// reopen, or delete items already resolved/checked by the human.
 func validateBotSpaceBoardPatch(cur SpaceBoardData, patch SpaceBoardPatch) error {
 	for _, dp := range patch.Decisions {
 		id := strings.TrimSpace(dp.ID)
@@ -841,17 +869,14 @@ func validateBotSpaceBoardPatch(cur SpaceBoardData, patch SpaceBoardPatch) error
 				}
 			}
 		}
+		if existing != nil && existing.Status != "pending" {
+			return fmt.Errorf("决策项 %s 已由人类批复，Bot 不可修改、重开或删除；如需调整请新建待审批事项", existing.ID)
+		}
 		if dp.Remove {
-			if existing != nil && existing.Status != "pending" {
-				return fmt.Errorf("不能删除人类已批复的决策项 %s", existing.ID)
-			}
 			continue
 		}
 		if dp.Status != nil && normalizeBoardDecisionStatus(*dp.Status) != "pending" {
 			return errors.New("审批项的批准/驳回仅限人类在任务板中操作，Bot 仅可新增或更新待审批（pending）事项")
-		}
-		if existing != nil && existing.Status != "pending" && dp.Resolution != nil && strings.TrimSpace(*dp.Resolution) != existing.Resolution {
-			return fmt.Errorf("不能修改人类已批复的决策结论 %s", existing.ID)
 		}
 	}
 	for _, ap := range patch.Acceptance {
@@ -865,10 +890,10 @@ func validateBotSpaceBoardPatch(cur SpaceBoardData, patch SpaceBoardPatch) error
 				}
 			}
 		}
+		if existing != nil && existing.Checked {
+			return fmt.Errorf("验收项 %s 已由人类签收，Bot 不可修改、取消勾选或删除；如需补充请新建验收项", existing.ID)
+		}
 		if ap.Remove {
-			if existing != nil && existing.Checked {
-				return fmt.Errorf("不能删除人类已签收的验收项 %s", existing.ID)
-			}
 			continue
 		}
 		if ap.Checked != nil && *ap.Checked {
@@ -1347,6 +1372,27 @@ func (h *Host) ensureSpaceSessionBoardLocked(sp Space, sessionID string) (SpaceS
 	return board, nil
 }
 
+// getSpaceSessionBoardReadOnly returns the current BOARD.md without updating
+// spaceBoardPushedHashes, used by bot MCP reads (space_board_get) so a bot read
+// never swallows a pending space_board push for a direct on-disk edit.
+func (h *Host) getSpaceSessionBoardReadOnly(spaceID, sessionID string) (SpaceSessionBoard, error) {
+	sp, ok := h.spaces.get(spaceID)
+	if !ok {
+		return SpaceSessionBoard{}, errors.New("协作空间不存在")
+	}
+	if !h.spaces.hasSession(spaceID, sessionID) {
+		return SpaceSessionBoard{}, errors.New("协作会话不存在")
+	}
+	h.spaceBoardMu.Lock()
+	board, err := h.ensureSpaceSessionBoardLocked(sp, sessionID)
+	h.spaceBoardMu.Unlock()
+	return board, err
+}
+
+// getSpaceSessionBoard returns the current BOARD.md for UI callers (OpenSpace /
+// GetSpaceSessionBoard). On the very first load it seeds the pushed-hash
+// baseline; if a later load detects an unpushed disk change it broadcasts
+// space_board so other open clients (e.g. in serve mode) stay in sync too.
 func (h *Host) getSpaceSessionBoard(spaceID, sessionID string) (SpaceSessionBoard, error) {
 	sp, ok := h.spaces.get(spaceID)
 	if !ok {
@@ -1356,13 +1402,23 @@ func (h *Host) getSpaceSessionBoard(spaceID, sessionID string) (SpaceSessionBoar
 		return SpaceSessionBoard{}, errors.New("协作会话不存在")
 	}
 	runKey := spaceRunKey(spaceID, sessionID)
+	shouldPush := false
+	summaryChanged := false
+
 	h.spaceBoardMu.Lock()
 	board, err := h.ensureSpaceSessionBoardLocked(sp, sessionID)
 	if err == nil {
-		rev, _, _ := h.recordSpaceBoardPushedLocked(runKey, board.Hash, board.Summary)
+		_, hadBaseline := h.spaceBoardPushedHashes[runKey]
+		rev, hashChanged, sumChanged := h.recordSpaceBoardPushedLocked(runKey, board.Hash, board.Summary)
 		board.Revision = rev
+		shouldPush = hadBaseline && hashChanged
+		summaryChanged = sumChanged
 	}
 	h.spaceBoardMu.Unlock()
+
+	if err == nil && shouldPush {
+		h.pushSpaceBoard(board, summaryChanged)
+	}
 	return board, err
 }
 
