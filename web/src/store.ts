@@ -70,10 +70,12 @@ import type {
   ScheduledJobInput,
   Settings,
   Space,
+  SpaceBoardPatch,
   SpaceInput,
   SpaceMemberLive,
   SpacePendingDispatch,
   SpaceQueuedTask,
+  SpaceSessionBoard,
   TerminalSettings,
   SpaceSendStrategy,
 } from "./types";
@@ -140,6 +142,7 @@ export const store = reactive({
   spaceMembers: {} as Record<string, SpaceMemberLive[]>,
   spacePendingDispatches: {} as Record<string, SpacePendingDispatch[]>,
   spaceQueuedTasks: {} as Record<string, SpaceQueuedTask[]>,
+  spaceBoards: {} as Record<string, SpaceSessionBoard>,
   spaceDrafts: {} as Record<string, string>,
   spaceLoading: {} as Record<string, boolean>,
   spaceOutcome: {} as Record<string, "done" | "unseen" | "error">,
@@ -836,6 +839,9 @@ export const activeSpacePendingDispatches = computed(() =>
 export const activeSpaceQueuedTasks = computed(() =>
   store.activeSpaceSessionId ? store.spaceQueuedTasks[store.activeSpaceSessionId] ?? [] : [],
 );
+export const activeSpaceBoard = computed(() =>
+  store.activeSpaceSessionId ? store.spaceBoards[store.activeSpaceSessionId] ?? null : null,
+);
 export const activeSpaceSession = computed(() => {
   const sp = activeSpace.value;
   if (!sp || !store.activeSpaceSessionId) return null;
@@ -1234,6 +1240,22 @@ function onPush(p: Push) {
           { spaceId: p.spaceId, sessionId: sid, spaceName, botName: done.botName, viewing, settings: store.settings },
           "done",
         );
+      }
+      return;
+    }
+    case "space_board": {
+      const sid = p.sessionId ?? p.spaceBoard?.sessionId ?? "";
+      if (sid && p.spaceBoard) {
+        const prev = store.spaceBoards[sid];
+        if (!shouldApplySpaceBoard(prev, p.spaceBoard)) return;
+        store.spaceBoards[sid] = p.spaceBoard;
+        const sp = store.spaces[p.spaceId];
+        if (sp?.sessions) {
+          const target = sp.sessions.find((s) => s.id === sid);
+          if (target) {
+            target.boardSummary = p.spaceBoard.summary;
+          }
+        }
       }
       return;
     }
@@ -2707,6 +2729,7 @@ function evictSpaceSession(sid: string) {
   delete store.spaceMembers[sid];
   delete store.spacePendingDispatches[sid];
   delete store.spaceQueuedTasks[sid];
+  delete store.spaceBoards[sid];
   delete store.spaceDrafts[sid];
   delete store.spaceOutcome[sid];
   delete store.dismissedErrorNotifs[`space:${sid}`];
@@ -2753,6 +2776,9 @@ async function loadSpace(id: string, sessionId?: string, selectionGeneration = s
         store.spaceMembers[sid] = detail.members ?? [];
         store.spacePendingDispatches[sid] = detail.pendingDispatches ?? [];
         store.spaceQueuedTasks[sid] = detail.queuedTasks ?? [];
+        if (detail.board) {
+          store.spaceBoards[sid] = detail.board;
+        }
         if (selectionGeneration === spaceSelectionGeneration && store.activeSpaceId === id) {
           store.spaces[id] = detail.space;
           store.activeSpaceSessionId = sid;
@@ -2905,8 +2931,60 @@ export async function deleteSpace(id: string) {
   }
 }
 
-export async function sendSpace(spaceId: string, sessionId: string, blocks: Block[], idempotencyKey?: string) {
-  store.spaceDrafts[sessionId] = "";
+function shouldApplySpaceBoard(prev: SpaceSessionBoard | undefined, next: SpaceSessionBoard): boolean {
+  if (!prev || prev.spaceId !== next.spaceId || prev.sessionId !== next.sessionId) return true;
+  if (prev.revision && next.revision) {
+    return next.revision >= prev.revision;
+  }
+  if (prev.updatedAt > 0 && next.updatedAt > 0 && next.updatedAt < prev.updatedAt) {
+    return false;
+  }
+  return true;
+}
+
+export async function refreshSpaceBoard(spaceId: string, sessionId: string) {
+  const board = await api.getSpaceSessionBoard(spaceId, sessionId);
+  if (shouldApplySpaceBoard(store.spaceBoards[sessionId], board)) {
+    store.spaceBoards[sessionId] = board;
+    const sp = store.spaces[spaceId];
+    const target = sp?.sessions?.find((s) => s.id === sessionId);
+    if (target) target.boardSummary = board.summary;
+  }
+  return board;
+}
+
+export async function saveSpaceBoard(spaceId: string, sessionId: string, markdown: string, baseHash = "") {
+  const board = await api.saveSpaceSessionBoard(spaceId, sessionId, markdown, baseHash);
+  if (shouldApplySpaceBoard(store.spaceBoards[sessionId], board)) {
+    store.spaceBoards[sessionId] = board;
+    const sp = store.spaces[spaceId];
+    const target = sp?.sessions?.find((s) => s.id === sessionId);
+    if (target) target.boardSummary = board.summary;
+  }
+  return board;
+}
+
+export async function patchSpaceBoard(spaceId: string, sessionId: string, patch: SpaceBoardPatch) {
+  const board = await api.patchSpaceSessionBoard(spaceId, sessionId, patch);
+  if (shouldApplySpaceBoard(store.spaceBoards[sessionId], board)) {
+    store.spaceBoards[sessionId] = board;
+    const sp = store.spaces[spaceId];
+    const target = sp?.sessions?.find((s) => s.id === sessionId);
+    if (target) target.boardSummary = board.summary;
+  }
+  return board;
+}
+
+export async function sendSpace(
+  spaceId: string,
+  sessionId: string,
+  blocks: Block[],
+  idempotencyKey?: string,
+  opts?: { preserveDraft?: boolean },
+) {
+  if (!opts?.preserveDraft) {
+    store.spaceDrafts[sessionId] = "";
+  }
   await api.sendSpace(spaceId, sessionId, blocks, idempotencyKey || newIdempotencyKey("smsg"));
 }
 

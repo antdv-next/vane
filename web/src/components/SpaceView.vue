@@ -24,6 +24,7 @@ import { sendKeyShortcutLabel, senderSubmitTypeFor, shouldSubmitOnKeydown } from
 import {
   LEADER_BOT_ID,
   activeSpace,
+  activeSpaceBoard,
   activeSpaceMembersLive,
   activeSpaceNumberedBots,
   activeSpacePendingDispatches,
@@ -86,6 +87,7 @@ import BotAvatar from "./BotAvatar.vue";
 import ProjectDialog from "./ProjectDialog.vue";
 import PlanCard from "./PlanCard.vue";
 import SpaceAvatarStack, { type SpaceStackAvatar } from "./SpaceAvatarStack.vue";
+import SpaceBoardPanel from "./SpaceBoardPanel.vue";
 import SpaceCollapsibleText from "./SpaceCollapsibleText.vue";
 import SpaceDispatchBar from "./SpaceDispatchBar.vue";
 import SpaceMessageRail from "./SpaceMessageRail.vue";
@@ -98,6 +100,116 @@ import WindowControls from "./WindowControls.vue";
 const space = computed(() => activeSpace.value!);
 const session = computed(() => activeSpaceSession.value);
 const sessionId = computed(() => store.activeSpaceSessionId ?? "");
+const sessionBoard = activeSpaceBoard;
+const boardSummary = computed(() => sessionBoard.value?.summary ?? null);
+
+type SpaceLayoutMode = "board" | "split" | "chat";
+const SPACE_LAYOUT_KEY = "vane.space.layoutMode";
+const SPACE_SPLIT_RATIO_KEY = "vane.space.boardSplitRatio";
+
+function loadInitialSpaceLayout(): { mode: SpaceLayoutMode; saved: boolean } {
+  try {
+    const saved = localStorage.getItem(SPACE_LAYOUT_KEY);
+    if (saved === "board" || saved === "split" || saved === "chat") return { mode: saved, saved: true };
+  } catch {
+    /* ignore */
+  }
+  return { mode: "split", saved: false };
+}
+
+function loadInitialSplitRatio(): number {
+  try {
+    const raw = Number(localStorage.getItem(SPACE_SPLIT_RATIO_KEY));
+    if (Number.isFinite(raw) && raw >= 32 && raw <= 72) return raw;
+  } catch {
+    /* ignore */
+  }
+  return 54;
+}
+
+const initialLayout = loadInitialSpaceLayout();
+const spaceLayoutMode = ref<SpaceLayoutMode>(initialLayout.mode);
+const hasSavedSpaceLayout = ref<boolean>(initialLayout.saved);
+const boardSplitRatio = ref<number>(loadInitialSplitRatio());
+const spaceContainerRef = ref<HTMLElement | null>(null);
+const containerWidth = ref(1200);
+const draggingBoardSplit = ref(false);
+let spaceContainerRO: ResizeObserver | null = null;
+
+const canSplitLayout = computed(() => containerWidth.value >= 880);
+const effectiveSpaceLayout = computed<SpaceLayoutMode>(() => {
+  if (spaceLayoutMode.value === "split" && !canSplitLayout.value) {
+    return hasSavedSpaceLayout.value ? "board" : "chat";
+  }
+  return spaceLayoutMode.value;
+});
+const showBoardPane = computed(() => effectiveSpaceLayout.value === "board" || effectiveSpaceLayout.value === "split");
+const showChatPane = computed(() => effectiveSpaceLayout.value === "chat" || effectiveSpaceLayout.value === "split");
+
+function setSpaceLayoutMode(mode: SpaceLayoutMode) {
+  spaceLayoutMode.value = mode;
+  hasSavedSpaceLayout.value = true;
+  try {
+    localStorage.setItem(SPACE_LAYOUT_KEY, mode);
+  } catch {
+    /* ignore */
+  }
+}
+
+function onBoardSplitPointerDown(e: PointerEvent) {
+  if (!spaceContainerRef.value) return;
+  e.preventDefault();
+  draggingBoardSplit.value = true;
+  const rect = spaceContainerRef.value.getBoundingClientRect();
+  const onMove = (ev: PointerEvent) => {
+    if (rect.width <= 0) return;
+    const pct = ((ev.clientX - rect.left) / rect.width) * 100;
+    const clamped = Math.min(72, Math.max(32, Math.round(pct * 10) / 10));
+    boardSplitRatio.value = clamped;
+  };
+  const onUp = () => {
+    draggingBoardSplit.value = false;
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", onUp);
+    try {
+      localStorage.setItem(SPACE_SPLIT_RATIO_KEY, String(boardSplitRatio.value));
+    } catch {
+      /* ignore */
+    }
+  };
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", onUp);
+}
+
+async function onBoardSyncToChat(summaryPrompt: string): Promise<boolean> {
+  const sid = sessionId.value;
+  if (!sid || !summaryPrompt.trim()) return false;
+  try {
+    await sendSpace(space.value.id, sid, [{ type: "text", text: summaryPrompt }], undefined, { preserveDraft: true });
+    message.success("已将任务板批复发送给团队");
+    return true;
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+    return false;
+  }
+}
+
+onMounted(() => {
+  if (typeof ResizeObserver !== "undefined" && spaceContainerRef.value) {
+    containerWidth.value = spaceContainerRef.value.clientWidth || 1200;
+    spaceContainerRO = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        containerWidth.value = entry.contentRect.width;
+      }
+    });
+    spaceContainerRO.observe(spaceContainerRef.value);
+  }
+});
+
+onBeforeUnmount(() => {
+  spaceContainerRO?.disconnect();
+  spaceContainerRO = null;
+});
 const transcript = computed(() => activeSpaceTranscript.value);
 const transcriptState = computed(() => activeSpaceTranscriptState.value);
 const paged = computed(() => transcriptState.value?.mode === "v2");
@@ -2212,8 +2324,64 @@ async function confirmDelete() {
           </div>
         </div>
 
-        <!-- Right Controls: Workspace Panel Toggle + More -->
-        <div class="flex items-center gap-[2px] flex-none no-drag">
+        <!-- Right Controls: First-class Board/Split/Chat Switcher + Workspace Panel Toggle + More -->
+        <div class="flex items-center gap-[4px] flex-none no-drag">
+          <div
+            class="inline-flex items-center p-[2px] rounded-[8px] bg-surface-2 border border-solid border-line mr-1"
+            role="tablist"
+            aria-label="协作空间视图切换"
+          >
+            <Tooltip title="任务板视图（BOARD.md 一等工作台）" :mouse-enter-delay="0.35">
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="effectiveSpaceLayout === 'board'"
+                class="inline-flex items-center gap-1 h-[22px] px-2 rounded-[6px] border-0 text-[11.5px] fw-540 cursor-pointer transition-all"
+                :class="effectiveSpaceLayout === 'board' ? 'bg-surface-strong text-ink shadow-card' : 'bg-transparent text-ink-3 hover:text-ink-2'"
+                @click="setSpaceLayoutMode('board')"
+              >
+                <Icon icon="lucide:clipboard-list" :width="12" :height="12" />
+                <span>任务板</span>
+                <span
+                  v-if="boardSummary && boardSummary.needsHuman > 0"
+                  class="px-1 min-w-[15px] h-[15px] rounded-full bg-warn-soft text-warn text-[10px] font-mono fw-600 inline-flex items-center justify-center"
+                >
+                  {{ boardSummary.needsHuman }}
+                </span>
+              </button>
+            </Tooltip>
+            <Tooltip v-if="canSplitLayout" title="分屏视图（左侧任务板 · 右侧群聊）" :mouse-enter-delay="0.35">
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="effectiveSpaceLayout === 'split'"
+                class="inline-flex items-center gap-1 h-[22px] px-2 rounded-[6px] border-0 text-[11.5px] fw-540 cursor-pointer transition-all"
+                :class="effectiveSpaceLayout === 'split' ? 'bg-surface-strong text-ink shadow-card' : 'bg-transparent text-ink-3 hover:text-ink-2'"
+                @click="setSpaceLayoutMode('split')"
+              >
+                <Icon icon="lucide:columns-2" :width="12" :height="12" />
+                <span>分屏</span>
+              </button>
+            </Tooltip>
+            <Tooltip title="纯群聊过程流" :mouse-enter-delay="0.35">
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="effectiveSpaceLayout === 'chat'"
+                class="inline-flex items-center gap-1 h-[22px] px-2 rounded-[6px] border-0 text-[11.5px] fw-540 cursor-pointer transition-all"
+                :class="effectiveSpaceLayout === 'chat' ? 'bg-surface-strong text-ink shadow-card' : 'bg-transparent text-ink-3 hover:text-ink-2'"
+                @click="setSpaceLayoutMode('chat')"
+              >
+                <Icon icon="lucide:message-square" :width="12" :height="12" />
+                <span>群聊</span>
+                <span
+                  v-if="pendingPerms.length + pendingDispatchTotal > 0"
+                  class="w-[6px] h-[6px] rounded-full bg-warn"
+                />
+              </button>
+            </Tooltip>
+          </div>
+
           <Tooltip :title="`成员、文件与终端面板 (${isMac ? '⌘' : 'Ctrl'} J)`" :mouse-enter-delay="0.35">
             <button
               class="icon-btn text-[14px]"
@@ -2310,8 +2478,75 @@ async function confirmDelete() {
         </button>
       </div>
 
-      <!-- Slack-style Channel Feed -->
-      <div class="flex-1 min-h-0 relative flex flex-col">
+      <!-- Compact Board Status Strip when Chat-Only Mode is active -->
+      <div
+        v-if="!showBoardPane && boardSummary && (boardSummary.totalTasks > 0 || boardSummary.needsHuman > 0 || boardSummary.totalAcceptance > 0)"
+        class="flex-none flex items-center justify-between gap-2 px-3.5 py-1.5 border-0 border-b border-solid border-line bg-surface-2/60 text-[11.5px] z-10"
+      >
+        <div class="flex items-center gap-2 min-w-0 overflow-x-auto">
+          <span class="inline-flex items-center gap-1 text-ink fw-560 flex-none">
+            <Icon icon="lucide:clipboard-list" :width="12.5" :height="12.5" />
+            <span>BOARD.md</span>
+          </span>
+          <span v-if="boardSummary.pendingDecisions > 0" class="px-1.5 py-[1px] rounded-[5px] bg-warn-soft text-warn fw-540 font-mono flex-none">
+            待审批 {{ boardSummary.pendingDecisions }}
+          </span>
+          <span v-if="boardSummary.openIssues > 0" class="px-1.5 py-[1px] rounded-[5px] bg-err-soft text-err fw-540 font-mono flex-none">
+            待复核 {{ boardSummary.openIssues }}
+          </span>
+          <span class="text-ink-2 font-mono flex-none">
+            任务 {{ boardSummary.doneTasks }}/{{ boardSummary.totalTasks }}
+          </span>
+          <span v-if="boardSummary.totalAcceptance > 0" class="text-ink-2 font-mono flex-none">
+            验收 {{ boardSummary.doneAcceptance }}/{{ boardSummary.totalAcceptance }}
+          </span>
+        </div>
+        <button
+          type="button"
+          class="h-[22px] px-2 rounded-[6px] border border-solid border-line bg-surface text-ink text-[11px] fw-540 cursor-pointer hover:bg-hover flex-none"
+          @click="setSpaceLayoutMode(canSplitLayout ? 'split' : 'board')"
+        >
+          打开任务板
+        </button>
+      </div>
+
+      <!-- Main Body: First-Class Session Board + Secondary Group Chat -->
+      <div ref="spaceContainerRef" class="flex-1 min-h-0 min-w-0 flex relative overflow-hidden">
+        <!-- First-Class Session Board Pane (BOARD.md) -->
+        <div
+          v-if="showBoardPane"
+          class="min-h-0 min-w-0 flex flex-col"
+          :class="showChatPane ? 'flex-none' : 'flex-1'"
+          :style="showChatPane ? { width: `${boardSplitRatio}%` } : undefined"
+        >
+          <SpaceBoardPanel
+            :space-id="space.id"
+            :session-id="sessionId"
+            :board="sessionBoard"
+            :members="membersLive"
+            :bot-avatar-of="botAvatarOf"
+            :on-sync-to-chat="onBoardSyncToChat"
+            @open-chat="setSpaceLayoutMode(canSplitLayout ? 'split' : 'chat')"
+          />
+        </div>
+
+        <!-- Resizable Split Divider -->
+        <div
+          v-if="showBoardPane && showChatPane"
+          class="w-[5px] -mx-[2px] flex-none relative z-10 cursor-col-resize group/split select-none"
+          title="拖拽调整任务板与群聊宽度"
+          @pointerdown="onBoardSplitPointerDown"
+        >
+          <div
+            class="absolute inset-y-0 left-1/2 -translate-x-1/2 w-[1px] transition-all"
+            :class="draggingBoardSplit ? 'w-[2px] bg-ink/45' : 'bg-line group-hover/split:w-[2px] group-hover/split:bg-ink/30'"
+          />
+        </div>
+
+        <!-- Secondary Group Chat Pane (Feed + Composer) -->
+        <div v-if="showChatPane" class="flex-1 min-h-0 min-w-0 relative flex flex-col">
+          <!-- Slack-style Channel Feed -->
+          <div class="flex-1 min-h-0 relative flex flex-col">
         <div
           v-if="loadingHistory"
           class="absolute inset-0 z-5 flex items-center justify-center px-5 pointer-events-none"
@@ -3357,6 +3592,8 @@ async function confirmDelete() {
             </div>
           </div>
 
+        </div>
+      </div>
         </div>
       </div>
     </div>

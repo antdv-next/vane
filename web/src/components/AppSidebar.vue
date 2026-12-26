@@ -3378,6 +3378,20 @@ watch(
                       >
                         {{ s.name }}
                       </span>
+                      <span
+                        v-if="s.boardSummary && s.boardSummary.pendingDecisions > 0"
+                        class="px-1 h-[15px] rounded-[4px] bg-warn-soft text-warn text-[9.5px] font-mono fw-600 inline-flex items-center flex-none"
+                        :title="`任务板有 ${s.boardSummary.pendingDecisions} 项待审批`"
+                      >
+                        审{{ s.boardSummary.pendingDecisions }}
+                      </span>
+                      <span
+                        v-else-if="s.boardSummary && s.boardSummary.openIssues > 0"
+                        class="px-1 h-[15px] rounded-[4px] bg-err-soft text-err text-[9.5px] font-mono fw-600 inline-flex items-center flex-none"
+                        :title="`任务板有 ${s.boardSummary.openIssues} 项待复核问题`"
+                      >
+                        核{{ s.boardSummary.openIssues }}
+                      </span>
                       <span v-if="s.preview" class="ss-preview flex-none max-w-[44%] truncate text-[10.5px] text-ink-3">
                         {{ s.preview }}
                       </span>
@@ -3771,7 +3785,7 @@ watch(
       @cancel="spaceSessionToDelete = null"
     >
       <p class="m-0 text-[13px] text-ink-2">
-        将删除会话「{{ spaceSessionToDelete?.name }}」及其聊天记录、会话记忆（MEMORY.md）与会话独立工作区中的文件，空间成员与空间总记忆不受影响。
+        将删除会话「{{ spaceSessionToDelete?.name }}」及其聊天记录、会话任务板（BOARD.md）、会话记忆（MEMORY.md）与会话独立工作区中的文件，空间成员与空间总记忆不受影响。
       </p>
     </Modal>
 
