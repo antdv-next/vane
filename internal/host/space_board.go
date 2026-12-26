@@ -273,6 +273,69 @@ func (f *fenceTracker) observe(line string) {
 	}
 }
 
+type htmlCommentTracker struct {
+	inComment bool
+}
+
+func (c *htmlCommentTracker) observe(line string) {
+	s := line
+	for len(s) > 0 {
+		if c.inComment {
+			idx := strings.Index(s, "-->")
+			if idx < 0 {
+				return
+			}
+			c.inComment = false
+			s = s[idx+3:]
+		} else {
+			idx := strings.Index(s, "<!--")
+			if idx < 0 {
+				return
+			}
+			c.inComment = true
+			s = s[idx+4:]
+		}
+	}
+}
+
+// boardBlockState tracks mutually-exclusive opaque Markdown blocks (fenced code
+// blocks and multiline HTML comments) so headings and list entries inside them
+// are never misparsed, and unclosed blocks are safely closed on render.
+type boardBlockState struct {
+	fence   fenceTracker
+	comment htmlCommentTracker
+}
+
+func (s *boardBlockState) isOpaque() bool {
+	return s.fence.inFence || s.comment.inComment
+}
+
+func (s *boardBlockState) observe(line string) {
+	if s.fence.inFence {
+		s.fence.observe(line)
+		return
+	}
+	if s.comment.inComment {
+		s.comment.observe(line)
+		return
+	}
+	s.fence.observe(line)
+	if !s.fence.inFence {
+		s.comment.observe(line)
+	}
+}
+
+func (s *boardBlockState) closingLines() []string {
+	var out []string
+	if s.fence.inFence {
+		out = append(out, strings.Repeat(string(s.fence.fenceChar), s.fence.fenceLen))
+	}
+	if s.comment.inComment {
+		out = append(out, "-->")
+	}
+	return out
+}
+
 var defaultBoardTemplateComments = map[string]bool{
 	"<!-- 说明本会话的核心目标、范围与约束 -->":                                  true,
 	"<!-- 格式：- [状态] T1 | 负责人 | 任务标题 | 进展或交付物 -->":                true,
@@ -290,39 +353,38 @@ var defaultBoardTemplateComments = map[string]bool{
 // HTML comments and any trailing text on comment lines.
 func stripTemplateComments(lines []string) []string {
 	out := make([]string, 0, len(lines))
-	var fence fenceTracker
+	var state boardBlockState
 	for _, line := range lines {
-		wasInFence := fence.inFence
-		fence.observe(line)
-		if !wasInFence && !fence.inFence && defaultBoardTemplateComments[strings.TrimSpace(line)] {
+		wasOpaque := state.isOpaque()
+		if !wasOpaque && defaultBoardTemplateComments[strings.TrimSpace(line)] {
 			continue
 		}
+		state.observe(line)
 		out = append(out, line)
 	}
 	return out
 }
 
 // sanitizeGoalMarkdown ensures unindented "## " headings inside Goal/prose
-// blocks (outside fenced code blocks) cannot break top-level section parsing,
-// and closes any unclosed fenced code block so subsequent sections are never
-// swallowed.
+// blocks (outside fenced code blocks and multiline HTML comments) cannot break
+// top-level section parsing, and closes any unclosed code fence or HTML comment
+// so subsequent sections are never swallowed.
 func sanitizeGoalMarkdown(goal string) string {
 	norm := strings.TrimSpace(strings.ReplaceAll(goal, "\r\n", "\n"))
 	if norm == "" {
 		return ""
 	}
 	lines := strings.Split(norm, "\n")
-	var fence fenceTracker
+	var state boardBlockState
 	for i, line := range lines {
-		wasInFence := fence.inFence
-		fence.observe(line)
-		if !wasInFence && !fence.inFence && strings.HasPrefix(line, "## ") {
+		wasOpaque := state.isOpaque()
+		if !wasOpaque && strings.HasPrefix(line, "## ") {
 			lines[i] = "#" + line
+			continue
 		}
+		state.observe(line)
 	}
-	if fence.inFence {
-		lines = append(lines, strings.Repeat(string(fence.fenceChar), fence.fenceLen))
-	}
+	lines = append(lines, state.closingLines()...)
 	return strings.Join(lines, "\n")
 }
 
@@ -342,13 +404,13 @@ func formatRawBoardEntry(e rawBoardEntry) string {
 
 // parseBoardEntries parses list entries inside a structured section while
 // preserving any leading free-form prose before the first list item and
-// respecting fenced code blocks.
+// respecting fenced code blocks and multiline HTML comments.
 func parseBoardEntries(lines []string) (leadingProse string, entries []rawBoardEntry) {
 	clean := stripTemplateComments(lines)
 	var proseLines []string
 	var cur *rawBoardEntry
 	var detailLines []string
-	var fence fenceTracker
+	var state boardBlockState
 
 	flush := func() {
 		if cur == nil {
@@ -364,11 +426,8 @@ func parseBoardEntries(lines []string) (leadingProse string, entries []rawBoardE
 	}
 
 	for _, line := range clean {
-		wasInFence := fence.inFence
-		fence.observe(line)
-		inCode := wasInFence || fence.inFence
-
-		if !inCode && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
+		wasOpaque := state.isOpaque()
+		if !wasOpaque && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
 			if m := boardCheckboxRe.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
 				flush()
 				cur = &rawBoardEntry{
@@ -389,6 +448,7 @@ func parseBoardEntries(lines []string) (leadingProse string, entries []rawBoardE
 				continue
 			}
 		}
+		state.observe(line)
 
 		if cur == nil {
 			proseLines = append(proseLines, line)
@@ -471,22 +531,20 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 	var blocks []secBlock
 	var cur *secBlock
 	var preambleLines []string
-	var fence fenceTracker
+	var state boardBlockState
 	seenTitle := false
 
 	for _, line := range lines {
-		wasInFence := fence.inFence
-		fence.observe(line)
-		inCode := wasInFence || fence.inFence
+		wasOpaque := state.isOpaque()
 
-		if !inCode && cur == nil && !seenTitle && strings.HasPrefix(line, "# ") {
+		if !wasOpaque && cur == nil && !seenTitle && strings.HasPrefix(line, "# ") {
 			if title := strings.TrimSpace(strings.TrimPrefix(line, "# ")); title != "" {
 				data.Title = title
 			}
 			seenTitle = true
 			continue
 		}
-		if !inCode && strings.HasPrefix(line, "## ") {
+		if !wasOpaque && strings.HasPrefix(line, "## ") {
 			if cur != nil {
 				blocks = append(blocks, *cur)
 			}
@@ -497,6 +555,7 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 			}
 			continue
 		}
+		state.observe(line)
 		if cur != nil {
 			cur.lines = append(cur.lines, line)
 		} else {
@@ -674,17 +733,17 @@ func writeIndentedBoardDetail(b *strings.Builder, detail string) {
 	if detail == "" {
 		return
 	}
-	var fence fenceTracker
+	var state boardBlockState
 	for _, line := range strings.Split(detail, "\n") {
-		fence.observe(line)
+		state.observe(line)
 		if strings.TrimSpace(line) == "" {
 			b.WriteString("\n")
 		} else {
 			b.WriteString("  " + line + "\n")
 		}
 	}
-	if fence.inFence {
-		b.WriteString("  " + strings.Repeat(string(fence.fenceChar), fence.fenceLen) + "\n")
+	for _, closer := range state.closingLines() {
+		b.WriteString("  " + closer + "\n")
 	}
 }
 

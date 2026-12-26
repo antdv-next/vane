@@ -750,6 +750,70 @@ func TestSpaceBoardPreservesTitlelessEntriesAndUserHTMLComments(t *testing.T) {
 	}
 }
 
+func TestSpaceBoardMultilineHTMLCommentsIgnoredAndAutoClosed(t *testing.T) {
+	raw := `# 会话任务板
+
+## 目标与范围
+<!--
+## 注释里的二级标题不能切分章节
+-->
+正式目标内容
+
+## 待审批与拍板
+<!--
+- [x] D9 | 注释掉的旧审批 | 用 A | 同意
+-->
+- [?] D1 | pick A or B | 推荐 B
+`
+	parsed := parseSpaceBoardMarkdown(raw)
+	if len(parsed.Decisions) != 1 || parsed.Decisions[0].ID != "D1" || parsed.Decisions[0].Status != "pending" {
+		t.Fatalf("commented-out decision should not be parsed as active: %+v", parsed.Decisions)
+	}
+	if !strings.Contains(parsed.Goal, "正式目标内容") || !strings.Contains(parsed.Goal, "## 注释里的二级标题不能切分章节") {
+		t.Fatalf("multiline comment in goal split section or lost text: %q", parsed.Goal)
+	}
+	if !strings.Contains(parsed.SectionNotes["decisions"], "D9 | 注释掉的旧审批") {
+		t.Fatalf("commented-out block should be preserved in sectionNotes: %+v", parsed.SectionNotes)
+	}
+
+	// Render + reparse must remain idempotent and keep D9 commented out.
+	rendered := renderSpaceBoardMarkdown(parsed)
+	reparsed := parseSpaceBoardMarkdown(rendered)
+	if len(reparsed.Decisions) != 1 || reparsed.Decisions[0].ID != "D1" {
+		t.Fatalf("commented-out decision leaked after render+reparse: %+v\nrendered:\n%s", reparsed.Decisions, rendered)
+	}
+
+	// Unclosed HTML comment in goal or item detail must auto-close on render so
+	// subsequent sections and entries are never swallowed.
+	withUnclosedGoalComment := applySpaceBoardPatch(SpaceBoardData{
+		Title: "会话任务板",
+		Tasks: []SpaceBoardTask{{ID: "T1", Owner: "后端", Title: "任务一", Status: "todo"}},
+		Decisions: []SpaceBoardDecision{
+			{ID: "D1", Title: "审批一", Status: "pending"},
+		},
+	}, SpaceBoardPatch{
+		Goal: strPtr("目标\n<!-- 未闭合注释"),
+	}, "超管")
+	reparsedUnclosedGoal := parseSpaceBoardMarkdown(renderSpaceBoardMarkdown(withUnclosedGoalComment))
+	if len(reparsedUnclosedGoal.Tasks) != 1 || len(reparsedUnclosedGoal.Decisions) != 1 {
+		t.Fatalf("unclosed HTML comment in goal swallowed following sections: tasks=%+v decisions=%+v", reparsedUnclosedGoal.Tasks, reparsedUnclosedGoal.Decisions)
+	}
+
+	withUnclosedDetailComment := applySpaceBoardPatch(SpaceBoardData{
+		Title: "会话任务板",
+		Tasks: []SpaceBoardTask{
+			{ID: "T1", Owner: "后端", Title: "任务一", Status: "todo"},
+			{ID: "T2", Owner: "前端", Title: "任务二", Status: "todo"},
+		},
+	}, SpaceBoardPatch{
+		Tasks: []SpaceBoardTaskPatch{{ID: "T1", Detail: strPtr("详情\n<!-- 未闭合详情注释")}},
+	}, "后端")
+	reparsedUnclosedDetail := parseSpaceBoardMarkdown(renderSpaceBoardMarkdown(withUnclosedDetailComment))
+	if len(reparsedUnclosedDetail.Tasks) != 2 || reparsedUnclosedDetail.Tasks[1].ID != "T2" {
+		t.Fatalf("unclosed HTML comment in T1 detail swallowed T2: %+v", reparsedUnclosedDetail.Tasks)
+	}
+}
+
 func TestSpaceBoardDirectDiskEditNotSwallowedByMcpGetOrSecondOpen(t *testing.T) {
 	var mu sync.Mutex
 	var pushes []Push

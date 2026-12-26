@@ -560,6 +560,13 @@ function taskStatusDot(status: string): string {
   }
 }
 
+function visibleSectionNote(kind: "tasks" | "decisions" | "issues" | "acceptance"): string {
+  const raw = data.value?.sectionNotes?.[kind]?.trim() ?? "";
+  if (!raw) return "";
+  const visible = raw.replace(/<!--[\s\S]*?-->/g, "").trim();
+  return visible;
+}
+
 function formatUpdatedAt(ts?: number): string {
   if (!ts) return "";
   const d = new Date(ts);
@@ -908,11 +915,18 @@ function formatUpdatedAt(ts?: number): string {
           </div>
         </div>
 
-        <div v-if="sortedDecisions.length === 0" class="text-[12px] text-ink-3 py-1">
+        <div
+          v-if="visibleSectionNote('decisions')"
+          class="mb-2 px-2.5 py-1.5 rounded-[8px] border border-solid border-line bg-surface-2/50 text-[12px] text-ink-2"
+        >
+          <TextBlock :content="visibleSectionNote('decisions')" :streaming="false" />
+        </div>
+
+        <div v-if="sortedDecisions.length === 0 && !visibleSectionNote('decisions')" class="text-[12px] text-ink-3 py-1">
           暂无需要人工拍板或审批的事项。
         </div>
 
-        <div v-else class="space-y-2">
+        <div v-else-if="sortedDecisions.length > 0" class="space-y-2">
           <div
             v-for="d in sortedDecisions"
             :key="d.id"
@@ -1055,11 +1069,18 @@ function formatUpdatedAt(ts?: number): string {
           </div>
         </div>
 
-        <div v-if="sortedIssues.length === 0" class="text-[12px] text-ink-3 py-1">
+        <div
+          v-if="visibleSectionNote('issues')"
+          class="mb-2 px-2.5 py-1.5 rounded-[8px] border border-solid border-line bg-surface-2/50 text-[12px] text-ink-2"
+        >
+          <TextBlock :content="visibleSectionNote('issues')" :streaming="false" />
+        </div>
+
+        <div v-if="sortedIssues.length === 0 && !visibleSectionNote('issues')" class="text-[12px] text-ink-3 py-1">
           暂无未闭环的问题或待复核项。
         </div>
 
-        <div v-else class="space-y-2">
+        <div v-else-if="sortedIssues.length > 0" class="space-y-2">
           <div
             v-for="iss in sortedIssues"
             :key="iss.id"
@@ -1191,11 +1212,18 @@ function formatUpdatedAt(ts?: number): string {
           </div>
         </div>
 
-        <div v-if="!data?.tasks.length" class="text-[12px] text-ink-3 py-1">
+        <div
+          v-if="visibleSectionNote('tasks')"
+          class="mb-2 px-2.5 py-1.5 rounded-[8px] border border-solid border-line bg-surface-2/50 text-[12px] text-ink-2"
+        >
+          <TextBlock :content="visibleSectionNote('tasks')" :streaming="false" />
+        </div>
+
+        <div v-if="!data?.tasks.length && !visibleSectionNote('tasks')" class="text-[12px] text-ink-3 py-1">
           暂无任务条目，拆解后将按 T1 / T2… 自动汇总于此。
         </div>
 
-        <div v-else class="space-y-1.5">
+        <div v-else-if="data?.tasks.length" class="space-y-1.5">
           <div
             v-for="t in data.tasks"
             :key="t.id"
@@ -1308,11 +1336,18 @@ function formatUpdatedAt(ts?: number): string {
           </div>
         </div>
 
-        <div v-if="!data?.acceptance.length" class="text-[12px] text-ink-3 py-1">
+        <div
+          v-if="visibleSectionNote('acceptance')"
+          class="mb-2 px-2.5 py-1.5 rounded-[8px] border border-solid border-line bg-surface-2/50 text-[12px] text-ink-2"
+        >
+          <TextBlock :content="visibleSectionNote('acceptance')" :streaming="false" />
+        </div>
+
+        <div v-if="!data?.acceptance.length && !visibleSectionNote('acceptance')" class="text-[12px] text-ink-3 py-1">
           暂无验收项，进入收尾阶段时可在此逐项核验签收。
         </div>
 
-        <div v-else class="space-y-1.5">
+        <div v-else-if="data?.acceptance.length" class="space-y-1.5">
           <div
             v-for="a in data.acceptance"
             :key="a.id"
