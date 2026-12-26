@@ -136,3 +136,20 @@ func TestRuntimeOverviewAndKillRejectsUnrelatedPID(t *testing.T) {
 		t.Fatalf("expected KillRuntimeProcess to reject PID 1")
 	}
 }
+
+func TestParseNetstatListeningPorts(t *testing.T) {
+	raw := []byte(`
+Active Connections
+
+  Proto  Local Address          Foreign Address        State           PID
+  TCP    0.0.0.0:5173           0.0.0.0:0              LISTENING       301
+  TCP    127.0.0.1:4311         0.0.0.0:0              LISTENING       301
+  TCP    [::1]:5173             [::]:0                 LISTENING       301
+  TCP    127.0.0.1:8080         0.0.0.0:0              ESTABLISHED     301
+  TCP    0.0.0.0:9000           0.0.0.0:0              LISTENING       999
+`)
+	got := parseNetstatListeningPorts(raw, map[int]bool{301: true})
+	if len(got) != 1 || len(got[301]) != 2 || got[301][0] != 4311 || got[301][1] != 5173 {
+		t.Fatalf("unexpected netstat ports: %#v", got)
+	}
+}

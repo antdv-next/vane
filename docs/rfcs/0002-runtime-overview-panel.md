@@ -1,6 +1,6 @@
 # RFC 0002: 运行总览面板（Overview Panel · 子 Agent · 进程可观测性）
 
-- **状态**: Implemented (Phase 1 & 2)
+- **状态**: Implemented (v1)
 - **日期**: 2026-12-26
 - **相关 Issue**: #72
 - **相关模块**: `patches/`, `sidecar/src/main.ts`, `internal/host/`, `web/src/workspaceTabs.ts`, `web/src/components/`
@@ -284,5 +284,5 @@ type RuntimeProcess struct {
 
 1. **与 `NotificationPanel` 的关系**：✅ 已决——保持独立，`notifications` 侧重历史消息流，`overview` 侧重当前实时运行态与进程监控。
 2. **Activity Pill 的摆放位置**：✅ 已决——放在主区域右上角工作区面板切换按钮旁，全视图随时可见。
-3. **进程树刷新频率与端口探测开销**：macOS 上 `lsof` 在连接数较多时偶有几十到上百毫秒开销，是否将进程列表（2s）与端口探测（如 4s 或按需展开时探测）拆频，或提供手动刷新开关？
-4. **共享 Adapter 进程的归属展示**：当多个会话复用同一个 ACP Agent 进程时，OS 层面无法单凭 PPID 将某个子进程精确绑定到其中一个会话。是否接受将其归入对应「共享 Agent 进程」组，并通过匹配 `in_progress` 的 `execute` 命令字符串做启发式关联标注？
+3. **进程树刷新频率与端口探测开销**：✅ 已决——面板打开时按 2s 轮询进程树，Go Host 对 `lsof` / Windows `netstat` 端口探测结果做 3s TTL 缓存，既保证实时性又降低系统调用开销。
+4. **共享 Adapter 进程的归属展示**：✅ 已决——默认归入对应共享 Agent 进程组，并在前端按会话当前 `in_progress` 的 `execute` 命令做启发式归属匹配（标注「推测归属」并支持点击直达会话）。

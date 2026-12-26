@@ -716,6 +716,50 @@ watch(usingLog, () => {
   selectedId.value = null;
 });
 
+async function focusTrajectoryToolCall(toolCallId: string) {
+  if (!toolCallId || !props.open) return;
+  const targetRec = records.value.find((rec) => rec.toolCall?.toolCallId === toolCallId);
+  if (!targetRec) return;
+
+  // Clear active filters/collapses that could hide the target record.
+  if (query.value) query.value = "";
+  if (sourceFilter.value !== "all" && sourceFilter.value !== "tool") sourceFilter.value = "all";
+  if (domain.value) domain.value = null;
+  if (collapsedTurns.value.has(targetRec.turnIndex)) {
+    const nextTurns = new Set(collapsedTurns.value);
+    nextTurns.delete(targetRec.turnIndex);
+    collapsedTurns.value = nextTurns;
+  }
+  if (targetRec.parentToolCallId && collapsedCalls.value.has(targetRec.parentToolCallId)) {
+    const nextCalls = new Set(collapsedCalls.value);
+    nextCalls.delete(targetRec.parentToolCallId);
+    collapsedCalls.value = nextCalls;
+  }
+
+  selectedId.value = targetRec.id;
+  inspectorTab.value = "summary";
+  await nextTick();
+
+  const rowIdx = rows.value.findIndex((r) => r.type === "record" && r.id === targetRec.id);
+  const el = scroller.value;
+  if (rowIdx >= 0 && el) {
+    following.value = false;
+    const targetTop = Math.max(0, rowIdx * ROW_H - Math.floor(viewportH.value / 3));
+    applyViewportScroll(el, targetTop, { smooth: true });
+    scrollTop.value = targetTop;
+  }
+  store.trajectoryFocusTarget = null;
+}
+
+watch(
+  () => [store.trajectoryFocusTarget?.seq, props.open, records.value.length] as const,
+  ([seq, isOpen]) => {
+    if (!seq || !isOpen || !store.trajectoryFocusTarget) return;
+    void focusTrajectoryToolCall(store.trajectoryFocusTarget.toolCallId);
+  },
+  { immediate: true },
+);
+
 watch(
   () => store.activeId,
   () => {

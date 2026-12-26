@@ -4,6 +4,7 @@ import {
   formatElapsedSec,
   formatMemoryKB,
   isSubagentToolCall,
+  matchSharedAdapterProcessSession,
   parseSpaceSessionKey,
 } from "./overview";
 import type { Transcript } from "./transcript";
@@ -85,6 +86,12 @@ describe("overview helpers", () => {
       childCount: 2,
       activeChildTitle: "Grep logs",
     });
+    expect(acts.subagents[0].children).toHaveLength(2);
+    expect(acts.subagents[0].children[1]).toMatchObject({
+      toolCallId: "tc-sub-2",
+      title: "Grep logs",
+      status: "in_progress",
+    });
     expect(acts.activeCommands).toHaveLength(1);
     expect(acts.activeCommands[0].command).toBe("pnpm dev");
     expect(acts.activeToolTitle).toBe("Run dev server");
@@ -99,5 +106,29 @@ describe("overview helpers", () => {
     expect(formatElapsedSec(45)).toBe("45s");
     expect(formatElapsedSec(125)).toBe("2m 5s");
     expect(formatElapsedSec(3660)).toBe("1h 1m");
+  });
+
+  it("heuristically matches shared adapter child processes to active session commands", () => {
+    const activeCmds = new Map<string, string[]>([
+      ["conv-a", ["pnpm test:web"]],
+      ["conv-b", ["go test ./internal/host/..."]],
+    ]);
+    expect(
+      matchSharedAdapterProcessSession(
+        "node ./node_modules/.bin/vitest run --environment node",
+        ["conv-a", "conv-b"],
+        activeCmds,
+      ),
+    ).toBeNull();
+    expect(
+      matchSharedAdapterProcessSession(
+        "/usr/local/go/bin/go test ./internal/host/...",
+        ["conv-a", "conv-b"],
+        activeCmds,
+      ),
+    ).toBe("conv-b");
+    expect(
+      matchSharedAdapterProcessSession("pnpm test:web", ["conv-a", "conv-b"], activeCmds),
+    ).toBe("conv-a");
   });
 });

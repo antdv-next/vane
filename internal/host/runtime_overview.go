@@ -353,7 +353,7 @@ func (h *Host) runtimeOverview(ctx context.Context) (RuntimeOverview, error) {
 		}
 	}
 	if len(portPIDs) > 0 {
-		if portMap := inspectListeningPorts(ctx, portPIDs); len(portMap) > 0 {
+		if portMap := h.cachedListeningPorts(ctx, portPIDs); len(portMap) > 0 {
 			for i := range res.Processes {
 				if ports := portMap[res.Processes[i].PID]; len(ports) > 0 {
 					res.Processes[i].Ports = ports
@@ -368,6 +368,98 @@ func (h *Host) runtimeOverview(ctx context.Context) (RuntimeOverview, error) {
 	}
 
 	return res, nil
+}
+
+const runtimePortCacheTTL = 3 * time.Second
+
+func (h *Host) cachedListeningPorts(ctx context.Context, pids []int) map[int][]int {
+	if len(pids) == 0 {
+		return nil
+	}
+	nowTime := time.Now()
+	h.portCacheMu.Lock()
+	if h.portCache != nil && nowTime.Sub(h.portCacheAt) < runtimePortCacheTTL {
+		cached := make(map[int][]int, len(pids))
+		for _, pid := range pids {
+			if ports := h.portCache[pid]; len(ports) > 0 {
+				cached[pid] = append([]int(nil), ports...)
+			}
+		}
+		h.portCacheMu.Unlock()
+		return cached
+	}
+	h.portCacheMu.Unlock()
+
+	fresh := inspectListeningPorts(ctx, pids)
+	h.portCacheMu.Lock()
+	if fresh == nil {
+		h.portCache = map[int][]int{}
+	} else {
+		h.portCache = make(map[int][]int, len(fresh))
+		for pid, ports := range fresh {
+			h.portCache[pid] = append([]int(nil), ports...)
+		}
+	}
+	h.portCacheAt = time.Now()
+	h.portCacheMu.Unlock()
+	return fresh
+}
+
+// parseNetstatListeningPorts parses `netstat -ano -p tcp` output (Windows)
+// and filters results to the requested PID set.
+func parseNetstatListeningPorts(raw []byte, wantPIDs map[int]bool) map[int][]int {
+	seen := map[int]map[int]struct{}{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.Fields(line)
+		// Expected: TCP  0.0.0.0:5173  0.0.0.0:0  LISTENING  12345
+		if len(fields) < 5 {
+			continue
+		}
+		if !strings.EqualFold(fields[0], "TCP") || !strings.EqualFold(fields[3], "LISTENING") {
+			continue
+		}
+		pid := 0
+		for _, ch := range fields[4] {
+			if ch < '0' || ch > '9' {
+				pid = -1
+				break
+			}
+			pid = pid*10 + int(ch-'0')
+		}
+		if pid <= 0 || (len(wantPIDs) > 0 && !wantPIDs[pid]) {
+			continue
+		}
+		addr := fields[1]
+		idx := strings.LastIndexByte(addr, ':')
+		if idx < 0 || idx+1 >= len(addr) {
+			continue
+		}
+		port := 0
+		for _, ch := range addr[idx+1:] {
+			if ch < '0' || ch > '9' {
+				port = -1
+				break
+			}
+			port = port*10 + int(ch-'0')
+		}
+		if port <= 0 || port > 65535 {
+			continue
+		}
+		if seen[pid] == nil {
+			seen[pid] = map[int]struct{}{}
+		}
+		seen[pid][port] = struct{}{}
+	}
+	out := make(map[int][]int, len(seen))
+	for pid, set := range seen {
+		ports := make([]int, 0, len(set))
+		for p := range set {
+			ports = append(ports, p)
+		}
+		sort.Ints(ports)
+		out[pid] = ports
+	}
+	return out
 }
 
 // isManagedDescendantPID checks that targetPID is strictly a descendant of the

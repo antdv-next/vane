@@ -4,6 +4,16 @@
 import type { Transcript } from "./transcript";
 import type { ToolCall } from "./types";
 
+export interface SubagentChildTool {
+  toolCallId: string;
+  title: string;
+  kind?: string;
+  status: ToolCall["status"];
+  command?: string;
+  startedAt?: number;
+  endedAt?: number;
+}
+
 export interface SubagentActivity {
   toolCallId: string;
   title: string;
@@ -13,6 +23,7 @@ export interface SubagentActivity {
   endedAt?: number;
   childCount: number;
   activeChildTitle?: string;
+  children: SubagentChildTool[];
 }
 
 export interface CommandActivity {
@@ -157,6 +168,15 @@ export function extractTurnActivities(transcript: Transcript | undefined): {
         endedAt: c.endedAt,
         childCount: nested.length,
         activeChildTitle: activeChild ? (activeChild.title || activeChild.kind || "").trim() : undefined,
+        children: nested.map((ch) => ({
+          toolCallId: ch.toolCallId,
+          title: (ch.title || ch.kind || "工具调用").trim(),
+          kind: ch.kind,
+          status: ch.status,
+          command: ch.kind === "execute" ? extractToolCommand(ch) || undefined : undefined,
+          startedAt: ch.startedAt,
+          endedAt: ch.endedAt,
+        })),
       });
     }
     if (isActive && c.kind === "execute") {
@@ -211,4 +231,89 @@ export function formatElapsedSec(sec?: number): string {
 export function formatDurationMs(ms?: number): string {
   if (!ms || ms < 0) return "";
   return formatElapsedSec(Math.floor(ms / 1000));
+}
+
+const GENERIC_CMD_TOKENS = new Set([
+  "run",
+  "dev",
+  "test",
+  "start",
+  "build",
+  "exec",
+  "node",
+  "pnpm",
+  "npm",
+  "npx",
+  "yarn",
+  "bun",
+  "bash",
+  "zsh",
+  "env",
+  "cmd",
+  "bin",
+]);
+
+function tokenizeCommand(raw: string): string[] {
+  return raw
+    .toLowerCase()
+    .split(/[\s;&|'"]+/)
+    .flatMap((part) => {
+      const cleaned = part.replace(/^[-./\\]+|[-./\\]+$/g, "");
+      if (!cleaned) return [];
+      const segs = cleaned.split(/[\\/]/).filter(Boolean);
+      const out = [cleaned];
+      const last = segs[segs.length - 1];
+      if (last && last !== cleaned) out.push(last);
+      return out;
+    })
+    .filter((t) => t.length >= 3 && !GENERIC_CMD_TOKENS.has(t));
+}
+
+/**
+ * Heuristically attributes a child process under a shared multi-session ACP
+ * adapter back to the most likely active session by matching tokens from the
+ * process command line against each session's in-flight `execute` commands.
+ */
+export function matchSharedAdapterProcessSession(
+  procCommand: string,
+  sessionKeys: string[],
+  activeCommandsBySession: Map<string, string[]>,
+): string | null {
+  if (sessionKeys.length <= 1) return sessionKeys[0] ?? null;
+  const cmdLower = (procCommand || "").trim().toLowerCase();
+  if (!cmdLower) return null;
+  const procTokens = new Set(tokenizeCommand(cmdLower));
+
+  let bestKey: string | null = null;
+  let bestScore = 0;
+
+  for (const key of sessionKeys) {
+    const cmds = activeCommandsBySession.get(key);
+    if (!cmds || cmds.length === 0) continue;
+    for (const raw of cmds) {
+      const target = raw.trim().toLowerCase();
+      if (!target) continue;
+      if (cmdLower.includes(target) || target.includes(cmdLower)) {
+        const score = 100 + Math.min(target.length, 80);
+        if (score > bestScore) {
+          bestScore = score;
+          bestKey = key;
+        }
+        continue;
+      }
+      const tokens = tokenizeCommand(target);
+      let hits = 0;
+      for (const tok of tokens) {
+        if (procTokens.has(tok)) hits += 1;
+      }
+      if (hits > 0) {
+        const score = hits * 10;
+        if (score > bestScore) {
+          bestScore = score;
+          bestKey = key;
+        }
+      }
+    }
+  }
+  return bestKey;
 }

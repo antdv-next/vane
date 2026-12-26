@@ -187,6 +187,8 @@ export const store = reactive({
   workspaceReveal: null as { path: string[]; seq: number } | null,
   /** Pending diff snapshot target to focus in the WorkspacePanel changes tab. */
   workspaceChangeTarget: null as { turnId: string; filePath?: string; seq: number } | null,
+  /** Pending tool call target to select and scroll to in TrajectoryPanel. */
+  trajectoryFocusTarget: null as { toolCallId: string; seq: number } | null,
   settingsOpen: false,
   settingsTab: "agents" as string,
   /** Currently active tab inside SettingsDialog (used to suppress overlapping global toasts). */
@@ -2556,10 +2558,15 @@ export function toggleOverviewPanel(open?: boolean) {
   }
 }
 
+let trajectoryFocusSeq = 0;
+
 /** Opens the right workspace panel directly on the trajectory module (chat mode). */
-export function openWorkspaceTrajectory() {
+export function openWorkspaceTrajectory(toolCallId?: string) {
   store.workspaceOpen = true;
   openSingletonTab("trajectory");
+  if (toolCallId) {
+    store.trajectoryFocusTarget = { toolCallId, seq: ++trajectoryFocusSeq };
+  }
 }
 
 /** Global count of currently running agents/workers/scheduled jobs across the workbench. */

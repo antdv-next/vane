@@ -73,8 +73,28 @@ func inspectProcessTable(ctx context.Context) ([]osProcessRow, error) {
 	return rows, nil
 }
 
-func inspectListeningPorts(_ context.Context, _ []int) map[int][]int {
-	return nil
+func inspectListeningPorts(ctx context.Context, pids []int) map[int][]int {
+	if len(pids) == 0 {
+		return nil
+	}
+	want := make(map[int]bool, len(pids))
+	for _, p := range pids {
+		if p > 0 {
+			want[p] = true
+		}
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	runCtx, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
+	defer cancel()
+	cmd := exec.CommandContext(runCtx, "netstat", "-ano", "-p", "tcp")
+	hideWindow(cmd)
+	out, err := cmd.Output()
+	if err != nil || len(out) == 0 {
+		return nil
+	}
+	return parseNetstatListeningPorts(out, want)
 }
 
 func terminatePID(pid int, force bool) error {

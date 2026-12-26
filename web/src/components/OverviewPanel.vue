@@ -9,6 +9,7 @@ import {
   formatDurationMs,
   formatElapsedSec,
   formatMemoryKB,
+  matchSharedAdapterProcessSession,
   parseSpaceSessionKey,
   type CommandActivity,
   type SubagentActivity,
@@ -66,7 +67,15 @@ const snapshot = ref<RuntimeOverview | null>(null);
 const loading = ref(false);
 const fetchError = ref("");
 const runtimeExpanded = ref(false);
+const expandedSubagents = ref<Set<string>>(new Set());
 const busyKeys = ref<Record<string, boolean>>({});
+
+function toggleSubagentExpand(toolCallId: string) {
+  const next = new Set(expandedSubagents.value);
+  if (next.has(toolCallId)) next.delete(toolCallId);
+  else next.add(toolCallId);
+  expandedSubagents.value = next;
+}
 const nowTick = ref(Date.now());
 
 let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -527,10 +536,42 @@ const terminalChildCounts = computed(() => {
   return counts;
 });
 
+const activeCommandsBySession = computed(() => {
+  const map = new Map<string, string[]>();
+  for (const row of chatRows.value) {
+    if (row.activeCommands.length > 0) {
+      map.set(
+        row.meta.id,
+        row.activeCommands.map((c) => c.command || c.title).filter(Boolean),
+      );
+    }
+  }
+  return map;
+});
+
+function resolvedProcessSession(proc: RuntimeProcess): { sessionKey: string; heuristic: boolean } | null {
+  if (proc.sessionKey) return { sessionKey: proc.sessionKey, heuristic: false };
+  if (proc.ownerKind === "adapter") {
+    const adapter = adapterByKey.value.get(proc.ownerId);
+    if (!adapter || adapter.sessionKeys.length === 0) return null;
+    if (adapter.sessionKeys.length === 1) {
+      return { sessionKey: adapter.sessionKeys[0], heuristic: false };
+    }
+    const guessed = matchSharedAdapterProcessSession(
+      proc.command,
+      adapter.sessionKeys,
+      activeCommandsBySession.value,
+    );
+    if (guessed) return { sessionKey: guessed, heuristic: true };
+  }
+  return null;
+}
+
 function processOwnerLabel(proc: RuntimeProcess): string {
-  if (proc.sessionKey) {
-    const label = describeSessionKey(proc.sessionKey);
-    if (label) return label;
+  const resolved = resolvedProcessSession(proc);
+  if (resolved) {
+    const label = describeSessionKey(resolved.sessionKey);
+    if (label) return resolved.heuristic ? `推测归属 · ${label}` : label;
   }
   if (proc.ownerKind === "adapter") {
     const a = adapterByKey.value.get(proc.ownerId);
@@ -545,6 +586,18 @@ function processOwnerLabel(proc: RuntimeProcess): string {
     return t ? `终端 · ${folderLabelFor(t.cwd, t.shell)}` : "内置终端";
   }
   return "Sidecar";
+}
+
+function jumpToSessionKey(sessionKey: string) {
+  const parsed = parseSpaceSessionKey(sessionKey);
+  if (parsed.kind === "space") {
+    void jumpToSpace(parsed.spaceId, parsed.sessionId, parsed.actorId);
+  } else if (parsed.kind === "btw") {
+    const btw = snapshot.value?.btwThreads?.find((b) => b.id === sessionKey || b.id === parsed.btwId);
+    if (btw?.parentId) openBtw(btw.parentId);
+  } else if (parsed.conversationId) {
+    void jumpToChat(parsed.conversationId);
+  }
 }
 
 // ------------------------------------------------ 4. Background Jobs
@@ -562,9 +615,9 @@ async function jumpToChat(id: string) {
   await select(id);
 }
 
-async function jumpToTrajectory(id: string) {
+async function jumpToTrajectory(id: string, toolCallId?: string) {
   await jumpToChat(id);
-  openWorkspaceTrajectory();
+  openWorkspaceTrajectory(toolCallId);
 }
 
 async function jumpToSpace(spaceId: string, sessionId: string, inspectActorId?: string) {
@@ -1109,27 +1162,75 @@ const lastCapturedLabel = computed(() => {
             v-if="row.subagents.length > 0 || row.btwStatus"
             class="flex flex-col gap-1 pl-2 mt-0.5 border-0 border-l-2 border-solid border-line"
           >
-            <button
-              v-for="sub in row.subagents"
-              :key="sub.toolCallId"
-              type="button"
-              class="w-full flex items-center justify-between gap-2 py-1 px-1.5 rounded-[7px] border-0 bg-transparent text-left cursor-pointer hover:bg-hover/70"
-              @click="jumpToTrajectory(row.meta.id)"
-            >
-              <div class="min-w-0 flex-1 flex items-center gap-1.5">
-                <span class="w-[5.5px] h-[5.5px] rounded-full flex-none" :class="statusDotClass(sub.status)" />
-                <span class="text-[11px] font-medium text-ink truncate">{{ sub.title }}</span>
-                <span v-if="sub.summary" class="text-[10.5px] text-ink-3 truncate">
-                  · {{ sub.summary }}
-                </span>
+            <div v-for="sub in row.subagents" :key="sub.toolCallId" class="flex flex-col gap-0.5">
+              <div class="flex items-center justify-between gap-1.5 py-1 px-1.5 rounded-[7px] hover:bg-hover/70">
+                <button
+                  type="button"
+                  class="w-[16px] h-[16px] inline-grid place-items-center border-0 p-0 rounded-[4px] bg-transparent text-ink-3 cursor-pointer hover:bg-active hover:text-ink flex-none"
+                  :aria-expanded="expandedSubagents.has(sub.toolCallId)"
+                  :title="expandedSubagents.has(sub.toolCallId) ? '收起子步骤' : '展开子步骤'"
+                  @click.stop="toggleSubagentExpand(sub.toolCallId)"
+                >
+                  <Icon
+                    :icon="expandedSubagents.has(sub.toolCallId) ? 'lucide:chevron-down' : 'lucide:chevron-right'"
+                    :width="11"
+                    :height="11"
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  class="min-w-0 flex-1 flex items-center gap-1.5 border-0 p-0 bg-transparent text-left cursor-pointer"
+                  @click="jumpToTrajectory(row.meta.id, sub.toolCallId)"
+                >
+                  <span class="w-[5.5px] h-[5.5px] rounded-full flex-none" :class="statusDotClass(sub.status)" />
+                  <span class="text-[11px] font-medium text-ink truncate">{{ sub.title }}</span>
+                  <span v-if="sub.summary" class="text-[10.5px] text-ink-3 truncate">
+                    · {{ sub.summary }}
+                  </span>
+                </button>
+
+                <div class="flex items-center gap-1.5 flex-none text-[10px] font-mono text-ink-3">
+                  <span v-if="sub.childCount > 0">{{ sub.childCount }} 步</span>
+                  <span v-if="sub.startedAt && (sub.status === 'in_progress' || sub.status === 'pending')">
+                    {{ elapsedSince(sub.startedAt) }}
+                  </span>
+                </div>
               </div>
-              <div class="flex items-center gap-1.5 flex-none text-[10px] font-mono text-ink-3">
-                <span v-if="sub.childCount > 0">{{ sub.childCount }} 步</span>
-                <span v-if="sub.startedAt && (sub.status === 'in_progress' || sub.status === 'pending')">
-                  {{ elapsedSince(sub.startedAt) }}
-                </span>
+
+              <!-- Expandable Subagent Tool Chain -->
+              <div
+                v-if="expandedSubagents.has(sub.toolCallId)"
+                class="flex flex-col gap-0.5 pl-4 ml-2 border-0 border-l border-solid border-line"
+              >
+                <div
+                  v-if="sub.children.length === 0"
+                  class="text-[10.5px] text-ink-3 py-1 px-1.5"
+                >
+                  {{
+                    sub.status === "in_progress" || sub.status === "pending"
+                      ? "运行中（完成后同步完整轨迹）"
+                      : "未上报独立子步骤，点击主节点可查看完整轨迹"
+                  }}
+                </div>
+                <button
+                  v-for="ch in sub.children"
+                  :key="ch.toolCallId"
+                  type="button"
+                  class="w-full flex items-center justify-between gap-2 py-0.5 px-1.5 rounded-[5px] border-0 bg-transparent text-left cursor-pointer hover:bg-hover/70"
+                  @click="jumpToTrajectory(row.meta.id, ch.toolCallId)"
+                >
+                  <div class="min-w-0 flex-1 flex items-center gap-1.5">
+                    <span class="w-[4.5px] h-[4.5px] rounded-full flex-none" :class="statusDotClass(ch.status)" />
+                    <span class="text-[10.5px] text-ink-2 truncate">{{ ch.title }}</span>
+                    <span v-if="ch.command" class="text-[10px] font-mono text-ink-3 truncate">
+                      {{ ch.command }}
+                    </span>
+                  </div>
+                  <Icon icon="lucide:arrow-up-right" :width="10" :height="10" class="flex-none text-ink-3 opacity-60" />
+                </button>
               </div>
-            </button>
+            </div>
 
             <button
               v-if="row.btwStatus"
@@ -1187,7 +1288,7 @@ const lastCapturedLabel = computed(() => {
               <span v-if="proc.elapsedSec" class="text-[10px] font-mono text-ink-3">
                 · {{ formatElapsedSec(proc.elapsedSec) }}
               </span>
-              <Tooltip title="终止该进程" :mouse-enter-delay="0.35">
+              <Tooltip title="终止该进程（SIGTERM）" :mouse-enter-delay="0.35">
                 <button
                   type="button"
                   class="w-[20px] h-[20px] inline-grid place-items-center border-0 p-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer hover:bg-err-soft hover:text-err"
@@ -1195,6 +1296,16 @@ const lastCapturedLabel = computed(() => {
                   @click="confirmKillProcess(proc, false)"
                 >
                   <Icon icon="lucide:x" :width="11.5" :height="11.5" />
+                </button>
+              </Tooltip>
+              <Tooltip title="强制终止该进程（SIGKILL）" :mouse-enter-delay="0.35">
+                <button
+                  type="button"
+                  class="w-[20px] h-[20px] inline-grid place-items-center border-0 p-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer hover:bg-err-soft hover:text-err"
+                  :disabled="Boolean(busyKeys[`kill:${proc.pid}`])"
+                  @click="confirmKillProcess(proc, true)"
+                >
+                  <Icon icon="lucide:ban" :width="10.5" :height="10.5" />
                 </button>
               </Tooltip>
             </div>
@@ -1205,7 +1316,15 @@ const lastCapturedLabel = computed(() => {
           </div>
 
           <div class="flex flex-wrap items-center justify-between gap-1.5">
-            <span class="text-[10px] px-1.5 py-[1px] rounded-[5px] bg-surface-2 text-ink-3 truncate max-w-[180px]">
+            <button
+              v-if="resolvedProcessSession(proc)"
+              type="button"
+              class="text-[10px] px-1.5 py-[1px] rounded-[5px] border-0 bg-surface-2 text-ink-2 truncate max-w-[200px] cursor-pointer hover:bg-hover hover:text-ink"
+              @click="jumpToSessionKey(resolvedProcessSession(proc)!.sessionKey)"
+            >
+              {{ processOwnerLabel(proc) }}
+            </button>
+            <span v-else class="text-[10px] px-1.5 py-[1px] rounded-[5px] bg-surface-2 text-ink-3 truncate max-w-[200px]">
               {{ processOwnerLabel(proc) }}
             </span>
 
