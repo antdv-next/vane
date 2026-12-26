@@ -2771,7 +2771,7 @@ const spaceBoardGetToolDef = {
 const spaceBoardUpdateToolDef = {
   name: spaceBoardUpdateTool,
   description:
-    "原子更新当前协作会话的一等统筹文档 BOARD.md。用于维护目标与范围、增改任务状态（todo/in_progress/blocked/review/done）、挂出或更新待人类审批事项（pending/approved/rejected）、登记执行问题与待复核项（open/needs_verify/verified）、管理验收与收尾清单。传入已有 id 即局部更新该项，省略 id 自动递增编号（T1/D1/V1/A1），remove=true 删除该项。",
+    "原子更新当前协作会话的一等统筹文档 BOARD.md。用于维护目标与范围、增改任务状态（todo/in_progress/blocked/review/done）、挂出或更新待人类审批事项（仅允许 pending；批准/驳回由人类在任务板操作）、登记执行问题与待复核项（open/needs_verify/verified）、新增或补充验收清单与验证证据（最终勾选验收由人类操作）。传入已有 id 即局部更新该项，省略 id 自动递增编号（T1/D1/V1/A1），remove=true 删除该项。",
   inputSchema: {
     type: "object",
     properties: {
@@ -2795,16 +2795,15 @@ const spaceBoardUpdateToolDef = {
       },
       decisions: {
         type: "array",
-        description: "新增、更新或删除待人类审批/拍板事项（D1…）",
+        description: "新增或更新待人类审批/拍板事项（D1…）；Bot 仅可提交或更新 pending 项，禁止代人类批准/驳回",
         items: {
           type: "object",
           properties: {
             id: { type: "string", description: "已有决策编号（如 D1）；新建时可省略自动编号" },
             title: { type: "string", description: "待审批/拍板事项标题" },
-            status: { type: "string", enum: ["pending", "approved", "rejected"] },
+            status: { type: "string", enum: ["pending"] },
             summary: { type: "string", description: "一句话推荐方案或核心选项摘要" },
             detail: { type: "string", description: "背景、各选项做法与利弊对比、推荐理由（多行 Markdown）" },
-            resolution: { type: "string", description: "最终审批结论" },
             remove: { type: "boolean" },
           },
           additionalProperties: false,
@@ -2829,13 +2828,13 @@ const spaceBoardUpdateToolDef = {
       },
       acceptance: {
         type: "array",
-        description: "新增、更新或删除验收与收尾清单项（A1…）",
+        description: "新增或补充验收与收尾清单项（A1…）；最终勾选签收（checked=true）仅限人类操作",
         items: {
           type: "object",
           properties: {
             id: { type: "string", description: "已有验收项编号（如 A1）；新建时可省略自动编号" },
             title: { type: "string", description: "验收项描述" },
-            checked: { type: "boolean", description: "是否已通过验收" },
+            checked: { type: "boolean", description: "必须为 false（勾选签收由人类完成）" },
             note: { type: "string", description: "交付物路径、测试命令或验收证据" },
             detail: { type: "string", description: "补充验收细节" },
             remove: { type: "boolean" },

@@ -88,13 +88,14 @@ type Host struct {
 	btwMu       sync.Mutex
 	btwByParent map[string]string
 
-	spaceDeleteMu       sync.Mutex
-	spaceMu             sync.Mutex
-	spaceRuntimes       map[string]*spaceRuntime
-	spaceWakeDebounce   time.Duration
-	spaceBoardMu        sync.Mutex
-	spaceBoardHashes    map[string]string
-	spaceBoardSummaries map[string]SpaceBoardSummary
+	spaceDeleteMu          sync.Mutex
+	spaceMu                sync.Mutex
+	spaceRuntimes          map[string]*spaceRuntime
+	spaceWakeDebounce      time.Duration
+	spaceBoardMu           sync.Mutex
+	spaceBoardPushedHashes map[string]string
+	spaceBoardRevisions    map[string]uint64
+	spaceBoardSummaries    map[string]SpaceBoardSummary
 	// Space bot invocations run in the background and touch the data dir
 	// (bot files, transcripts). Tracking them lets tests drain the writes
 	// before the temp dir is removed.

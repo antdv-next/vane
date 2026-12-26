@@ -190,11 +190,13 @@ export interface SpaceBoardAcceptance {
 
 export interface SpaceBoardData {
   title?: string;
+  preamble?: string;
   goal?: string;
   tasks: SpaceBoardTask[];
   decisions: SpaceBoardDecision[];
   issues: SpaceBoardIssue[];
   acceptance: SpaceBoardAcceptance[];
+  sectionNotes?: Record<string, string>;
   extra?: string;
 }
 
@@ -216,6 +218,7 @@ export interface SpaceSessionBoard {
   path: string;
   markdown: string;
   hash: string;
+  revision?: number;
   updatedAt: number;
   data: SpaceBoardData;
   summary: SpaceBoardSummary;

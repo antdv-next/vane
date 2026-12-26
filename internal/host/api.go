@@ -1227,13 +1227,15 @@ func (a *API) GetSpaceSessionBoard(id, sessionID string) (SpaceSessionBoard, err
 }
 
 // SaveSpaceSessionBoard saves raw Markdown edits to one session's BOARD.md.
-func (a *API) SaveSpaceSessionBoard(id, sessionID, markdown string) (SpaceSessionBoard, error) {
-	return a.h.saveSpaceSessionBoard(id, sessionID, markdown)
+// When baseHash is non-empty and differs from the current on-disk hash,
+// ErrSpaceBoardConflict is returned to prevent silently overwriting concurrent edits.
+func (a *API) SaveSpaceSessionBoard(id, sessionID, markdown, baseHash string) (SpaceSessionBoard, error) {
+	return a.h.saveSpaceSessionBoard(id, sessionID, markdown, baseHash)
 }
 
 // PatchSpaceSessionBoard applies atomic structured updates (tasks, approvals, issues, acceptance) to BOARD.md.
 func (a *API) PatchSpaceSessionBoard(id, sessionID string, patch SpaceBoardPatch) (SpaceSessionBoard, error) {
-	return a.h.patchSpaceSessionBoard(id, sessionID, patch, "你")
+	return a.h.patchSpaceSessionBoard(id, sessionID, patch, "你", false)
 }
 
 // PinSpace pins or unpins a space in the sidebar.

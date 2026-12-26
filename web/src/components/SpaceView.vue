@@ -107,14 +107,14 @@ type SpaceLayoutMode = "board" | "split" | "chat";
 const SPACE_LAYOUT_KEY = "vane.space.layoutMode";
 const SPACE_SPLIT_RATIO_KEY = "vane.space.boardSplitRatio";
 
-function loadInitialSpaceLayout(): SpaceLayoutMode {
+function loadInitialSpaceLayout(): { mode: SpaceLayoutMode; saved: boolean } {
   try {
     const saved = localStorage.getItem(SPACE_LAYOUT_KEY);
-    if (saved === "board" || saved === "split" || saved === "chat") return saved;
+    if (saved === "board" || saved === "split" || saved === "chat") return { mode: saved, saved: true };
   } catch {
     /* ignore */
   }
-  return "split";
+  return { mode: "split", saved: false };
 }
 
 function loadInitialSplitRatio(): number {
@@ -127,7 +127,9 @@ function loadInitialSplitRatio(): number {
   return 54;
 }
 
-const spaceLayoutMode = ref<SpaceLayoutMode>(loadInitialSpaceLayout());
+const initialLayout = loadInitialSpaceLayout();
+const spaceLayoutMode = ref<SpaceLayoutMode>(initialLayout.mode);
+const hasSavedSpaceLayout = ref<boolean>(initialLayout.saved);
 const boardSplitRatio = ref<number>(loadInitialSplitRatio());
 const spaceContainerRef = ref<HTMLElement | null>(null);
 const containerWidth = ref(1200);
@@ -136,7 +138,9 @@ let spaceContainerRO: ResizeObserver | null = null;
 
 const canSplitLayout = computed(() => containerWidth.value >= 880);
 const effectiveSpaceLayout = computed<SpaceLayoutMode>(() => {
-  if (spaceLayoutMode.value === "split" && !canSplitLayout.value) return "board";
+  if (spaceLayoutMode.value === "split" && !canSplitLayout.value) {
+    return hasSavedSpaceLayout.value ? "board" : "chat";
+  }
   return spaceLayoutMode.value;
 });
 const showBoardPane = computed(() => effectiveSpaceLayout.value === "board" || effectiveSpaceLayout.value === "split");
@@ -144,6 +148,7 @@ const showChatPane = computed(() => effectiveSpaceLayout.value === "chat" || eff
 
 function setSpaceLayoutMode(mode: SpaceLayoutMode) {
   spaceLayoutMode.value = mode;
+  hasSavedSpaceLayout.value = true;
   try {
     localStorage.setItem(SPACE_LAYOUT_KEY, mode);
   } catch {
@@ -176,14 +181,16 @@ function onBoardSplitPointerDown(e: PointerEvent) {
   window.addEventListener("pointerup", onUp);
 }
 
-async function onBoardSyncToChat(summaryPrompt: string) {
+async function onBoardSyncToChat(summaryPrompt: string): Promise<boolean> {
   const sid = sessionId.value;
-  if (!sid || !summaryPrompt.trim()) return;
+  if (!sid || !summaryPrompt.trim()) return false;
   try {
-    await sendSpace(space.value.id, sid, [{ type: "text", text: summaryPrompt }]);
+    await sendSpace(space.value.id, sid, [{ type: "text", text: summaryPrompt }], undefined, { preserveDraft: true });
     message.success("已将任务板批复发送给团队");
+    return true;
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e));
+    return false;
   }
 }
 
@@ -2518,7 +2525,7 @@ async function confirmDelete() {
             :board="sessionBoard"
             :members="membersLive"
             :bot-avatar-of="botAvatarOf"
-            @sync-to-chat="onBoardSyncToChat"
+            :on-sync-to-chat="onBoardSyncToChat"
             @open-chat="setSpaceLayoutMode(canSplitLayout ? 'split' : 'chat')"
           />
         </div>
@@ -2536,8 +2543,10 @@ async function confirmDelete() {
           />
         </div>
 
-        <!-- Slack-style Channel Feed (Secondary Process Stream) -->
+        <!-- Secondary Group Chat Pane (Feed + Composer) -->
         <div v-if="showChatPane" class="flex-1 min-h-0 min-w-0 relative flex flex-col">
+          <!-- Slack-style Channel Feed -->
+          <div class="flex-1 min-h-0 relative flex flex-col">
         <div
           v-if="loadingHistory"
           class="absolute inset-0 z-5 flex items-center justify-center px-5 pointer-events-none"
@@ -3585,6 +3594,7 @@ async function confirmDelete() {
 
         </div>
       </div>
+        </div>
       </div>
     </div>
 

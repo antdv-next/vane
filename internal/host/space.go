@@ -2997,7 +2997,7 @@ func (h *Host) botDisplayName(botID string) string {
 func (h *Host) decorateSpaceSession(sp Space, sess SpaceSession) SpaceSession {
 	sess.Dir = spaceSessionDir(sp, sess.ID)
 	sess.WorkspaceDir = effectiveSpaceSessionWorkDir(sp, sess.ID)
-	sess.BoardSummary = h.cachedSpaceBoardSummary(sp.ID, sess.ID)
+	sess.BoardSummary = h.cachedSpaceBoardSummary(sp, sess.ID)
 	return sess
 }
 

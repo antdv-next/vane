@@ -149,10 +149,10 @@ Build a calm review workflow.
 	if len(data.Tasks) != 3 {
 		t.Fatalf("expected 3 tasks, got %d: %+v", len(data.Tasks), data.Tasks)
 	}
-	if data.Tasks[0].ID != "T1" || data.Tasks[0].Title != "Plain task without id or pipes" || data.Tasks[0].Status != "todo" {
+	if data.Tasks[0].ID != "T10" || data.Tasks[0].Title != "Plain task without id or pipes" || data.Tasks[0].Status != "todo" {
 		t.Fatalf("unexpected task[0]: %+v", data.Tasks[0])
 	}
-	if data.Tasks[1].Owner != "Alice" || data.Tasks[1].Status != "in_progress" {
+	if data.Tasks[1].ID != "T11" || data.Tasks[1].Owner != "Alice" || data.Tasks[1].Status != "in_progress" {
 		t.Fatalf("unexpected task[1]: %+v", data.Tasks[1])
 	}
 	if data.Tasks[2].ID != "T9" || data.Tasks[2].Status != "done" {
@@ -273,7 +273,7 @@ func TestSpaceBoardAPIAndSessionIsolation(t *testing.T) {
 	}
 
 	// Raw Markdown edit persists and pushes space_board.
-	savedRaw, err := api.SaveSpaceSessionBoard(sp.ID, sess2.ID, "# 会话任务板\n\n## 目标与范围\n手动编写目标\n\n## 验收与收尾清单\n- [x] A1 | 手动验收\n")
+	savedRaw, err := api.SaveSpaceSessionBoard(sp.ID, sess2.ID, "# 会话任务板\n\n## 目标与范围\n手动编写目标\n\n## 验收与收尾清单\n- [x] A1 | 手动验收\n", board2.Hash)
 	if err != nil {
 		t.Fatalf("SaveSpaceSessionBoard: %v", err)
 	}
@@ -402,5 +402,313 @@ func TestSpaceBoardMcpToolsAndPromptSync(t *testing.T) {
 	mu.Unlock()
 	if afterSync <= beforeSync {
 		t.Fatalf("expected syncSpaceSessionBoardFromDisk to emit space_board push (before=%d after=%d)", beforeSync, afterSync)
+	}
+}
+
+func TestSpaceBoardLosslessPreservationAndMarkdownEdgeCases(t *testing.T) {
+	raw := `# 会话任务板
+
+这是标题与首个章节之间的前言说明，不能被删掉。
+
+## 目标与范围
+完成核心交付，支持代码块：
+
+` + "```markdown" + `
+## 代码块内的二级标题不能切分章节
+` + "```" + `
+
+## 任务与进度
+以下为本周优先任务说明段落：
+
+- [ ] T2 | 后端 | a\\\|b 含反斜杠与竖线 | n
+- [ ] 无编号任务
+
+## 待审批与拍板
+- [?] D1 | 架构方案选型 | 推荐方案 B
+  背景说明
+  ## 方案 A
+  具体做法 A
+  ## 方案 B
+  具体做法 B
+
+## 验收标准说明
+必须通过压测，P99 < 200ms。
+
+## 备注
+其他手写备注。
+`
+
+	parsed := parseSpaceBoardMarkdown(raw)
+	if parsed.Preamble != "这是标题与首个章节之间的前言说明，不能被删掉。" {
+		t.Fatalf("preamble lost: %q", parsed.Preamble)
+	}
+	if !strings.Contains(parsed.Goal, "## 代码块内的二级标题不能切分章节") {
+		t.Fatalf("code fence inside goal truncated: %q", parsed.Goal)
+	}
+	if parsed.SectionNotes["tasks"] != "以下为本周优先任务说明段落：" {
+		t.Fatalf("section leading prose lost: %+v", parsed.SectionNotes)
+	}
+	if len(parsed.Tasks) != 2 {
+		t.Fatalf("expected 2 tasks, got %+v", parsed.Tasks)
+	}
+	if parsed.Tasks[0].ID != "T2" || parsed.Tasks[0].Title != `a\|b 含反斜杠与竖线` || parsed.Tasks[0].Note != "n" {
+		t.Fatalf("backslash+pipe escaping broken: %+v", parsed.Tasks[0])
+	}
+	if parsed.Tasks[1].ID != "T3" {
+		t.Fatalf("expected collision-free auto ID T3 after T2, got %q", parsed.Tasks[1].ID)
+	}
+	if len(parsed.Decisions) != 1 || !strings.Contains(parsed.Decisions[0].Detail, "## 方案 A") || !strings.Contains(parsed.Decisions[0].Detail, "## 方案 B") {
+		t.Fatalf("indented ## inside decision detail truncated: %+v", parsed.Decisions)
+	}
+	if !strings.Contains(parsed.Extra, "## 验收标准说明\n必须通过压测，P99 < 200ms。") {
+		t.Fatalf("custom section containing keyword was hijacked or dropped: %q", parsed.Extra)
+	}
+	if !strings.Contains(parsed.Extra, "## 备注\n其他手写备注。") {
+		t.Fatalf("extra section lost: %q", parsed.Extra)
+	}
+
+	// Patching T2 must preserve preamble, section prose, indented ## details,
+	// backslash+pipe title, and custom "## 验收标准说明" section intact.
+	patched := applySpaceBoardPatch(parsed, SpaceBoardPatch{
+		Tasks: []SpaceBoardTaskPatch{{ID: "T2", Status: strPtr("done")}},
+	}, "你")
+	rendered := renderSpaceBoardMarkdown(patched)
+	reparsed := parseSpaceBoardMarkdown(rendered)
+
+	if reparsed.Preamble != parsed.Preamble {
+		t.Fatalf("preamble lost after patch+render: %q", reparsed.Preamble)
+	}
+	if reparsed.SectionNotes["tasks"] != parsed.SectionNotes["tasks"] {
+		t.Fatalf("section prose lost after patch+render: %+v", reparsed.SectionNotes)
+	}
+	if reparsed.Tasks[0].Title != `a\|b 含反斜杠与竖线` || reparsed.Tasks[0].Note != "n" || reparsed.Tasks[0].Status != "done" {
+		t.Fatalf("T2 corrupted after round-trip: %+v\nrendered:\n%s", reparsed.Tasks[0], rendered)
+	}
+	if !strings.Contains(reparsed.Decisions[0].Detail, "## 方案 A") || !strings.Contains(reparsed.Decisions[0].Detail, "## 方案 B") {
+		t.Fatalf("D1 detail truncated after round-trip: %+v", reparsed.Decisions[0])
+	}
+	if !strings.Contains(reparsed.Extra, "## 验收标准说明\n必须通过压测，P99 < 200ms。") {
+		t.Fatalf("custom section lost after round-trip: %q", reparsed.Extra)
+	}
+}
+
+func TestSpaceBoardSaveConflictGuard(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	sp, err := api.CreateSpace(SpaceInput{
+		Name:         "版本冲突测试",
+		LeadBotID:    "bot-lead",
+		MemberBotIDs: []string{"bot-lead", "bot-fe"},
+	})
+	if err != nil {
+		t.Fatalf("CreateSpace: %v", err)
+	}
+	sid := sp.ActiveSessionID
+
+	initial, err := api.GetSpaceSessionBoard(sp.ID, sid)
+	if err != nil {
+		t.Fatalf("GetSpaceSessionBoard: %v", err)
+	}
+
+	// Bot concurrently adds a task.
+	if _, err := h.patchSpaceSessionBoard(sp.ID, sid, SpaceBoardPatch{
+		Tasks: []SpaceBoardTaskPatch{{Title: strPtr("Bot 新增任务")}},
+	}, "前端", true); err != nil {
+		t.Fatalf("bot patch: %v", err)
+	}
+
+	// Saving with stale baseHash must fail with ErrSpaceBoardConflict.
+	if _, err := api.SaveSpaceSessionBoard(sp.ID, sid, initial.Markdown+"\n手写旧内容", initial.Hash); err != ErrSpaceBoardConflict {
+		t.Fatalf("expected ErrSpaceBoardConflict, got %v", err)
+	}
+
+	// Verify Bot's task was NOT overwritten.
+	cur, err := api.GetSpaceSessionBoard(sp.ID, sid)
+	if err != nil {
+		t.Fatalf("GetSpaceSessionBoard after conflict: %v", err)
+	}
+	if len(cur.Data.Tasks) != 1 || cur.Data.Tasks[0].Title != "Bot 新增任务" {
+		t.Fatalf("bot task lost after conflict rejection: %+v", cur.Data.Tasks)
+	}
+
+	// Explicit force save (empty baseHash) succeeds.
+	forced, err := api.SaveSpaceSessionBoard(sp.ID, sid, "# 会话任务板\n\n## 目标与范围\n确认强制覆盖\n", "")
+	if err != nil {
+		t.Fatalf("force SaveSpaceSessionBoard: %v", err)
+	}
+	if forced.Data.Goal != "确认强制覆盖" {
+		t.Fatalf("unexpected forced goal: %q", forced.Data.Goal)
+	}
+}
+
+func TestSpaceBoardBotGuardrails(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	sp, err := api.CreateSpace(SpaceInput{
+		Name:         "审批权限护栏测试",
+		LeadBotID:    "bot-lead",
+		MemberBotIDs: []string{"bot-lead", "bot-fe"},
+	})
+	if err != nil {
+		t.Fatalf("CreateSpace: %v", err)
+	}
+	sid := sp.ActiveSessionID
+	feKey := spaceSessionKey(sp.ID, sid, "bot-fe")
+
+	// Bot can add a pending decision and an unchecked acceptance item.
+	addPayload, _ := json.Marshal(map[string]any{
+		"key": feKey,
+		"decisions": []map[string]any{
+			{"title": "选型确认", "summary": "推荐 B"},
+		},
+		"acceptance": []map[string]any{
+			{"title": "全量单测通过", "checked": false, "note": "go test ./..."},
+		},
+	})
+	res, err := h.onSidecarCall(spaceBoardUpdateTool, addPayload)
+	if err != nil {
+		t.Fatalf("add pending: %v", err)
+	}
+	if m, _ := res.(map[string]any); m["ok"] != true {
+		t.Fatalf("expected bot add pending ok=true, got %+v", m)
+	}
+
+	// Bot MUST NOT self-approve D1.
+	approvePayload, _ := json.Marshal(map[string]any{
+		"key": feKey,
+		"decisions": []map[string]any{
+			{"id": "D1", "status": "approved", "resolution": "我自己批了"},
+		},
+	})
+	res, err = h.onSidecarCall(spaceBoardUpdateTool, approvePayload)
+	if err != nil {
+		t.Fatalf("bot approve call: %v", err)
+	}
+	if m, _ := res.(map[string]any); m["ok"] != false {
+		t.Fatalf("expected bot self-approval rejected, got %+v", m)
+	}
+
+	// Bot MUST NOT check off A1.
+	checkPayload, _ := json.Marshal(map[string]any{
+		"key": feKey,
+		"acceptance": []map[string]any{
+			{"id": "A1", "checked": true},
+		},
+	})
+	res, err = h.onSidecarCall(spaceBoardUpdateTool, checkPayload)
+	if err != nil {
+		t.Fatalf("bot check acceptance call: %v", err)
+	}
+	if m, _ := res.(map[string]any); m["ok"] != false {
+		t.Fatalf("expected bot acceptance check-off rejected, got %+v", m)
+	}
+
+	// Human approves D1 and checks off A1 via API.
+	if _, err := api.PatchSpaceSessionBoard(sp.ID, sid, SpaceBoardPatch{
+		Decisions:  []SpaceBoardDecisionPatch{{ID: "D1", Status: strPtr("approved"), Resolution: strPtr("人类批准")}},
+		Acceptance: []SpaceBoardAcceptancePatch{{ID: "A1", Checked: boolPtr(true)}},
+	}); err != nil {
+		t.Fatalf("human patch: %v", err)
+	}
+
+	// Bot MUST NOT delete human-approved D1 or human-checked A1.
+	delPayload, _ := json.Marshal(map[string]any{
+		"key":       feKey,
+		"decisions": []map[string]any{{"id": "D1", "remove": true}},
+	})
+	res, _ = h.onSidecarCall(spaceBoardUpdateTool, delPayload)
+	if m, _ := res.(map[string]any); m["ok"] != false {
+		t.Fatalf("expected deleting human-approved decision rejected, got %+v", m)
+	}
+}
+
+func TestSpaceBoardDirectDiskEditNotSwallowedByEnsureRead(t *testing.T) {
+	var mu sync.Mutex
+	var pushes []Push
+	h, api := newTestSpaceHost(t)
+	h.opts.Push = func(p Push) {
+		if p.Kind == "space_board" {
+			mu.Lock()
+			pushes = append(pushes, p)
+			mu.Unlock()
+		}
+	}
+
+	sp, err := api.CreateSpace(SpaceInput{
+		Name:         "磁盘直改防吞推送测试",
+		LeadBotID:    "bot-lead",
+		MemberBotIDs: []string{"bot-lead", "bot-fe"},
+	})
+	if err != nil {
+		t.Fatalf("CreateSpace: %v", err)
+	}
+	sid := sp.ActiveSessionID
+
+	// Initial open records the initial pushed hash.
+	detail, err := api.OpenSpace(sp.ID, sid)
+	if err != nil {
+		t.Fatalf("OpenSpace: %v", err)
+	}
+	mu.Lock()
+	before := len(pushes)
+	mu.Unlock()
+
+	// Bot A edits BOARD.md directly on disk.
+	if err := os.WriteFile(detail.Board.Path, []byte("# 会话任务板\n\n## 目标与范围\nBot A 直接编辑磁盘\n"), 0o644); err != nil {
+		t.Fatalf("direct write: %v", err)
+	}
+
+	// Bot B starts and calls ensureSpaceSessionFiles BEFORE Bot A finishes.
+	if _, err := h.ensureSpaceSessionFiles(sp, sid); err != nil {
+		t.Fatalf("ensureSpaceSessionFiles: %v", err)
+	}
+
+	// Bot A finishes and calls syncSpaceSessionBoardFromDisk: push MUST still fire!
+	h.syncSpaceSessionBoardFromDisk(sp.ID, sid)
+
+	mu.Lock()
+	after := len(pushes)
+	mu.Unlock()
+	if after != before+1 {
+		t.Fatalf("expected 1 space_board push after direct edit + ensure read, got %d", after-before)
+	}
+}
+
+func TestSpaceBoardSummarySurvivesRestartWithoutCreatingFiles(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	sp, err := api.CreateSpace(SpaceInput{
+		Name:         "重启恢复摘要测试",
+		LeadBotID:    "bot-lead",
+		MemberBotIDs: []string{"bot-lead"},
+	})
+	if err != nil {
+		t.Fatalf("CreateSpace: %v", err)
+	}
+	sid := sp.ActiveSessionID
+
+	if _, err := api.PatchSpaceSessionBoard(sp.ID, sid, SpaceBoardPatch{
+		Decisions: []SpaceBoardDecisionPatch{{Title: strPtr("待审批事项")}},
+		Issues:    []SpaceBoardIssuePatch{{Title: strPtr("待复核问题")}},
+	}); err != nil {
+		t.Fatalf("PatchSpaceSessionBoard: %v", err)
+	}
+
+	// Simulate app restart by clearing in-memory board caches.
+	h.clearSpaceBoardCache(sp.ID, sid)
+
+	dec := h.decorateSpace(sp)
+	if len(dec.Sessions) == 0 || dec.Sessions[0].BoardSummary == nil {
+		t.Fatalf("expected decorateSpace to restore BoardSummary from disk after restart")
+	}
+	if dec.Sessions[0].BoardSummary.PendingDecisions != 1 || dec.Sessions[0].BoardSummary.OpenIssues != 1 {
+		t.Fatalf("unexpected restored summary: %+v", dec.Sessions[0].BoardSummary)
+	}
+
+	// For a session whose directory does not exist, decorateSpace must NOT create anything.
+	ghostDir := filepath.Join(sp.Dir, "sessions", "ss-ghost")
+	ghost := h.decorateSpaceSession(sp, SpaceSession{ID: "ss-ghost", Name: "未初始化会话"})
+	if ghost.BoardSummary != nil {
+		t.Fatalf("expected nil summary for non-existent session, got %+v", ghost.BoardSummary)
+	}
+	if _, err := os.Stat(ghostDir); !os.IsNotExist(err) {
+		t.Fatalf("decorateSpaceSession must not create missing session dir, stat err=%v", err)
 	}
 }

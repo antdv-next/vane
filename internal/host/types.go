@@ -338,13 +338,15 @@ type SpaceBoardAcceptance struct {
 
 // SpaceBoardData is the structured view parsed from a session's canonical BOARD.md.
 type SpaceBoardData struct {
-	Title      string                 `json:"title,omitempty"`
-	Goal       string                 `json:"goal,omitempty"`
-	Tasks      []SpaceBoardTask       `json:"tasks"`
-	Decisions  []SpaceBoardDecision   `json:"decisions"`
-	Issues     []SpaceBoardIssue      `json:"issues"`
-	Acceptance []SpaceBoardAcceptance `json:"acceptance"`
-	Extra      string                 `json:"extra,omitempty"`
+	Title        string                 `json:"title,omitempty"`
+	Preamble     string                 `json:"preamble,omitempty"`
+	Goal         string                 `json:"goal,omitempty"`
+	Tasks        []SpaceBoardTask       `json:"tasks"`
+	Decisions    []SpaceBoardDecision   `json:"decisions"`
+	Issues       []SpaceBoardIssue      `json:"issues"`
+	Acceptance   []SpaceBoardAcceptance `json:"acceptance"`
+	SectionNotes map[string]string      `json:"sectionNotes,omitempty"`
+	Extra        string                 `json:"extra,omitempty"`
 }
 
 // SpaceBoardSummary aggregates live counters for a session's BOARD.md.
@@ -367,6 +369,7 @@ type SpaceSessionBoard struct {
 	Path      string            `json:"path"`
 	Markdown  string            `json:"markdown"`
 	Hash      string            `json:"hash"`
+	Revision  uint64            `json:"revision,omitempty"`
 	UpdatedAt int64             `json:"updatedAt"`
 	Data      SpaceBoardData    `json:"data"`
 	Summary   SpaceBoardSummary `json:"summary"`

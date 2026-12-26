@@ -22,10 +22,10 @@ const props = defineProps<{
   board: SpaceSessionBoard | null;
   members: SpaceMemberLive[];
   botAvatarOf: (botId: string) => string;
+  onSyncToChat: (summaryPrompt: string) => Promise<boolean>;
 }>();
 
 const emit = defineEmits<{
-  syncToChat: [summaryPrompt: string];
   openChat: [];
 }>();
 
@@ -33,11 +33,14 @@ type ViewMode = "structured" | "raw";
 const viewMode = ref<ViewMode>("structured");
 const busy = ref(false);
 const savingRaw = ref(false);
+const sendingSync = ref(false);
 
 // Raw Markdown editor state
 const rawDraft = ref("");
+const rawBaseHash = ref("");
 const rawDirty = ref(false);
 const rawExternalStale = ref(false);
+const rawConflictError = ref(false);
 
 // Batch sync log: records human decisions/verifications/checks made on the board
 // so the user can review everything calmly and push one concise update to Leader.
@@ -94,12 +97,14 @@ const hasAnyContent = computed(() => {
   const d = data.value;
   if (!d) return false;
   return Boolean(
+    d.preamble?.trim() ||
     d.goal?.trim() ||
     d.tasks.length ||
     d.decisions.length ||
     d.issues.length ||
     d.acceptance.length ||
-    d.extra?.trim(),
+    d.extra?.trim() ||
+    (d.sectionNotes && Object.values(d.sectionNotes).some((v) => v.trim())),
   );
 });
 
@@ -176,7 +181,9 @@ watch(
     editingGoal.value = false;
     rawDirty.value = false;
     rawExternalStale.value = false;
+    rawConflictError.value = false;
     rawDraft.value = props.board?.markdown ?? "";
+    rawBaseHash.value = props.board?.hash ?? "";
     decisionRemarks.value = {};
     issueRemarks.value = {};
     expandedItems.value = new Set();
@@ -192,12 +199,16 @@ watch(
 );
 
 watch(
-  () => props.board?.markdown,
-  (nextMd) => {
+  () => [props.board?.markdown, props.board?.hash] as const,
+  ([nextMd, nextHash]) => {
     if (nextMd === undefined) return;
     if (!rawDirty.value) {
       rawDraft.value = nextMd;
+      rawBaseHash.value = nextHash ?? "";
       rawExternalStale.value = false;
+      rawConflictError.value = false;
+    } else if (nextHash && rawBaseHash.value && nextHash !== rawBaseHash.value) {
+      rawExternalStale.value = true;
     } else if (nextMd !== rawDraft.value) {
       rawExternalStale.value = true;
     }
@@ -217,14 +228,16 @@ function recordSyncNote(note: string) {
   pendingSyncNotes.value = [...pendingSyncNotes.value, clean];
 }
 
-async function applyPatch(patch: SpaceBoardPatch, syncNote?: string) {
-  if (!props.spaceId || !props.sessionId) return;
+async function applyPatch(patch: SpaceBoardPatch, syncNote?: string): Promise<boolean> {
+  if (!props.spaceId || !props.sessionId) return false;
   busy.value = true;
   try {
     await patchSpaceBoard(props.spaceId, props.sessionId, patch);
     if (syncNote) recordSyncNote(syncNote);
+    return true;
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e));
+    return false;
   } finally {
     busy.value = false;
   }
@@ -237,7 +250,9 @@ async function onRefresh() {
     const b = await refreshSpaceBoard(props.spaceId, props.sessionId);
     if (!rawDirty.value) {
       rawDraft.value = b.markdown;
+      rawBaseHash.value = b.hash;
       rawExternalStale.value = false;
+      rawConflictError.value = false;
     }
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e));
@@ -272,9 +287,13 @@ function startEditGoal() {
 
 async function saveGoal() {
   const next = goalDraft.value.trim();
-  editingGoal.value = false;
-  if (next === (data.value?.goal ?? "").trim()) return;
-  await applyPatch({ goal: next }, next ? `更新会话目标与范围` : undefined);
+  if (next === (data.value?.goal ?? "").trim()) {
+    editingGoal.value = false;
+    return;
+  }
+  if (await applyPatch({ goal: next }, next ? `更新会话目标与范围` : undefined)) {
+    editingGoal.value = false;
+  }
 }
 
 async function onUpdateTaskStatus(task: SpaceBoardTask, status: string) {
@@ -295,14 +314,16 @@ async function onAddTask() {
   if (!title) return;
   const owner = newTaskOwner.value.trim();
   const note = newTaskNote.value.trim();
-  addingTask.value = false;
-  newTaskTitle.value = "";
-  newTaskOwner.value = "";
-  newTaskNote.value = "";
-  await applyPatch(
+  const ok = await applyPatch(
     { tasks: [{ title, owner: owner || undefined, status: "todo", note: note || undefined }] },
     `新增任务「${title}」${owner ? `（负责人：${owner}）` : ""}`,
   );
+  if (ok) {
+    addingTask.value = false;
+    newTaskTitle.value = "";
+    newTaskOwner.value = "";
+    newTaskNote.value = "";
+  }
 }
 
 async function onResolveDecision(d: SpaceBoardDecision, status: "approved" | "rejected" | "pending") {
@@ -311,13 +332,13 @@ async function onResolveDecision(d: SpaceBoardDecision, status: "approved" | "re
     status === "pending"
       ? ""
       : remark || (status === "approved" ? "已批准" : "已驳回");
-  await applyPatch(
+  const ok = await applyPatch(
     { decisions: [{ id: d.id, status, resolution }] },
     status === "pending"
       ? `重开审批项 ${d.id}（${d.title}）`
       : `${status === "approved" ? "批准" : "驳回"} ${d.id}（${d.title}）${remark ? `：${remark}` : ""}`,
   );
-  if (status !== "pending") {
+  if (ok && status !== "pending") {
     const next = { ...decisionRemarks.value };
     delete next[d.id];
     decisionRemarks.value = next;
@@ -333,11 +354,7 @@ async function onAddDecision() {
   if (!title) return;
   const summaryText = newDecisionSummary.value.trim();
   const detailText = newDecisionDetail.value.trim();
-  addingDecision.value = false;
-  newDecisionTitle.value = "";
-  newDecisionSummary.value = "";
-  newDecisionDetail.value = "";
-  await applyPatch(
+  const ok = await applyPatch(
     {
       decisions: [
         {
@@ -350,6 +367,12 @@ async function onAddDecision() {
     },
     `新增待审批事项「${title}」`,
   );
+  if (ok) {
+    addingDecision.value = false;
+    newDecisionTitle.value = "";
+    newDecisionSummary.value = "";
+    newDecisionDetail.value = "";
+  }
 }
 
 async function onUpdateIssue(iss: SpaceBoardIssue, status: "open" | "needs_verify" | "verified") {
@@ -358,7 +381,7 @@ async function onUpdateIssue(iss: SpaceBoardIssue, status: "open" | "needs_verif
     status === "verified"
       ? remark || "已复核通过"
       : remark || (status === "open" ? "需重新处理" : "");
-  await applyPatch(
+  const ok = await applyPatch(
     { issues: [{ id: iss.id, status, verification }] },
     status === "verified"
       ? `复核通过 ${iss.id}（${iss.title}）${remark ? `：${remark}` : ""}`
@@ -366,7 +389,7 @@ async function onUpdateIssue(iss: SpaceBoardIssue, status: "open" | "needs_verif
         ? `打回问题 ${iss.id}（${iss.title}）重查${remark ? `：${remark}` : ""}`
         : `标记 ${iss.id}（${iss.title}）为待复核`,
   );
-  if (status === "verified" || status === "open") {
+  if (ok && (status === "verified" || status === "open")) {
     const next = { ...issueRemarks.value };
     delete next[iss.id];
     issueRemarks.value = next;
@@ -382,11 +405,7 @@ async function onAddIssue() {
   if (!title) return;
   const owner = newIssueOwner.value.trim();
   const detail = newIssueDetail.value.trim();
-  addingIssue.value = false;
-  newIssueTitle.value = "";
-  newIssueOwner.value = "";
-  newIssueDetail.value = "";
-  await applyPatch(
+  const ok = await applyPatch(
     {
       issues: [
         {
@@ -399,6 +418,12 @@ async function onAddIssue() {
     },
     `登记待复核问题「${title}」`,
   );
+  if (ok) {
+    addingIssue.value = false;
+    newIssueTitle.value = "";
+    newIssueOwner.value = "";
+    newIssueDetail.value = "";
+  }
 }
 
 async function onToggleAcceptance(a: SpaceBoardAcceptance, checked: boolean) {
@@ -416,26 +441,41 @@ async function onAddAcceptance() {
   const title = newAcceptanceTitle.value.trim();
   if (!title) return;
   const note = newAcceptanceNote.value.trim();
-  addingAcceptance.value = false;
-  newAcceptanceTitle.value = "";
-  newAcceptanceNote.value = "";
-  await applyPatch(
+  const ok = await applyPatch(
     { acceptance: [{ title, checked: false, note: note || undefined }] },
     `新增验收项「${title}」`,
   );
+  if (ok) {
+    addingAcceptance.value = false;
+    newAcceptanceTitle.value = "";
+    newAcceptanceNote.value = "";
+  }
 }
 
-async function onSaveRawMarkdown() {
+async function onSaveRawMarkdown(force = false) {
   if (!props.spaceId || !props.sessionId) return;
   savingRaw.value = true;
   try {
-    await saveSpaceBoard(props.spaceId, props.sessionId, rawDraft.value);
+    const saved = await saveSpaceBoard(
+      props.spaceId,
+      props.sessionId,
+      rawDraft.value,
+      force ? "" : rawBaseHash.value,
+    );
+    rawBaseHash.value = saved.hash;
     rawDirty.value = false;
     rawExternalStale.value = false;
+    rawConflictError.value = false;
     recordSyncNote("手动更新了会话任务板 BOARD.md");
-    message.success("已保存 BOARD.md");
+    message.success(force ? "已强制覆盖保存 BOARD.md" : "已保存 BOARD.md");
   } catch (e) {
-    message.error(e instanceof Error ? e.message : String(e));
+    const errMsg = e instanceof Error ? e.message : String(e);
+    if (errMsg.includes("版本冲突")) {
+      rawExternalStale.value = true;
+      rawConflictError.value = true;
+      void refreshSpaceBoard(props.spaceId, props.sessionId).catch(() => {});
+    }
+    message.error(errMsg);
   } finally {
     savingRaw.value = false;
   }
@@ -443,27 +483,38 @@ async function onSaveRawMarkdown() {
 
 function onResetRawDraft() {
   rawDraft.value = props.board?.markdown ?? "";
+  rawBaseHash.value = props.board?.hash ?? "";
   rawDirty.value = false;
   rawExternalStale.value = false;
+  rawConflictError.value = false;
 }
 
 function onRawKeydown(e: KeyboardEvent) {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
     e.preventDefault();
-    void onSaveRawMarkdown();
+    void onSaveRawMarkdown(false);
   }
 }
 
-function onSendSyncToChat() {
-  if (pendingSyncNotes.value.length === 0) return;
+async function onSendSyncToChat() {
+  if (pendingSyncNotes.value.length === 0 || sendingSync.value) return;
+  const snapshot = [...pendingSyncNotes.value];
   const lines = [
     "已在会话任务板（BOARD.md）完成以下更新与批复：",
-    ...pendingSyncNotes.value.map((n) => `- ${n}`),
+    ...snapshot.map((n) => `- ${n}`),
     "",
     "请以最新的 BOARD.md 为准继续推进并及时同步任务板状态。",
   ];
-  pendingSyncNotes.value = [];
-  emit("syncToChat", lines.join("\n"));
+  sendingSync.value = true;
+  try {
+    const ok = await props.onSyncToChat(lines.join("\n"));
+    if (ok) {
+      // Remove only the sent snapshot so any edits added while awaiting stay preserved.
+      pendingSyncNotes.value = pendingSyncNotes.value.slice(snapshot.length);
+    }
+  } finally {
+    sendingSync.value = false;
+  }
 }
 
 function scrollToSection(section: "decisions" | "issues" | "tasks" | "acceptance") {
@@ -668,11 +719,12 @@ function formatUpdatedAt(ts?: number): string {
         </button>
         <button
           type="button"
-          class="inline-flex items-center gap-1 h-[24px] px-2.5 rounded-[6px] border border-solid border-ink-solid bg-ink-solid text-ink-inv text-[11.5px] fw-560 cursor-pointer transition-opacity hover:opacity-88"
+          class="inline-flex items-center gap-1 h-[24px] px-2.5 rounded-[6px] border border-solid border-ink-solid bg-ink-solid text-ink-inv text-[11.5px] fw-560 cursor-pointer transition-opacity hover:opacity-88 disabled:opacity-50 disabled:cursor-not-allowed"
+          :disabled="sendingSync"
           @click="onSendSyncToChat"
         >
           <Icon icon="lucide:send" :width="11" :height="11" />
-          <span>发送批复给团队继续</span>
+          <span>{{ sendingSync ? "发送中…" : "发送批复给团队继续" }}</span>
         </button>
       </div>
     </div>
@@ -680,17 +732,33 @@ function formatUpdatedAt(ts?: number): string {
     <!-- Raw Markdown Editor View -->
     <div v-if="viewMode === 'raw'" class="flex-1 min-h-0 flex flex-col p-3 gap-2">
       <div
-        v-if="rawExternalStale"
-        class="flex-none flex items-center justify-between gap-2 px-3 py-1.5 rounded-[8px] border border-solid border-warn/35 bg-warn-soft text-[12px] text-warn"
+        v-if="rawExternalStale || rawConflictError"
+        class="flex-none flex items-center justify-between gap-2 px-3 py-1.5 rounded-[8px] border border-solid border-warn/35 bg-warn-soft text-[12px] text-warn flex-wrap"
       >
-        <span>团队已更新磁盘上的 BOARD.md，当前编辑器存在未保存修改。</span>
-        <button
-          type="button"
-          class="h-[22px] px-2 rounded-[6px] border border-solid border-warn/40 bg-surface text-warn text-[11px] fw-540 cursor-pointer hover:opacity-85"
-          @click="onResetRawDraft"
-        >
-          加载最新
-        </button>
+        <span>
+          {{
+            rawConflictError
+              ? "保存受阻：磁盘上的 BOARD.md 已被团队更新，直接保存会覆盖最新改动。"
+              : "团队已更新磁盘上的 BOARD.md，当前编辑器存在未保存修改。"
+          }}
+        </span>
+        <div class="flex items-center gap-1.5 flex-none">
+          <button
+            type="button"
+            class="h-[22px] px-2 rounded-[6px] border border-solid border-warn/40 bg-surface text-warn text-[11px] fw-540 cursor-pointer hover:opacity-85"
+            @click="onResetRawDraft"
+          >
+            加载最新
+          </button>
+          <button
+            type="button"
+            class="h-[22px] px-2 rounded-[6px] border border-solid border-err/40 bg-err-soft text-err text-[11px] fw-540 cursor-pointer hover:opacity-85"
+            :disabled="savingRaw"
+            @click="onSaveRawMarkdown(true)"
+          >
+            仍要覆盖保存
+          </button>
+        </div>
       </div>
       <textarea
         v-model="rawDraft"
@@ -716,8 +784,8 @@ function formatUpdatedAt(ts?: number): string {
           <button
             type="button"
             class="h-[27px] px-3 rounded-[8px] border border-solid border-ink-solid bg-ink-solid text-ink-inv text-[12px] fw-560 cursor-pointer transition-opacity hover:opacity-88 disabled:opacity-45 disabled:cursor-not-allowed"
-            :disabled="!rawDirty || savingRaw"
-            @click="onSaveRawMarkdown"
+            :disabled="!rawDirty || savingRaw || rawExternalStale"
+            @click="onSaveRawMarkdown(false)"
           >
             {{ savingRaw ? "保存中…" : "保存 BOARD.md" }}
           </button>
@@ -734,6 +802,11 @@ function formatUpdatedAt(ts?: number): string {
       >
         <Icon icon="lucide:check-circle-2" :width="15" :height="15" class="flex-none" />
         <span>所有待审批、待复核问题与验收收尾清单已全部完成，本会话可以收尾。</span>
+      </div>
+
+      <!-- Optional Preamble Note (preserved between # Title and first ## section) -->
+      <div v-if="data?.preamble" class="rounded-[12px] border border-solid border-line bg-surface p-3 shadow-card text-[12.5px] text-ink">
+        <TextBlock :content="data.preamble" :streaming="false" />
       </div>
 
       <!-- 1. Goal & Scope -->

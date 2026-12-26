@@ -240,8 +240,8 @@ export const api = {
     call<SpaceSessionFiles>("SaveSpaceSessionMemory", id, sessionId, memory),
   getSpaceSessionBoard: (id: string, sessionId: string) =>
     call<SpaceSessionBoard>("GetSpaceSessionBoard", id, sessionId),
-  saveSpaceSessionBoard: (id: string, sessionId: string, markdown: string) =>
-    call<SpaceSessionBoard>("SaveSpaceSessionBoard", id, sessionId, markdown),
+  saveSpaceSessionBoard: (id: string, sessionId: string, markdown: string, baseHash = "") =>
+    call<SpaceSessionBoard>("SaveSpaceSessionBoard", id, sessionId, markdown, baseHash),
   patchSpaceSessionBoard: (id: string, sessionId: string, patch: SpaceBoardPatch) =>
     call<SpaceSessionBoard>("PatchSpaceSessionBoard", id, sessionId, patch),
   pinSpace: (id: string, pinned: boolean) => call<Space>("PinSpace", id, pinned),

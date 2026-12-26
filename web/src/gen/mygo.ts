@@ -780,11 +780,13 @@ export interface SpaceBoardAcceptancePatch {
 /** SpaceBoardData is the structured view parsed from a session's canonical BOARD.md. */
 export interface SpaceBoardData {
   title?: string;
+  preamble?: string;
   goal?: string;
   tasks: SpaceBoardTask[];
   decisions: SpaceBoardDecision[];
   issues: SpaceBoardIssue[];
   acceptance: SpaceBoardAcceptance[];
+  sectionNotes?: Record<string, string>;
   extra?: string;
 }
 
@@ -1160,6 +1162,7 @@ export interface SpaceSessionBoard {
   path: string;
   markdown: string;
   hash: string;
+  revision?: number;
   updatedAt: number;
   data: SpaceBoardData;
   summary: SpaceBoardSummary;
@@ -1939,8 +1942,12 @@ export const Host = {
   saveSettings: bind<[Settings], Settings>("Host.SaveSettings", (s: Settings) => [s]),
   /** SaveSpaceFiles saves edits to a space's SOUL.md, MEMORY.md, and LEADER.md. */
   saveSpaceFiles: bind<[string, string, string, string], SpaceFiles>("Host.SaveSpaceFiles", (id: string, soul: string, memory: string, leader: string) => [id, soul, memory, leader]),
-  /** SaveSpaceSessionBoard saves raw Markdown edits to one session's BOARD.md. */
-  saveSpaceSessionBoard: bind<[string, string, string], SpaceSessionBoard>("Host.SaveSpaceSessionBoard", (id: string, sessionID: string, markdown: string) => [id, sessionID, markdown]),
+  /**
+   * SaveSpaceSessionBoard saves raw Markdown edits to one session's BOARD.md.
+   * When baseHash is non-empty and differs from the current on-disk hash,
+   * ErrSpaceBoardConflict is returned to prevent silently overwriting concurrent edits.
+   */
+  saveSpaceSessionBoard: bind<[string, string, string, string], SpaceSessionBoard>("Host.SaveSpaceSessionBoard", (id: string, sessionID: string, markdown: string, baseHash: string) => [id, sessionID, markdown, baseHash]),
   /** SaveSpaceSessionMemory saves edits to one session's on-disk MEMORY.md. */
   saveSpaceSessionMemory: bind<[string, string, string], SpaceSessionFiles>("Host.SaveSpaceSessionMemory", (id: string, sessionID: string, memory: string) => [id, sessionID, memory]),
   /**

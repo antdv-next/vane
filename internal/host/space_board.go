@@ -10,6 +10,10 @@ import (
 	"strings"
 )
 
+// ErrSpaceBoardConflict is returned by SaveSpaceSessionBoard when baseHash
+// does not match the current on-disk BOARD.md hash.
+var ErrSpaceBoardConflict = errors.New("BOARD.md 已被其他人或团队成员更新（版本冲突），请先加载最新内容或确认强制覆盖")
+
 const defaultSpaceSessionBoard = `# 会话任务板
 
 ## 目标与范围
@@ -78,14 +82,6 @@ func computeSpaceBoardSummary(data SpaceBoardData) SpaceBoardSummary {
 	}
 	s.NeedsHuman = s.PendingDecisions + s.OpenIssues + s.BlockedTasks
 	return s
-}
-
-func boardHasContent(data SpaceBoardData) bool {
-	return strings.TrimSpace(data.Goal) != "" ||
-		len(data.Tasks) > 0 ||
-		len(data.Decisions) > 0 ||
-		len(data.Issues) > 0 ||
-		len(data.Acceptance) > 0
 }
 
 func normalizeBoardTaskStatus(raw string) string {
@@ -168,18 +164,19 @@ func boardIssueMark(status string) string {
 	}
 }
 
+// classifyBoardSection matches ONLY canonical headings and explicit short
+// aliases so custom user sections like "## 验收标准说明" stay untouched in Extra.
 func classifyBoardSection(heading string) string {
-	h := strings.ToLower(strings.TrimSpace(heading))
-	switch {
-	case strings.Contains(h, "目标") || strings.Contains(h, "背景") || strings.Contains(h, "goal") || strings.Contains(h, "scope"):
+	switch strings.ToLower(strings.TrimSpace(heading)) {
+	case "目标与范围", "目标", "goal", "goal & scope", "scope":
 		return "goal"
-	case strings.Contains(h, "任务") || strings.Contains(h, "进度") || strings.Contains(h, "task"):
+	case "任务与进度", "任务", "tasks", "tasks & progress":
 		return "tasks"
-	case strings.Contains(h, "审批") || strings.Contains(h, "拍板") || strings.Contains(h, "决策") || strings.Contains(h, "decision") || strings.Contains(h, "approval"):
+	case "待审批与拍板", "待审批", "审批与拍板", "decisions", "decisions & approvals", "approvals":
 		return "decisions"
-	case strings.Contains(h, "问题") || strings.Contains(h, "复核") || strings.Contains(h, "风险") || strings.Contains(h, "issue") || strings.Contains(h, "verif"):
+	case "问题与待复核", "问题", "issues", "issues & verification":
 		return "issues"
-	case strings.Contains(h, "验收") || strings.Contains(h, "收尾") || strings.Contains(h, "accept") || strings.Contains(h, "closeout") || strings.Contains(h, "checklist"):
+	case "验收与收尾清单", "验收清单", "验收与收尾", "acceptance", "acceptance & closeout":
 		return "acceptance"
 	default:
 		return "extra"
@@ -190,7 +187,9 @@ func escapeBoardField(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\n", " ")
 	s = strings.TrimSpace(s)
-	return strings.ReplaceAll(s, "|", `\|`)
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `|`, `\|`)
+	return s
 }
 
 func splitBoardFields(s string) []string {
@@ -199,8 +198,8 @@ func splitBoardFields(s string) []string {
 	escaped := false
 	for _, r := range s {
 		if escaped {
-			if r == '|' {
-				buf.WriteRune('|')
+			if r == '|' || r == '\\' {
+				buf.WriteRune(r)
 			} else {
 				buf.WriteRune('\\')
 				buf.WriteRune(r)
@@ -234,10 +233,57 @@ func cleanBoardPlaceholder(s string) string {
 	return s
 }
 
+type fenceTracker struct {
+	inFence   bool
+	fenceChar byte
+	fenceLen  int
+}
+
+func (f *fenceTracker) observe(line string) {
+	trim := strings.TrimSpace(line)
+	if len(trim) < 3 {
+		return
+	}
+	ch := trim[0]
+	if ch != '`' && ch != '~' {
+		return
+	}
+	n := 0
+	for n < len(trim) && trim[n] == ch {
+		n++
+	}
+	if n < 3 {
+		return
+	}
+	rest := strings.TrimSpace(trim[n:])
+	if !f.inFence {
+		// Backtick info strings cannot contain backticks per CommonMark.
+		if ch == '`' && strings.ContainsRune(rest, '`') {
+			return
+		}
+		f.inFence = true
+		f.fenceChar = ch
+		f.fenceLen = n
+		return
+	}
+	if ch == f.fenceChar && n >= f.fenceLen && rest == "" {
+		f.inFence = false
+		f.fenceChar = 0
+		f.fenceLen = 0
+	}
+}
+
 func stripHTMLComments(lines []string) []string {
 	out := make([]string, 0, len(lines))
+	var fence fenceTracker
 	inComment := false
 	for _, line := range lines {
+		wasInFence := fence.inFence
+		fence.observe(line)
+		if wasInFence || fence.inFence {
+			out = append(out, line)
+			continue
+		}
 		trim := strings.TrimSpace(line)
 		if inComment {
 			if strings.Contains(trim, "-->") {
@@ -256,17 +302,41 @@ func stripHTMLComments(lines []string) []string {
 	return out
 }
 
+// sanitizeGoalMarkdown ensures unindented "## " headings inside Goal prose
+// (outside fenced code blocks) cannot break top-level section parsing.
+func sanitizeGoalMarkdown(goal string) string {
+	norm := strings.TrimSpace(strings.ReplaceAll(goal, "\r\n", "\n"))
+	if norm == "" {
+		return ""
+	}
+	lines := strings.Split(norm, "\n")
+	var fence fenceTracker
+	for i, line := range lines {
+		wasInFence := fence.inFence
+		fence.observe(line)
+		if !wasInFence && !fence.inFence && strings.HasPrefix(line, "## ") {
+			lines[i] = "#" + line
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 type rawBoardEntry struct {
 	mark   string
 	head   string
 	detail string
 }
 
-func parseBoardEntries(lines []string) []rawBoardEntry {
+// parseBoardEntries parses list entries inside a structured section while
+// preserving any leading free-form prose before the first list item and
+// respecting fenced code blocks.
+func parseBoardEntries(lines []string) (leadingProse string, entries []rawBoardEntry) {
 	clean := stripHTMLComments(lines)
-	var entries []rawBoardEntry
+	var proseLines []string
 	var cur *rawBoardEntry
 	var detailLines []string
+	var fence fenceTracker
+
 	flush := func() {
 		if cur == nil {
 			return
@@ -279,8 +349,13 @@ func parseBoardEntries(lines []string) []rawBoardEntry {
 		cur = nil
 		detailLines = nil
 	}
+
 	for _, line := range clean {
-		if !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
+		wasInFence := fence.inFence
+		fence.observe(line)
+		inCode := wasInFence || fence.inFence
+
+		if !inCode && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
 			if m := boardCheckboxRe.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
 				flush()
 				cur = &rawBoardEntry{
@@ -299,33 +374,75 @@ func parseBoardEntries(lines []string) []rawBoardEntry {
 				continue
 			}
 		}
-		if cur != nil {
-			if strings.HasPrefix(line, "  ") {
-				detailLines = append(detailLines, line[2:])
-			} else if strings.HasPrefix(line, "\t") {
-				detailLines = append(detailLines, line[1:])
-			} else if strings.TrimSpace(line) == "" {
-				if len(detailLines) > 0 {
-					detailLines = append(detailLines, "")
-				}
-			} else {
-				detailLines = append(detailLines, strings.TrimSpace(line))
+
+		if cur == nil {
+			proseLines = append(proseLines, line)
+			continue
+		}
+
+		if strings.HasPrefix(line, "  ") {
+			detailLines = append(detailLines, line[2:])
+		} else if strings.HasPrefix(line, "\t") {
+			detailLines = append(detailLines, line[1:])
+		} else if strings.TrimSpace(line) == "" {
+			if len(detailLines) > 0 {
+				detailLines = append(detailLines, "")
 			}
+		} else {
+			detailLines = append(detailLines, line)
 		}
 	}
 	flush()
-	return entries
+	leadingProse = strings.TrimSpace(strings.Join(proseLines, "\n"))
+	return leadingProse, entries
 }
 
-func extractBoardID(fields []string, prefix string, fallbackNum int) (id string, rest []string) {
-	if len(fields) > 0 && boardIDRe.MatchString(fields[0]) {
-		return fields[0], fields[1:]
+// resolveSectionEntryIDs assigns explicit IDs first, then generates
+// collision-free IDs via nextBoardItemID for unnumbered entries.
+func resolveSectionEntryIDs(entries []rawBoardEntry, prefix string) (ids []string, fieldSets [][]string) {
+	ids = make([]string, len(entries))
+	fieldSets = make([][]string, len(entries))
+	used := make([]string, 0, len(entries))
+
+	for i, e := range entries {
+		fields := splitBoardFields(e.head)
+		if len(fields) > 0 && boardIDRe.MatchString(fields[0]) {
+			ids[i] = fields[0]
+			fieldSets[i] = fields[1:]
+			used = append(used, fields[0])
+		} else {
+			fieldSets[i] = fields
+		}
 	}
-	return fmt.Sprintf("%s%d", prefix, fallbackNum), fields
+	for i := range entries {
+		if ids[i] == "" {
+			id := nextBoardItemID(used, prefix)
+			ids[i] = id
+			used = append(used, id)
+		}
+	}
+	return ids, fieldSets
+}
+
+func appendSectionNote(notes map[string]string, kind, prose string) map[string]string {
+	prose = strings.TrimSpace(prose)
+	if prose == "" {
+		return notes
+	}
+	if notes == nil {
+		notes = map[string]string{}
+	}
+	if prev := strings.TrimSpace(notes[kind]); prev != "" {
+		notes[kind] = prev + "\n\n" + prose
+	} else {
+		notes[kind] = prose
+	}
+	return notes
 }
 
 // parseSpaceBoardMarkdown parses a session BOARD.md into structured sections while
-// gracefully tolerating hand-edited Markdown and preserving custom sections.
+// preserving preamble, section prose, fenced code blocks, indented headings, and
+// custom sections without loss.
 func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 	data := emptySpaceBoardData()
 	norm := strings.ReplaceAll(md, "\r\n", "\n")
@@ -338,20 +455,27 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 	}
 	var blocks []secBlock
 	var cur *secBlock
+	var preambleLines []string
+	var fence fenceTracker
+	seenTitle := false
 
 	for _, line := range lines {
-		trim := strings.TrimSpace(line)
-		if cur == nil && strings.HasPrefix(trim, "# ") {
-			if title := strings.TrimSpace(strings.TrimPrefix(trim, "# ")); title != "" {
+		wasInFence := fence.inFence
+		fence.observe(line)
+		inCode := wasInFence || fence.inFence
+
+		if !inCode && cur == nil && !seenTitle && strings.HasPrefix(line, "# ") {
+			if title := strings.TrimSpace(strings.TrimPrefix(line, "# ")); title != "" {
 				data.Title = title
 			}
+			seenTitle = true
 			continue
 		}
-		if strings.HasPrefix(trim, "## ") {
+		if !inCode && strings.HasPrefix(line, "## ") {
 			if cur != nil {
 				blocks = append(blocks, *cur)
 			}
-			h := strings.TrimSpace(strings.TrimPrefix(trim, "## "))
+			h := strings.TrimSpace(strings.TrimPrefix(line, "## "))
 			cur = &secBlock{
 				heading: h,
 				kind:    classifyBoardSection(h),
@@ -360,10 +484,16 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 		}
 		if cur != nil {
 			cur.lines = append(cur.lines, line)
+		} else {
+			preambleLines = append(preambleLines, line)
 		}
 	}
 	if cur != nil {
 		blocks = append(blocks, *cur)
+	}
+
+	if preamble := strings.TrimSpace(strings.Join(stripHTMLComments(preambleLines), "\n")); preamble != "" {
+		data.Preamble = preamble
 	}
 
 	var extraParts []string
@@ -380,9 +510,11 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 				}
 			}
 		case "tasks":
-			for _, e := range parseBoardEntries(blk.lines) {
-				fields := splitBoardFields(e.head)
-				id, rest := extractBoardID(fields, "T", len(data.Tasks)+1)
+			prose, entries := parseBoardEntries(blk.lines)
+			data.SectionNotes = appendSectionNote(data.SectionNotes, "tasks", prose)
+			ids, fieldSets := resolveSectionEntryIDs(entries, "T")
+			for i, e := range entries {
+				rest := fieldSets[i]
 				var owner, title, note string
 				switch len(rest) {
 				case 0:
@@ -401,7 +533,7 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 					continue
 				}
 				data.Tasks = append(data.Tasks, SpaceBoardTask{
-					ID:     id,
+					ID:     ids[i],
 					Title:  title,
 					Owner:  owner,
 					Status: normalizeBoardTaskStatus(e.mark),
@@ -410,9 +542,11 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 				})
 			}
 		case "decisions":
-			for _, e := range parseBoardEntries(blk.lines) {
-				fields := splitBoardFields(e.head)
-				id, rest := extractBoardID(fields, "D", len(data.Decisions)+1)
+			prose, entries := parseBoardEntries(blk.lines)
+			data.SectionNotes = appendSectionNote(data.SectionNotes, "decisions", prose)
+			ids, fieldSets := resolveSectionEntryIDs(entries, "D")
+			for i, e := range entries {
+				rest := fieldSets[i]
 				var title, summary, resolution string
 				switch len(rest) {
 				case 0:
@@ -431,7 +565,7 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 					continue
 				}
 				data.Decisions = append(data.Decisions, SpaceBoardDecision{
-					ID:         id,
+					ID:         ids[i],
 					Title:      title,
 					Status:     normalizeBoardDecisionStatus(e.mark),
 					Summary:    summary,
@@ -440,9 +574,11 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 				})
 			}
 		case "issues":
-			for _, e := range parseBoardEntries(blk.lines) {
-				fields := splitBoardFields(e.head)
-				id, rest := extractBoardID(fields, "V", len(data.Issues)+1)
+			prose, entries := parseBoardEntries(blk.lines)
+			data.SectionNotes = appendSectionNote(data.SectionNotes, "issues", prose)
+			ids, fieldSets := resolveSectionEntryIDs(entries, "V")
+			for i, e := range entries {
+				rest := fieldSets[i]
 				var owner, title, verification string
 				switch len(rest) {
 				case 0:
@@ -461,7 +597,7 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 					continue
 				}
 				data.Issues = append(data.Issues, SpaceBoardIssue{
-					ID:           id,
+					ID:           ids[i],
 					Title:        title,
 					Status:       normalizeBoardIssueStatus(e.mark),
 					Owner:        owner,
@@ -470,9 +606,11 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 				})
 			}
 		case "acceptance":
-			for _, e := range parseBoardEntries(blk.lines) {
-				fields := splitBoardFields(e.head)
-				id, rest := extractBoardID(fields, "A", len(data.Acceptance)+1)
+			prose, entries := parseBoardEntries(blk.lines)
+			data.SectionNotes = appendSectionNote(data.SectionNotes, "acceptance", prose)
+			ids, fieldSets := resolveSectionEntryIDs(entries, "A")
+			for i, e := range entries {
+				rest := fieldSets[i]
 				var title, note string
 				switch len(rest) {
 				case 0:
@@ -488,7 +626,7 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 				}
 				checked := strings.EqualFold(strings.TrimSpace(e.mark), "x")
 				data.Acceptance = append(data.Acceptance, SpaceBoardAcceptance{
-					ID:      id,
+					ID:      ids[i],
 					Title:   title,
 					Checked: checked,
 					Note:    note,
@@ -499,6 +637,8 @@ func parseSpaceBoardMarkdown(md string) SpaceBoardData {
 			body := strings.TrimSpace(strings.Join(blk.lines, "\n"))
 			if body != "" {
 				extraParts = append(extraParts, fmt.Sprintf("## %s\n%s", blk.heading, body))
+			} else {
+				extraParts = append(extraParts, fmt.Sprintf("## %s", blk.heading))
 			}
 		}
 	}
@@ -520,8 +660,21 @@ func writeIndentedBoardDetail(b *strings.Builder, detail string) {
 	}
 }
 
+func writeSectionNote(b *strings.Builder, notes map[string]string, kind string) bool {
+	if notes == nil {
+		return false
+	}
+	note := strings.TrimSpace(notes[kind])
+	if note == "" {
+		return false
+	}
+	b.WriteString(sanitizeGoalMarkdown(note) + "\n")
+	return true
+}
+
 // renderSpaceBoardMarkdown renders structured board data back to clean,
-// human-readable canonical Markdown.
+// human-readable canonical Markdown while preserving preamble, section notes,
+// indented multi-line details, and custom sections.
 func renderSpaceBoardMarkdown(data SpaceBoardData) string {
 	var b strings.Builder
 	title := strings.TrimSpace(data.Title)
@@ -530,18 +683,30 @@ func renderSpaceBoardMarkdown(data SpaceBoardData) string {
 	}
 	b.WriteString("# " + title + "\n\n")
 
+	if preamble := sanitizeGoalMarkdown(data.Preamble); preamble != "" {
+		b.WriteString(preamble + "\n\n")
+	}
+
 	b.WriteString("## 目标与范围\n")
-	if goal := strings.TrimSpace(data.Goal); goal != "" {
+	if goal := sanitizeGoalMarkdown(data.Goal); goal != "" {
 		b.WriteString(goal + "\n\n")
 	} else {
 		b.WriteString("<!-- 说明本会话的核心目标、范围与约束 -->\n\n")
 	}
 
 	b.WriteString("## 任务与进度\n")
+	hasTaskNote := writeSectionNote(&b, data.SectionNotes, "tasks")
 	if len(data.Tasks) == 0 {
-		b.WriteString("<!-- 格式：- [状态] T1 | 负责人 | 任务标题 | 进展或交付物 -->\n")
-		b.WriteString("<!-- 状态：[ ] 待开始 · [/] 进行中 · [!] 阻塞 · [?] 待复核 · [x] 已完成 -->\n\n")
+		if hasTaskNote {
+			b.WriteString("\n")
+		} else {
+			b.WriteString("<!-- 格式：- [状态] T1 | 负责人 | 任务标题 | 进展或交付物 -->\n")
+			b.WriteString("<!-- 状态：[ ] 待开始 · [/] 进行中 · [!] 阻塞 · [?] 待复核 · [x] 已完成 -->\n\n")
+		}
 	} else {
+		if hasTaskNote {
+			b.WriteString("\n")
+		}
 		for _, t := range data.Tasks {
 			owner := escapeBoardField(t.Owner)
 			if owner == "" {
@@ -558,10 +723,18 @@ func renderSpaceBoardMarkdown(data SpaceBoardData) string {
 	}
 
 	b.WriteString("## 待审批与拍板\n")
+	hasDecisionNote := writeSectionNote(&b, data.SectionNotes, "decisions")
 	if len(data.Decisions) == 0 {
-		b.WriteString("<!-- 格式：- [状态] D1 | 审批事项 | 选项与推荐 | 审批结论 -->\n")
-		b.WriteString("<!-- 状态：[?] 待审批 · [x] 已批准 · [-] 已驳回 -->\n\n")
+		if hasDecisionNote {
+			b.WriteString("\n")
+		} else {
+			b.WriteString("<!-- 格式：- [状态] D1 | 审批事项 | 选项与推荐 | 审批结论 -->\n")
+			b.WriteString("<!-- 状态：[?] 待审批 · [x] 已批准 · [-] 已驳回 -->\n\n")
+		}
 	} else {
+		if hasDecisionNote {
+			b.WriteString("\n")
+		}
 		for _, d := range data.Decisions {
 			line := fmt.Sprintf("- [%s] %s | %s", boardDecisionMark(d.Status), escapeBoardField(d.ID), escapeBoardField(d.Title))
 			summary := escapeBoardField(d.Summary)
@@ -581,10 +754,18 @@ func renderSpaceBoardMarkdown(data SpaceBoardData) string {
 	}
 
 	b.WriteString("## 问题与待复核\n")
+	hasIssueNote := writeSectionNote(&b, data.SectionNotes, "issues")
 	if len(data.Issues) == 0 {
-		b.WriteString("<!-- 格式：- [状态] V1 | 负责人/提出者 | 问题或待复核点 | 复核结论 -->\n")
-		b.WriteString("<!-- 状态：[!] 待处理 · [?] 待复核 · [x] 已复核 -->\n\n")
+		if hasIssueNote {
+			b.WriteString("\n")
+		} else {
+			b.WriteString("<!-- 格式：- [状态] V1 | 负责人/提出者 | 问题或待复核点 | 复核结论 -->\n")
+			b.WriteString("<!-- 状态：[!] 待处理 · [?] 待复核 · [x] 已复核 -->\n\n")
+		}
 	} else {
+		if hasIssueNote {
+			b.WriteString("\n")
+		}
 		for _, iss := range data.Issues {
 			owner := escapeBoardField(iss.Owner)
 			if owner == "" {
@@ -601,10 +782,16 @@ func renderSpaceBoardMarkdown(data SpaceBoardData) string {
 	}
 
 	b.WriteString("## 验收与收尾清单\n")
+	hasAccNote := writeSectionNote(&b, data.SectionNotes, "acceptance")
 	if len(data.Acceptance) == 0 {
-		b.WriteString("<!-- 格式：- [状态] A1 | 验收项 | 交付物或验证方式 -->\n")
-		b.WriteString("<!-- 状态：[ ] 待验收 · [x] 已验收 -->\n")
+		if !hasAccNote {
+			b.WriteString("<!-- 格式：- [状态] A1 | 验收项 | 交付物或验证方式 -->\n")
+			b.WriteString("<!-- 状态：[ ] 待验收 · [x] 已验收 -->\n")
+		}
 	} else {
+		if hasAccNote {
+			b.WriteString("\n")
+		}
 		for _, a := range data.Acceptance {
 			mark := " "
 			if a.Checked {
@@ -639,9 +826,61 @@ func nextBoardItemID(existing []string, prefix string) string {
 	return fmt.Sprintf("%s%d", prefix, maxN+1)
 }
 
+// validateBotSpaceBoardPatch enforces host-level guardrails so Bots cannot
+// self-approve human decisions, tamper with resolved decisions, or check off
+// human acceptance items.
+func validateBotSpaceBoardPatch(cur SpaceBoardData, patch SpaceBoardPatch) error {
+	for _, dp := range patch.Decisions {
+		id := strings.TrimSpace(dp.ID)
+		var existing *SpaceBoardDecision
+		if id != "" {
+			for i := range cur.Decisions {
+				if strings.EqualFold(cur.Decisions[i].ID, id) {
+					existing = &cur.Decisions[i]
+					break
+				}
+			}
+		}
+		if dp.Remove {
+			if existing != nil && existing.Status != "pending" {
+				return fmt.Errorf("不能删除人类已批复的决策项 %s", existing.ID)
+			}
+			continue
+		}
+		if dp.Status != nil && normalizeBoardDecisionStatus(*dp.Status) != "pending" {
+			return errors.New("审批项的批准/驳回仅限人类在任务板中操作，Bot 仅可新增或更新待审批（pending）事项")
+		}
+		if existing != nil && existing.Status != "pending" && dp.Resolution != nil && strings.TrimSpace(*dp.Resolution) != existing.Resolution {
+			return fmt.Errorf("不能修改人类已批复的决策结论 %s", existing.ID)
+		}
+	}
+	for _, ap := range patch.Acceptance {
+		id := strings.TrimSpace(ap.ID)
+		var existing *SpaceBoardAcceptance
+		if id != "" {
+			for i := range cur.Acceptance {
+				if strings.EqualFold(cur.Acceptance[i].ID, id) {
+					existing = &cur.Acceptance[i]
+					break
+				}
+			}
+		}
+		if ap.Remove {
+			if existing != nil && existing.Checked {
+				return fmt.Errorf("不能删除人类已签收的验收项 %s", existing.ID)
+			}
+			continue
+		}
+		if ap.Checked != nil && *ap.Checked {
+			return errors.New("验收清单的勾选签收仅限人类操作，Bot 仅可新增验收项或补充交付物与验证证据")
+		}
+	}
+	return nil
+}
+
 func applySpaceBoardPatch(data SpaceBoardData, patch SpaceBoardPatch, defaultOwner string) SpaceBoardData {
 	if patch.Goal != nil {
-		data.Goal = strings.TrimSpace(*patch.Goal)
+		data.Goal = sanitizeGoalMarkdown(*patch.Goal)
 	}
 
 	// Tasks
@@ -947,7 +1186,7 @@ func applySpaceBoardPatch(data SpaceBoardData, patch SpaceBoardPatch, defaultOwn
 	return data
 }
 
-func buildSpaceSessionBoard(spaceID, sessionID, boardPath, markdown string, updatedAt int64) SpaceSessionBoard {
+func buildSpaceSessionBoard(spaceID, sessionID, boardPath, markdown string, updatedAt int64, revision uint64) SpaceSessionBoard {
 	data := parseSpaceBoardMarkdown(markdown)
 	summary := computeSpaceBoardSummary(data)
 	return SpaceSessionBoard{
@@ -956,38 +1195,84 @@ func buildSpaceSessionBoard(spaceID, sessionID, boardPath, markdown string, upda
 		Path:      boardPath,
 		Markdown:  markdown,
 		Hash:      hashText(markdown),
+		Revision:  revision,
 		UpdatedAt: updatedAt,
 		Data:      data,
 		Summary:   summary,
 	}
 }
 
-func (h *Host) cacheSpaceBoardLocked(runKey, boardHash string, summary SpaceBoardSummary) (hashChanged, summaryChanged bool) {
-	if h.spaceBoardHashes == nil {
-		h.spaceBoardHashes = map[string]string{}
-	}
+func (h *Host) cacheSpaceBoardSummaryLocked(runKey string, summary SpaceBoardSummary) bool {
 	if h.spaceBoardSummaries == nil {
 		h.spaceBoardSummaries = map[string]SpaceBoardSummary{}
 	}
-	prevHash, hadHash := h.spaceBoardHashes[runKey]
 	prevSummary, hadSummary := h.spaceBoardSummaries[runKey]
-	h.spaceBoardHashes[runKey] = boardHash
 	h.spaceBoardSummaries[runKey] = summary
-	return !hadHash || prevHash != boardHash, !hadSummary || prevSummary != summary
+	return !hadSummary || prevSummary != summary
 }
 
-func (h *Host) cachedSpaceBoardSummary(spaceID, sessionID string) *SpaceBoardSummary {
-	runKey := spaceRunKey(spaceID, sessionID)
+func (h *Host) recordSpaceBoardPushedLocked(runKey, boardHash string, summary SpaceBoardSummary) (revision uint64, hashChanged, summaryChanged bool) {
+	if h.spaceBoardPushedHashes == nil {
+		h.spaceBoardPushedHashes = map[string]string{}
+	}
+	if h.spaceBoardRevisions == nil {
+		h.spaceBoardRevisions = map[string]uint64{}
+	}
+	prevHash, hadHash := h.spaceBoardPushedHashes[runKey]
+	hashChanged = !hadHash || prevHash != boardHash
+	if hashChanged {
+		h.spaceBoardRevisions[runKey]++
+		h.spaceBoardPushedHashes[runKey] = boardHash
+	}
+	revision = h.spaceBoardRevisions[runKey]
+	summaryChanged = h.cacheSpaceBoardSummaryLocked(runKey, summary)
+	return revision, hashChanged, summaryChanged
+}
+
+func summaryHasBoardCounts(s SpaceBoardSummary) bool {
+	return s.TotalTasks > 0 || s.PendingDecisions > 0 || s.OpenIssues > 0 || s.TotalAcceptance > 0
+}
+
+// cachedSpaceBoardSummary returns the session's board summary for sidebar badges.
+// On cache miss (e.g. after app restart), it performs a read-only check of an
+// already-existing BOARD.md on disk without ever creating files or directories.
+func (h *Host) cachedSpaceBoardSummary(sp Space, sessionID string) *SpaceBoardSummary {
+	runKey := spaceRunKey(sp.ID, sessionID)
 	h.spaceBoardMu.Lock()
-	s, ok := h.spaceBoardSummaries[runKey]
+	if s, ok := h.spaceBoardSummaries[runKey]; ok {
+		h.spaceBoardMu.Unlock()
+		if !summaryHasBoardCounts(s) {
+			return nil
+		}
+		cp := s
+		return &cp
+	}
 	h.spaceBoardMu.Unlock()
-	if !ok {
+
+	dir := spaceSessionDir(sp, sessionID)
+	if dir == "" {
 		return nil
 	}
-	if s.TotalTasks == 0 && s.PendingDecisions == 0 && s.OpenIssues == 0 && s.TotalAcceptance == 0 {
+	boardPath := filepath.Join(dir, "BOARD.md")
+	raw, err := os.ReadFile(boardPath)
+	if err != nil {
+		// Cache empty summary on miss so listing doesn't stat repeatedly;
+		// never creates files or directories.
+		h.spaceBoardMu.Lock()
+		if _, exists := h.spaceBoardSummaries[runKey]; !exists {
+			h.cacheSpaceBoardSummaryLocked(runKey, SpaceBoardSummary{})
+		}
+		h.spaceBoardMu.Unlock()
 		return nil
 	}
-	cp := s
+	summary := computeSpaceBoardSummary(parseSpaceBoardMarkdown(string(raw)))
+	h.spaceBoardMu.Lock()
+	h.cacheSpaceBoardSummaryLocked(runKey, summary)
+	h.spaceBoardMu.Unlock()
+	if !summaryHasBoardCounts(summary) {
+		return nil
+	}
+	cp := summary
 	return &cp
 }
 
@@ -996,14 +1281,20 @@ func (h *Host) clearSpaceBoardCache(spaceID, sessionID string) {
 	defer h.spaceBoardMu.Unlock()
 	if sessionID != "" {
 		runKey := spaceRunKey(spaceID, sessionID)
-		delete(h.spaceBoardHashes, runKey)
+		delete(h.spaceBoardPushedHashes, runKey)
+		delete(h.spaceBoardRevisions, runKey)
 		delete(h.spaceBoardSummaries, runKey)
 		return
 	}
 	prefix := spaceID + "/"
-	for k := range h.spaceBoardHashes {
+	for k := range h.spaceBoardPushedHashes {
 		if strings.HasPrefix(k, prefix) {
-			delete(h.spaceBoardHashes, k)
+			delete(h.spaceBoardPushedHashes, k)
+		}
+	}
+	for k := range h.spaceBoardRevisions {
+		if strings.HasPrefix(k, prefix) {
+			delete(h.spaceBoardRevisions, k)
 		}
 	}
 	for k := range h.spaceBoardSummaries {
@@ -1013,6 +1304,11 @@ func (h *Host) clearSpaceBoardCache(spaceID, sessionID string) {
 	}
 }
 
+// ensureSpaceSessionBoardLocked ensures BOARD.md exists and returns its parsed
+// state. It intentionally updates only the summary cache—NOT the pushed-hash
+// cache—so an intermediate read (e.g. another bot starting via
+// ensureSpaceSessionFiles) never swallows a pending space_board push for a
+// direct on-disk edit.
 func (h *Host) ensureSpaceSessionBoardLocked(sp Space, sessionID string) (SpaceSessionBoard, error) {
 	spaceID, err := validateSpaceID(sp.ID)
 	if err != nil {
@@ -1041,8 +1337,13 @@ func (h *Host) ensureSpaceSessionBoardLocked(sp Space, sessionID string) (SpaceS
 	if info, serr := os.Stat(boardPath); serr == nil {
 		updatedAt = info.ModTime().UnixMilli()
 	}
-	board := buildSpaceSessionBoard(spaceID, sid, boardPath, string(raw), updatedAt)
-	h.cacheSpaceBoardLocked(spaceRunKey(spaceID, sid), board.Hash, board.Summary)
+	runKey := spaceRunKey(spaceID, sid)
+	rev := uint64(0)
+	if h.spaceBoardRevisions != nil {
+		rev = h.spaceBoardRevisions[runKey]
+	}
+	board := buildSpaceSessionBoard(spaceID, sid, boardPath, string(raw), updatedAt, rev)
+	h.cacheSpaceBoardSummaryLocked(runKey, board.Summary)
 	return board, nil
 }
 
@@ -1054,8 +1355,13 @@ func (h *Host) getSpaceSessionBoard(spaceID, sessionID string) (SpaceSessionBoar
 	if !h.spaces.hasSession(spaceID, sessionID) {
 		return SpaceSessionBoard{}, errors.New("协作会话不存在")
 	}
+	runKey := spaceRunKey(spaceID, sessionID)
 	h.spaceBoardMu.Lock()
 	board, err := h.ensureSpaceSessionBoardLocked(sp, sessionID)
+	if err == nil {
+		rev, _, _ := h.recordSpaceBoardPushedLocked(runKey, board.Hash, board.Summary)
+		board.Revision = rev
+	}
 	h.spaceBoardMu.Unlock()
 	return board, err
 }
@@ -1075,7 +1381,7 @@ func (h *Host) pushSpaceBoard(board SpaceSessionBoard, pushMeta bool) {
 	}
 }
 
-func (h *Host) saveSpaceSessionBoard(spaceID, sessionID, markdown string) (SpaceSessionBoard, error) {
+func (h *Host) saveSpaceSessionBoard(spaceID, sessionID, markdown, baseHash string) (SpaceSessionBoard, error) {
 	sp, ok := h.spaces.get(spaceID)
 	if !ok {
 		return SpaceSessionBoard{}, errors.New("协作空间不存在")
@@ -1083,26 +1389,32 @@ func (h *Host) saveSpaceSessionBoard(spaceID, sessionID, markdown string) (Space
 	if !h.spaces.hasSession(spaceID, sessionID) {
 		return SpaceSessionBoard{}, errors.New("协作会话不存在")
 	}
+	runKey := spaceRunKey(spaceID, sessionID)
 	h.spaceBoardMu.Lock()
 	cur, err := h.ensureSpaceSessionBoardLocked(sp, sessionID)
 	if err != nil {
 		h.spaceBoardMu.Unlock()
 		return SpaceSessionBoard{}, err
+	}
+	if want := strings.TrimSpace(baseHash); want != "" && want != cur.Hash {
+		h.spaceBoardMu.Unlock()
+		return SpaceSessionBoard{}, ErrSpaceBoardConflict
 	}
 	norm := strings.ReplaceAll(markdown, "\r\n", "\n")
 	if err := writeAtomic(cur.Path, []byte(norm)); err != nil {
 		h.spaceBoardMu.Unlock()
 		return SpaceSessionBoard{}, fmt.Errorf("保存会话 BOARD.md 失败：%w", err)
 	}
-	board := buildSpaceSessionBoard(cur.SpaceID, cur.SessionID, cur.Path, norm, now())
-	_, summaryChanged := h.cacheSpaceBoardLocked(spaceRunKey(cur.SpaceID, cur.SessionID), board.Hash, board.Summary)
+	board := buildSpaceSessionBoard(cur.SpaceID, cur.SessionID, cur.Path, norm, now(), 0)
+	rev, _, summaryChanged := h.recordSpaceBoardPushedLocked(runKey, board.Hash, board.Summary)
+	board.Revision = rev
 	h.spaceBoardMu.Unlock()
 
 	h.pushSpaceBoard(board, summaryChanged)
 	return board, nil
 }
 
-func (h *Host) patchSpaceSessionBoard(spaceID, sessionID string, patch SpaceBoardPatch, defaultOwner string) (SpaceSessionBoard, error) {
+func (h *Host) patchSpaceSessionBoard(spaceID, sessionID string, patch SpaceBoardPatch, defaultOwner string, fromBot bool) (SpaceSessionBoard, error) {
 	sp, ok := h.spaces.get(spaceID)
 	if !ok {
 		return SpaceSessionBoard{}, errors.New("协作空间不存在")
@@ -1110,11 +1422,18 @@ func (h *Host) patchSpaceSessionBoard(spaceID, sessionID string, patch SpaceBoar
 	if !h.spaces.hasSession(spaceID, sessionID) {
 		return SpaceSessionBoard{}, errors.New("协作会话不存在")
 	}
+	runKey := spaceRunKey(spaceID, sessionID)
 	h.spaceBoardMu.Lock()
 	cur, err := h.ensureSpaceSessionBoardLocked(sp, sessionID)
 	if err != nil {
 		h.spaceBoardMu.Unlock()
 		return SpaceSessionBoard{}, err
+	}
+	if fromBot {
+		if err := validateBotSpaceBoardPatch(cur.Data, patch); err != nil {
+			h.spaceBoardMu.Unlock()
+			return SpaceSessionBoard{}, err
+		}
 	}
 	nextData := applySpaceBoardPatch(cur.Data, patch, defaultOwner)
 	rendered := renderSpaceBoardMarkdown(nextData)
@@ -1122,16 +1441,18 @@ func (h *Host) patchSpaceSessionBoard(spaceID, sessionID string, patch SpaceBoar
 		h.spaceBoardMu.Unlock()
 		return SpaceSessionBoard{}, fmt.Errorf("更新会话 BOARD.md 失败：%w", err)
 	}
-	board := buildSpaceSessionBoard(cur.SpaceID, cur.SessionID, cur.Path, rendered, now())
-	_, summaryChanged := h.cacheSpaceBoardLocked(spaceRunKey(cur.SpaceID, cur.SessionID), board.Hash, board.Summary)
+	board := buildSpaceSessionBoard(cur.SpaceID, cur.SessionID, cur.Path, rendered, now(), 0)
+	rev, _, summaryChanged := h.recordSpaceBoardPushedLocked(runKey, board.Hash, board.Summary)
+	board.Revision = rev
 	h.spaceBoardMu.Unlock()
 
 	h.pushSpaceBoard(board, summaryChanged)
 	return board, nil
 }
 
-// syncSpaceSessionBoardFromDisk re-reads BOARD.md after a bot run completes so
-// direct file edits (outside space_board_update) still push live UI updates.
+// syncSpaceSessionBoardFromDisk re-reads BOARD.md under spaceBoardMu after a
+// bot run completes so direct file edits (outside space_board_update) still
+// push live UI updates without racing concurrent updates.
 func (h *Host) syncSpaceSessionBoardFromDisk(spaceID, sessionID string) {
 	sp, ok := h.spaces.get(spaceID)
 	if !ok || !h.spaces.hasSession(spaceID, sessionID) {
@@ -1143,19 +1464,22 @@ func (h *Host) syncSpaceSessionBoardFromDisk(spaceID, sessionID string) {
 		return
 	}
 	boardPath := filepath.Join(dir, "BOARD.md")
+
+	h.spaceBoardMu.Lock()
 	raw, err := os.ReadFile(boardPath)
 	if err != nil {
+		h.spaceBoardMu.Unlock()
 		return
 	}
 	updatedAt := now()
 	if info, serr := os.Stat(boardPath); serr == nil {
 		updatedAt = info.ModTime().UnixMilli()
 	}
-	board := buildSpaceSessionBoard(spaceID, sessionID, boardPath, string(raw), updatedAt)
-
-	h.spaceBoardMu.Lock()
-	hashChanged, summaryChanged := h.cacheSpaceBoardLocked(runKey, board.Hash, board.Summary)
+	board := buildSpaceSessionBoard(spaceID, sessionID, boardPath, string(raw), updatedAt, 0)
+	rev, hashChanged, summaryChanged := h.recordSpaceBoardPushedLocked(runKey, board.Hash, board.Summary)
+	board.Revision = rev
 	h.spaceBoardMu.Unlock()
+
 	if hashChanged {
 		h.pushSpaceBoard(board, summaryChanged)
 	}

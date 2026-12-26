@@ -144,7 +144,7 @@ func (h *Host) requestSpaceBoardUpdate(req spaceBoardUpdateRequest) map[string]a
 		Issues:     req.Issues,
 		Acceptance: req.Acceptance,
 	}
-	board, err := h.patchSpaceSessionBoard(spaceID, sessionID, patch, defaultOwner)
+	board, err := h.patchSpaceSessionBoard(spaceID, sessionID, patch, defaultOwner, true)
 	if err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}
 	}
