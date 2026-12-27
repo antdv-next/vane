@@ -268,7 +268,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <Switch
-            :checked="policy.enabled"
+            :checked="policy.enabled && !status.needsReview"
             :loading="busy"
             :disabled="status.needsReview"
             aria-label="允许外部 Agent 接入"
