@@ -473,9 +473,16 @@ func samePath(a, b string) bool {
 }
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "relay" {
-		relay(os.Args[2:])
-		return
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "relay":
+			relay(os.Args[2:])
+			return
+		case "mcp":
+			os.Exit(runMCP(os.Args[2:]))
+		case "agent":
+			os.Exit(runAgentCLI(os.Args[2:], os.Stdout, os.Stderr))
+		}
 	}
 	// `mygo generate` runs the app to write the bindings; it needs no sidecar.
 	if len(sidecar.Script()) == 0 && os.Getenv("MYGO_GENERATE") == "" {
