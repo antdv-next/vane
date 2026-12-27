@@ -130,6 +130,7 @@ async function savePolicy(enableRemote = false) {
     message.success(enableRemote ? "已保存策略并同步开启远程控制" : "已保存 Agent 接入策略");
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e));
+    await refreshStatusOnly();
   } finally {
     saving.value = false;
   }
@@ -199,16 +200,27 @@ async function createCredential() {
   }
 }
 
-async function confirmCredential(credentialId: string) {
-  confirmingId.value = credentialId;
-  try {
-    status.value = await agentAdmin.confirmCredential(credentialId);
-    message.success("已确认保留该凭证");
-  } catch (e) {
-    message.error(e instanceof Error ? e.message : String(e));
-  } finally {
-    confirmingId.value = "";
-  }
+function confirmCredential(credentialId: string, name: string) {
+  Modal.confirm({
+    centered: true,
+    title: `确认保留凭证「${name}」？`,
+    content: "无法判断这条凭证的哈希是否已被外部替换；若不确定来源，强烈建议直接吊销并重新生成新凭证。",
+    okText: "确认保留",
+    okButtonProps: { danger: true },
+    cancelText: "取消",
+    onOk: async () => {
+      confirmingId.value = credentialId;
+      try {
+        status.value = await agentAdmin.confirmCredential(credentialId);
+        message.success("已确认保留该凭证");
+      } catch (e) {
+        message.error(e instanceof Error ? e.message : String(e));
+        await refreshStatusOnly();
+      } finally {
+        confirmingId.value = "";
+      }
+    },
+  });
 }
 
 function confirmRevoke(credentialId: string, name: string) {
@@ -227,6 +239,7 @@ function confirmRevoke(credentialId: string, name: string) {
         message.success("已吊销凭证");
       } catch (e) {
         message.error(e instanceof Error ? e.message : String(e));
+        await refreshStatusOnly();
       } finally {
         revokingId.value = "";
       }
@@ -238,7 +251,7 @@ function confirmRevokeAll() {
   Modal.confirm({
     centered: true,
     title: "一键吊销全部 Agent 凭证？",
-    content: "将吊销所有活跃与未确认凭证，立即断开全部外部 Agent 连接并取消所有运行中的外部任务。",
+    content: "将吊销所有活跃与未确认凭证（并重置损坏的凭证文件），立即断开全部外部 Agent 连接并取消所有运行中的外部任务。",
     okText: "全部吊销",
     okButtonProps: { danger: true },
     cancelText: "取消",
@@ -249,6 +262,7 @@ function confirmRevokeAll() {
         message.success("已吊销全部凭证");
       } catch (e) {
         message.error(e instanceof Error ? e.message : String(e));
+        await refreshStatusOnly();
       } finally {
         revokingAll.value = false;
       }
@@ -457,7 +471,7 @@ onMounted(() => {
             </div>
           </div>
           <Button
-            v-if="activeCredentialsCount > 0"
+            v-if="activeCredentialsCount > 0 || status?.credentialsTamperWarning"
             size="small"
             danger
             :loading="revokingAll"
@@ -527,7 +541,7 @@ onMounted(() => {
                 v-if="cred.status === 'unverified'"
                 size="small"
                 :loading="confirmingId === cred.credentialId"
-                @click="confirmCredential(cred.credentialId)"
+                @click="confirmCredential(cred.credentialId, cred.name)"
               >
                 确认保留
               </Button>

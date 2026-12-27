@@ -258,7 +258,13 @@ func (m *AgentAccessManager) handleCredentialExpired(credentialID string) {
 	}
 	delete(m.expiryTimers, credentialID)
 	rec := m.creds[credentialID]
-	if rec == nil || rec.RevokedAt > 0 || rec.ExpiresAt == 0 || now() < rec.ExpiresAt {
+	if rec == nil || rec.RevokedAt > 0 || rec.ExpiresAt == 0 {
+		m.mu.Unlock()
+		return
+	}
+	if nowMs := now(); nowMs < rec.ExpiresAt {
+		// Clock skew / early monotonic firing: re-arm for the remaining wall-clock time.
+		m.armExpiryTimerLocked(credentialID, rec.ExpiresAt, nowMs)
 		m.mu.Unlock()
 		return
 	}

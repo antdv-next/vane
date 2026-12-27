@@ -748,14 +748,6 @@ func TestAgentCredentialExpiryTimerDisconnectsIdleSessionAndFiresHook(t *testing
 		t.Fatalf("CreateCredential: %v", err)
 	}
 
-	// Shorten expiry to 150ms from now and re-arm timer.
-	h.AgentAccess().mu.Lock()
-	nowMs := now()
-	expMs := nowMs + 150
-	h.AgentAccess().creds[created.Credential.CredentialID].ExpiresAt = expMs
-	h.AgentAccess().armExpiryTimerLocked(created.Credential.CredentialID, expMs, nowMs)
-	h.AgentAccess().mu.Unlock()
-
 	h.remote.ApplySettings(RemoteSettings{Enabled: true, ListenAddr: "127.0.0.1:0"})
 	mux := http.NewServeMux()
 	h.remote.MountRoutes(mux)
@@ -769,7 +761,17 @@ func TestAgentCredentialExpiryTimerDisconnectsIdleSessionAndFiresHook(t *testing
 		t.Fatalf("expected auth ok, got %+v", authRes)
 	}
 
-	// Without sending any frames (idle session), expiry timer must disconnect ws & trigger hook.
+	// Shorten expiry AFTER handshake succeeds so parallel test load cannot flake auth,
+	// and also verify an early timer invocation re-arms instead of silently dropping.
+	h.AgentAccess().mu.Lock()
+	nowMs := now()
+	expMs := nowMs + 150
+	h.AgentAccess().creds[created.Credential.CredentialID].ExpiresAt = expMs
+	h.AgentAccess().mu.Unlock()
+	// Simulate an early firing (clock skew): must re-arm for the remaining 150ms.
+	h.AgentAccess().handleCredentialExpired(created.Credential.CredentialID)
+
+	// Without sending any frames (idle session), re-armed expiry timer must disconnect ws & trigger hook.
 	select {
 	case gotID := <-expiredCh:
 		if gotID != created.Credential.CredentialID {
