@@ -2,11 +2,6 @@
 import {
   CopyOutlined,
   FolderOpenOutlined,
-  MenuUnfoldOutlined,
-  MoreOutlined,
-  PlusOutlined,
-  PushpinFilled,
-  PushpinOutlined,
   ReloadOutlined,
   WarningOutlined,
 } from "@antdv-next/icons";
@@ -25,18 +20,14 @@ import {
   connect,
   enqueueMessage,
   forkConversation,
-  hasTrafficLights,
   isArchived,
-  isMac,
   newConversationInDir,
   openBotChat,
-  openBotPanel,
   pin,
   popQueuedToDraft,
   remove,
   removeQueued,
   removeWorktree,
-  rename,
   respond,
   select,
   send,
@@ -51,10 +42,11 @@ import {
   worktreeStatus,
 } from "../store";
 import { FORK_DIVIDER_TOP, forkDividerAnchor } from "../forkDivider";
+import { activeChatMenu, startTabRename } from "../chatTabs";
 import { findModelOption } from "../modelOptions";
 import { stripInjectedContext } from "../promptContext";
 import { userText, type Turn } from "../transcript";
-import { getBotPreset, resolveBotAvatar, stateForLiveStatus } from "../botAvatar";
+import { getBotPreset, resolveBotAvatar } from "../botAvatar";
 import type { Block, PermissionOption, WorktreeStatus } from "../types";
 import { useDelayedFlag } from "../useDelayedFlag";
 import BotAvatar from "./BotAvatar.vue";
@@ -63,12 +55,23 @@ import ProjectDialog from "./ProjectDialog.vue";
 import ForkDivider from "./ForkDivider.vue";
 import ProviderIcon from "./ProviderIcon.vue";
 import TurnView from "./TurnView.vue";
-import OverviewActivityPill from "./OverviewActivityPill.vue";
-import WindowControls from "./WindowControls.vue";
 
 const meta = computed(() => activeMeta.value!);
 const live = computed(() => activeLive.value);
 const transcript = computed(() => activeTranscript.value);
+const usage = computed(() => live.value?.usage);
+const contextPct = computed(() => {
+  const w = usage.value?.contextWindow;
+  if (!w || !w.total) return null;
+  return Math.min(100, Math.round((w.used / w.total) * 100));
+});
+const usageLabel = computed(() => {
+  const w = usage.value?.contextWindow;
+  if (!w) return "";
+  const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n));
+  const cost = usage.value?.costUsd ? ` · $${usage.value.costUsd.toFixed(2)}` : "";
+  return `上下文 ${k(w.used)} / ${k(w.total)} tokens${cost}`;
+});
 const activeBot = computed(() => botById(meta.value.botId));
 const botDisplayName = computed(() => activeBot.value?.name || meta.value.botName || "Bot");
 const botAvatar = computed(() => activeBot.value?.avatar || "");
@@ -79,13 +82,9 @@ const botPresetDesc = computed(() => {
   const preset = getBotPreset(resolved.spec);
   return preset ? `${preset.name.zh} · ${preset.desc.zh}` : "";
 });
-const headerBotState = computed(() => stateForLiveStatus(live.value.status, pendingPerms.value.length > 0));
-
 const scroller = ref<MessageScrollerRef | null>(null);
 const following = ref(true);
 const canScroll = ref(false);
-const editing = ref(false);
-const titleDraft = ref("");
 const folderOpen = ref(false);
 
 const INITIAL_RENDER_TURNS = 10;
@@ -247,10 +246,6 @@ function onRailItemSelect(id: string | number) {
     });
 }
 
-function openBotSettings() {
-  openBotPanel({ botId: meta.value?.botId });
-}
-
 // Extract a bounded single-line preview without concatenating or regex-scanning
 // multi-kilobyte streaming responses on every delta.
 function answerPreview(turn: Turn, maxLen: number): string | undefined {
@@ -360,7 +355,6 @@ watch(
 watch(
   () => meta.value.id,
   async (id) => {
-    editing.value = false;
     folderOpen.value = false;
     deleting.value = false;
     railJumpSeq++;
@@ -386,60 +380,13 @@ onMounted(async () => {
   });
 });
 onBeforeUnmount(() => {
+  if (activeChatMenu.value) activeChatMenu.value = null;
   window.removeEventListener("resize", scheduleUpdateScrollable);
   if (scrollableRaf) {
     cancelAnimationFrame(scrollableRaf);
     scrollableRaf = 0;
   }
 });
-
-const usage = computed(() => live.value.usage ?? null);
-const contextPct = computed(() => {
-  const w = usage.value?.contextWindow;
-  if (!w || !w.total) return null;
-  return Math.min(100, Math.round((w.used / w.total) * 100));
-});
-const usageLabel = computed(() => {
-  const w = usage.value?.contextWindow;
-  if (!w) return "";
-  const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n));
-  const cost = usage.value?.costUsd ? ` · $${usage.value.costUsd.toFixed(2)}` : "";
-  return `上下文 ${k(w.used)} / ${k(w.total)}${cost}`;
-});
-
-function startEdit() {
-  titleDraft.value = meta.value.title;
-  editing.value = true;
-  void nextTick(() => {
-    const el = document.getElementById("title-edit") as HTMLInputElement | null;
-    if (!el) return;
-    el.focus();
-    el.select();
-  });
-}
-
-function cancelEdit() {
-  editing.value = false;
-  titleDraft.value = meta.value.title;
-}
-
-async function commitTitle() {
-  if (!editing.value) return;
-  editing.value = false;
-  const t = titleDraft.value.trim();
-  if (t && t !== meta.value.title) await rename(meta.value.id, t);
-}
-
-function onTitleKeydown(e: KeyboardEvent) {
-  if (e.isComposing || e.keyCode === 229) return;
-  if (e.key === "Enter") {
-    e.preventDefault();
-    void commitTitle();
-  } else if (e.key === "Escape") {
-    e.preventDefault();
-    cancelEdit();
-  }
-}
 
 async function onSend(blocks: Block[]) {
   await nextTick();
@@ -603,7 +550,7 @@ const menu = computed(() => ({
     { key: "delete", label: "删除对话", danger: true },
   ],
   onClick: ({ key }: { key: string }) => {
-    if (key === "rename") startEdit();
+    if (key === "rename") startTabRename(meta.value.id, meta.value.title || "新对话");
     if (key === "pin") void pin(meta.value.id, !meta.value.pinned);
     if (key === "archive") void toggleArchive();
     if (key === "new-same") void newSameDir();
@@ -613,6 +560,14 @@ const menu = computed(() => ({
     if (key === "delete") void confirmDelete();
   },
 }));
+
+watch(
+  menu,
+  (m) => {
+    activeChatMenu.value = m;
+  },
+  { immediate: true },
+);
 
 const deleting = ref(false);
 const deleteBusy = ref(false);
@@ -762,137 +717,6 @@ async function changeDir(path: string) {
 <template>
   <div class="flex h-full min-h-0 min-w-0 w-full">
     <div class="flex-1 min-w-0 flex flex-col h-full min-h-0 relative">
-      <header class="xc-chat-topbar flex-none h-titlebar flex items-center gap-[10px] pl-[18px] pr-3 bg-sidebar glass border-0 border-b border-solid border-line relative z-12">
-        <div class="flex items-center gap-2 min-w-0 flex-1 overflow-hidden drag" :class="{ 'pl-[66px]': hasTrafficLights && store.sidebarCollapsed }">
-          <Tooltip v-if="store.sidebarCollapsed" :title="`展开侧栏 (${isMac ? '⌘' : 'Ctrl'} B)`" :mouse-enter-delay="0.4">
-            <button class="icon-btn text-[14px] no-drag" @click="store.sidebarCollapsed = false">
-              <MenuUnfoldOutlined />
-            </button>
-          </Tooltip>
-
-          <div class="xc-title-line flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
-            <input
-              v-if="editing"
-              id="title-edit"
-              v-model="titleDraft"
-              type="text"
-              maxlength="120"
-              placeholder="输入对话标题…"
-              class="flex-1 min-w-[120px] max-w-[560px] h-[26px] px-2 rounded-[7px] border border-solid border-line-strong bg-surface-strong text-[13.5px] font-semibold tracking-[-0.015em] text-ink leading-5 outline-none transition-colors duration-140 focus:border-[color-mix(in_srgb,var(--ink)_36%,var(--border-strong))] focus-visible:shadow-none no-drag"
-              @blur="commitTitle"
-              @keydown="onTitleKeydown"
-            />
-            <button
-              v-else
-              class="border-0 bg-transparent p-0 text-[13.5px] font-semibold tracking-[-0.015em] text-ink text-left max-w-[420px] cursor-default leading-5 flex items-center flex-[0_1_auto] min-w-0 no-drag"
-              :title="`${meta.title}（双击重命名）`"
-              @dblclick="startEdit"
-            >
-              <span class="truncate">{{ meta.title || "新对话" }}</span>
-            </button>
-
-            <template v-if="!editing">
-              <span class="xc-agent-badge inline-flex items-center gap-[5px] h-[22px] px-2 rounded-full bg-hover border border-solid border-line text-[11px] fw-520 text-ink-2 flex-none no-drag">
-                <span
-                  class="w-[5px] h-[5px] rounded-full"
-                  :class="
-                    live.status === 'ready'
-                      ? 'bg-ok'
-                      : live.status === 'running'
-                        ? 'bg-ok animate-[xc-pulse_1.2s_ease-in-out_infinite]'
-                        : live.status === 'connecting'
-                          ? 'bg-warn animate-[xc-pulse_1.2s_ease-in-out_infinite]'
-                          : live.status === 'error'
-                            ? 'bg-err'
-                            : 'bg-ink-3'
-                  "
-                />
-                <span>{{ meta.agentName }}</span>
-              </span>
-
-              <Tooltip v-if="meta.botId" :title="`由 Bot「${botDisplayName}」驱动 · 点击打开右侧 Bot 面板`" :mouse-enter-delay="0.35">
-                <button
-                  type="button"
-                  class="inline-flex items-center gap-[5px] h-[22px] pl-1 pr-2 rounded-full bg-hover border border-solid border-line text-[11px] fw-530 text-ink-2 flex-none cursor-pointer transition-colors duration-140 hover:bg-active hover:text-ink no-drag"
-                  @click="openBotSettings"
-                >
-                  <BotAvatar :avatar="botAvatar" :name="botDisplayName" :size="16" :state="headerBotState" class="rounded-full" />
-                  <span class="max-w-[110px] truncate">{{ botDisplayName }}</span>
-                </button>
-              </Tooltip>
-
-              <Tooltip v-if="!meta.worktree && !meta.botId && meta.cwd" :title="`在文件夹中显示：${meta.cwd}`" :mouse-enter-delay="0.4">
-                <button
-                  class="xc-cwd-chip inline-flex items-center gap-[5px] h-[22px] px-[7px] rounded-[6px] border-0 bg-transparent text-[11px] text-ink-3 max-w-[240px] min-w-0 flex-[0_1_auto] cursor-pointer font-mono transition-colors duration-140 hover:bg-hover hover:text-ink-2 no-drag"
-                  @click="reveal"
-                >
-                  <FolderOpenOutlined />
-                  <span class="xc-cwd-text truncate">{{ shortCwd }}</span>
-                </button>
-              </Tooltip>
-            </template>
-          </div>
-        </div>
-
-        <div class="flex items-center gap-[2px] flex-none no-drag">
-          <Tooltip v-if="contextPct !== null" :title="usageLabel" :mouse-enter-delay="0.3">
-            <div class="inline-flex items-center gap-[5px] h-7 pl-1 pr-2 rounded-[7px] cursor-default hover:bg-hover">
-              <svg viewBox="0 0 20 20" class="w-[17px] h-[17px] -rotate-90">
-                <circle cx="10" cy="10" r="8" class="fill-none stroke-line-strong" stroke-width="2.3" stroke-linecap="round" />
-                <circle
-                  cx="10"
-                  cy="10"
-                  r="8"
-                  class="fill-none [stroke-dasharray:50.27] transition-[stroke-dashoffset] duration-400 ease-xc"
-                  :class="contextPct > 80 ? 'stroke-warn' : 'stroke-ink-solid'"
-                  stroke-width="2.3"
-                  stroke-linecap="round"
-                  :style="{ strokeDashoffset: 50.27 - (50.27 * contextPct) / 100 }"
-                />
-              </svg>
-              <span class="text-[11px] font-mono" :class="contextPct > 80 ? 'text-warn' : 'text-ink-3'">{{ contextPct }}%</span>
-            </div>
-          </Tooltip>
-          <Tooltip :title="meta.botId ? `与「${botDisplayName}」新开对话` : meta.worktree ? '在源仓库新建对话' : '在同目录新建对话'" :mouse-enter-delay="0.4">
-            <button class="icon-btn text-[14px]" @click="newSameDir">
-              <PlusOutlined />
-            </button>
-          </Tooltip>
-          <Tooltip :title="meta.pinned ? '取消置顶' : '置顶'" :mouse-enter-delay="0.4">
-            <button class="icon-btn text-[14px]" :class="{ 'text-ink': meta.pinned }" @click="pin(meta.id, !meta.pinned)">
-              <PushpinFilled v-if="meta.pinned" />
-              <PushpinOutlined v-else />
-            </button>
-          </Tooltip>
-          <OverviewActivityPill />
-          <Tooltip :title="`工作区面板 (${isMac ? '⌘' : 'Ctrl'} J)`" :mouse-enter-delay="0.4">
-            <button
-              class="icon-btn text-[14px]"
-              :class="{ 'text-ink': store.workspaceOpen }"
-              aria-label="切换工作区面板"
-              @click="store.workspaceOpen = !store.workspaceOpen"
-            >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.85"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                class="w-[15px] h-[15px] block"
-              >
-                <rect width="18" height="18" x="3" y="3" rx="2" />
-                <path d="M15 3v18" />
-              </svg>
-            </button>
-          </Tooltip>
-          <Dropdown :menu="menu" :trigger="['click']" placement="bottomRight">
-            <button class="icon-btn text-[14px]"><MoreOutlined /></button>
-          </Dropdown>
-          <WindowControls />
-        </div>
-      </header>
-
       <div
         v-if="live.status === 'error'"
         class="flex-none flex items-center gap-2 mt-2 mx-auto max-w-content w-[calc(100%-40px)] px-3 py-2 rounded-[9px] bg-err-soft text-err text-[12.5px]"
@@ -1109,6 +933,32 @@ async function changeDir(path: string) {
                   </span>
                 </button>
               </Tooltip>
+              <div v-if="contextPct !== null" class="flex-none flex items-center">
+                <Tooltip :title="`${usageLabel}（上下文已用 ${contextPct}%）`" :mouse-enter-delay="0.3">
+                  <div
+                    class="inline-flex items-center gap-[5px] h-6 pl-1 pr-1.5 rounded-[7px] cursor-default hover:bg-hover"
+                    data-testid="sender-context-usage"
+                  >
+                    <svg viewBox="0 0 20 20" class="w-[15px] h-[15px] -rotate-90">
+                      <circle cx="10" cy="10" r="8" class="fill-none stroke-line-strong" stroke-width="2.4" stroke-linecap="round" />
+                      <circle
+                        cx="10"
+                        cy="10"
+                        r="8"
+                        class="fill-none [stroke-dasharray:50.27] transition-[stroke-dashoffset] duration-400 ease-xc"
+                        :class="contextPct > 80 ? 'stroke-warn' : 'stroke-ink-solid'"
+                        stroke-width="2.4"
+                        stroke-linecap="round"
+                        :style="{ strokeDashoffset: 50.27 - (50.27 * contextPct) / 100 }"
+                      />
+                    </svg>
+                    <span
+                      class="text-[11px] font-mono"
+                      :class="contextPct > 80 ? 'text-warn' : 'text-ink-3'"
+                    >上下文 {{ contextPct }}%</span>
+                  </div>
+                </Tooltip>
+              </div>
             </template>
           </Composer>
         </div>

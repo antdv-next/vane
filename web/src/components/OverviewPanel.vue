@@ -1456,11 +1456,18 @@ const lastCapturedLabel = computed(() => {
               <span>底层运行时（Sidecar · Agent 进程）</span>
             </span>
             <span class="font-mono text-[10px]">
-              {{ visibleAdapters.length + (snapshot?.sidecarAlive ? 1 : 0) }}
+              {{ visibleAdapters.length + (snapshot?.sidecarAlive ? 1 : 0) + internalProcesses.length }}
             </span>
           </button>
 
           <div v-if="runtimeExpanded" class="px-2.5 pb-2 pt-1 flex flex-col gap-1.5 border-0 border-t border-solid border-line">
+            <div
+              v-if="visibleAdapters.length + (snapshot?.sidecarAlive ? 1 : 0) + internalProcesses.length === 0"
+              class="py-2 text-center text-[11px] text-ink-3"
+            >
+              暂无底层运行时进程
+            </div>
+
             <div v-if="snapshot?.sidecarAlive" class="flex items-center justify-between gap-2 text-[11px] py-0.5">
               <div class="flex items-center gap-1.5 min-w-0">
                 <span class="w-[5.5px] h-[5.5px] rounded-full bg-ok flex-none" />

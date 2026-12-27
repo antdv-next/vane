@@ -1,12 +1,10 @@
 <script setup lang="ts">
-import { CopyOutlined, DeleteOutlined, MenuUnfoldOutlined, WarningOutlined } from "@antdv-next/icons";
+import { CopyOutlined, DeleteOutlined, WarningOutlined } from "@antdv-next/icons";
 import { Checkbox, Input, Modal, Popover, Select, Switch, Tooltip, message } from "antdv-next";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import {
   chatModelWarning,
   resolveChatModel,
-  hasTrafficLights,
-  isMac,
   listWorktrees,
   prewarmModels,
   refreshAgents,
@@ -18,8 +16,6 @@ import {
 import type { Block, ChatModelPref, WorktreeInfo } from "../types";
 import Composer from "./Composer.vue";
 import ProjectDialog from "./ProjectDialog.vue";
-import OverviewActivityPill from "./OverviewActivityPill.vue";
-import WindowControls from "./WindowControls.vue";
 
 const selected = ref<string>("");
 const explicitModel = ref<ChatModelPref | null>(null);
@@ -329,42 +325,6 @@ const noAgent = computed(() => agents.value.length === 0);
 
 <template>
   <div class="flex flex-col h-full min-h-0">
-    <header class="h-titlebar flex-none flex items-center gap-1 px-3">
-      <Tooltip v-if="store.sidebarCollapsed" :title="`展开侧栏 (${isMac ? '⌘' : 'Ctrl'} B)`" :mouse-enter-delay="0.4">
-        <button
-          class="icon-btn no-drag"
-          :class="{ 'ml-[72px]': hasTrafficLights && store.sidebarCollapsed }"
-          @click="store.sidebarCollapsed = false"
-        >
-          <MenuUnfoldOutlined />
-        </button>
-      </Tooltip>
-      <div class="drag flex-1 h-full" />
-      <OverviewActivityPill />
-      <Tooltip :title="`工作区面板 (${isMac ? '⌘' : 'Ctrl'} J)`" :mouse-enter-delay="0.4">
-        <button
-          class="icon-btn text-[14px] no-drag"
-          :class="{ 'text-ink': store.workspaceOpen }"
-          aria-label="切换工作区面板"
-          @click="store.workspaceOpen = !store.workspaceOpen"
-        >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.85"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            class="w-[15px] h-[15px] block"
-          >
-            <rect width="18" height="18" x="3" y="3" rx="2" />
-            <path d="M15 3v18" />
-          </svg>
-        </button>
-      </Tooltip>
-      <WindowControls />
-    </header>
-
     <div class="flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center px-3.5 sm:px-7 pb-[max(24px,env(safe-area-inset-bottom))] sm:pb-24 gap-[18px] animate-xc-rise [&>*]:w-full [&>*]:max-w-[680px]">
       <div class="text-center">
         <h1 class="m-0 text-[24px] font-semibold tracking-[-0.025em] text-ink leading-[1.3]">{{ projectTitle }}</h1>
