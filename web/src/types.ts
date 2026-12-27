@@ -807,6 +807,8 @@ export interface Meta {
   botName?: string;
   scheduleJobId?: string;
   scheduleJobName?: string;
+  /** Set on the conversation of an external agent's task (RFC 0003). */
+  taskId?: string;
   createdAt: number;
   updatedAt: number;
   pinned?: boolean;

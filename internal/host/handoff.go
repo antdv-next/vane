@@ -34,6 +34,9 @@ func (h *Host) switchAgent(ctx context.Context, id, agentID, modelConfigID, mode
 	if !ok {
 		return Meta{}, errors.New("对话不存在")
 	}
+	if err := h.guardTaskConversation(ctx, id); err != nil {
+		return Meta{}, err
+	}
 	if m.BotID != "" {
 		return Meta{}, errors.New("Bot 对话已绑定固定 Agent，不能切换供应商")
 	}

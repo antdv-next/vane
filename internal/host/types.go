@@ -858,10 +858,13 @@ type Meta struct {
 	BotName         string `json:"botName,omitempty"`
 	ScheduleJobID   string `json:"scheduleJobId,omitempty"`
 	ScheduleJobName string `json:"scheduleJobName,omitempty"`
-	CreatedAt       int64  `json:"createdAt"`
-	UpdatedAt       int64  `json:"updatedAt"`
-	Pinned          bool   `json:"pinned,omitempty"`
-	Archived        bool   `json:"archived,omitempty"`
+	// TaskID marks the conversation of an external agent's task (RFC 0003).
+	// Only the agent gateway may drive it.
+	TaskID    string `json:"taskId,omitempty"`
+	CreatedAt int64  `json:"createdAt"`
+	UpdatedAt int64  `json:"updatedAt"`
+	Pinned    bool   `json:"pinned,omitempty"`
+	Archived  bool   `json:"archived,omitempty"`
 	// AcpSessionID is the agent's own session id, to resume with session/load.
 	AcpSessionID string `json:"acpSessionId,omitempty"`
 	// ModelConfigID/ModelValue remember the model picked for this conversation.

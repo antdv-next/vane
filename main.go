@@ -823,6 +823,8 @@ func desktop() {
 	}
 	mygo.App.OnDidBecomeActive(func() { mygo.ClearNotifications() })
 	mygo.BindAs("Host", host.NewAPI(h))
+	// Bound here only: serve mode and remote clients must not reach it.
+	mygo.BindAs("AgentAdmin", host.NewAgentAdmin(h))
 	// Also in development builds: a plain `go build` has no embedded frontend
 	// of its own, and this is what serves the page then.
 	mygo.SetFrontend(webdist.FS())

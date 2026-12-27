@@ -498,6 +498,10 @@ func isReservedPiAgentID(id string) bool {
 }
 
 func (h *Host) effectiveAutoAllow(m Meta) bool {
+	// External tasks follow the agent access policy alone.
+	if m.TaskID != "" {
+		return h.agentAccess.tasksAutoAllow()
+	}
 	// Ephemeral btw threads never auto-approve tools: the sidecar rejects
 	// permission requests instead (see open's autoDeny flag).
 	if m.Ephemeral {

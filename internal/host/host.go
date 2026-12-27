@@ -143,6 +143,8 @@ type Host struct {
 	localPush func(Push)
 	pushLog   *pushLog
 	remote    *RemoteManager
+	// External agent access: policy, credentials and agent connections.
+	agentAccess *agentAccess
 }
 
 type pendingConversationSteer struct {
@@ -377,6 +379,7 @@ func New(opts Options) (*Host, error) {
 		botRuns:           map[string]botRunState{},
 	}
 	h.remote = newRemoteManager(h)
+	h.agentAccess = newAgentAccess(h)
 	h.scheduler = newBotScheduler(h, schedSt)
 	h.transfer = newTransferManager(h)
 	h.opts.Push = func(p Push) {
@@ -1152,6 +1155,12 @@ func (h *Host) connect(ctx context.Context, id string) (LiveState, error) {
 	}
 	h.liveMu.Unlock()
 	h.pushLive(id)
+	if err == nil && m.TaskID != "" {
+		// The policy may have been tightened while the session was opening.
+		if serr := h.pushAutoAllow(id, m); serr != nil {
+			return st, fmt.Errorf("同步任务权限模式失败：%w", serr)
+		}
+	}
 	return st, err
 }
 
@@ -1185,6 +1194,10 @@ func (h *Host) open(ctx context.Context, m Meta) (LiveState, string, error) {
 		return LiveState{}, "", err
 	}
 	if sessionCwd == "" || !isDir(sessionCwd) {
+		// An external task must never run somewhere it was not submitted for.
+		if m.TaskID != "" {
+			return LiveState{}, "", fmt.Errorf("任务的工作目录已不存在：%s", m.Cwd)
+		}
 		sessionCwd = h.scratchDir()
 	} else if sessionCwd != m.Cwd {
 		// Heal a cwd persisted in a non-absolute form (a drive-relative
@@ -1501,6 +1514,9 @@ func (h *Host) sendWithKey(ctx context.Context, id string, blocks []Block, idemp
 	if len(blocks) == 0 {
 		return errors.New("消息不能为空")
 	}
+	if err := h.guardTaskConversation(ctx, id); err != nil {
+		return err
+	}
 	trimmedKey := strings.TrimSpace(idempotencyKey)
 	msgID, duplicate, waitErr, finishIdemp := h.idempotency.begin("chat", id, trimmedKey)
 	if duplicate {
@@ -1701,6 +1717,9 @@ func (h *Host) steer(ctx context.Context, id string, blocks []Block, idempotency
 	if !ok {
 		return SteerResult{}, errors.New("对话不存在")
 	}
+	if err := h.guardTaskConversation(ctx, id); err != nil {
+		return SteerResult{}, err
+	}
 	blocks = stripInjectedBlocks(blocks)
 	if len(blocks) == 0 {
 		return SteerResult{}, errors.New("消息不能为空")
@@ -1786,6 +1805,9 @@ func (h *Host) steer(ctx context.Context, id string, blocks []Block, idempotency
 func (h *Host) interrupt(ctx context.Context, id string, blocks []Block, idempotencyKey string) error {
 	if _, ok := h.store.meta(id); !ok {
 		return errors.New("对话不存在")
+	}
+	if err := h.guardTaskConversation(ctx, id); err != nil {
+		return err
 	}
 	blocks = stripInjectedBlocks(blocks)
 	if len(blocks) == 0 {
@@ -1948,7 +1970,7 @@ func (h *Host) agentEvents(id string, events []Event) {
 							_ = h.opts.Notify(id, nTitle, "需要你的确认", nBody, settings.NotifySound)
 						}
 					}
-					if h.remote != nil {
+					if h.remote != nil && !h.isTaskConversation(id) {
 						h.remote.notifyRemoteWebhooks("need_you", id, title, detail)
 					}
 				}
@@ -1961,7 +1983,7 @@ func (h *Host) agentEvents(id string, events []Event) {
 			turnEnd["scheduled"] = true
 		}
 		h.finishTurn(id, turnEnd)
-		if h.remote != nil && !wasScheduled && !ephemeral {
+		if h.remote != nil && !wasScheduled && !ephemeral && !h.isTaskConversation(id) {
 			reason, _ := turnEnd["stopReason"].(string)
 			errMsg, _ := turnEnd["error"].(string)
 			if reason == "end_turn" || reason == "error" || reason == "max_tokens" || reason == "refusal" || errMsg != "" {
@@ -2003,6 +2025,11 @@ func (h *Host) sessionClosed(id, reason string) {
 }
 
 func (h *Host) callLive(ctx context.Context, id, method string, params map[string]any) error {
+	if method == "setMode" || method == "setConfig" {
+		if err := h.guardTaskConversation(ctx, id); err != nil {
+			return err
+		}
+	}
 	if _, err := h.connect(ctx, id); err != nil {
 		return err
 	}
@@ -2028,15 +2055,21 @@ func (h *Host) syncAutoAllowForConversation(id string) {
 	if !ok {
 		return
 	}
+	_ = h.pushAutoAllow(id, m)
+}
+
+// pushAutoAllow sends a session its effective policy. Without a sidecar there
+// is no session to update.
+func (h *Host) pushAutoAllow(id string, m Meta) error {
 	h.scMu.Lock()
 	sc := h.sc
 	h.scMu.Unlock()
 	if sc == nil || !sc.alive() {
-		return
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	_ = sc.call(ctx, "setAutoAllow", map[string]any{"key": id, "autoAllow": h.effectiveAutoAllow(m)}, nil)
-	cancel()
+	defer cancel()
+	return sc.call(ctx, "setAutoAllow", map[string]any{"key": id, "autoAllow": h.effectiveAutoAllow(m)}, nil)
 }
 
 func (h *Host) reloadConversationsFromDisk() error {

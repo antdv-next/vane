@@ -113,6 +113,14 @@ vane serve -pair -remote-url https://mac.example.com  # E2EE remote pairing on y
 
 Pairing links and approval notifications open the hosted web console at `https://antdv-next.github.io/vane/app` (while `https://antdv-next.github.io/vane/` hosts the project landing page and redirects legacy `?pair=` / `?host=` links automatically). In **Custom / Tailscale** mode they follow your own address instead, and any domain you enter beside the pairing QR under **Settings → Remote Control** (or `-remote-webapp-url`, `X_CHAT_WEBAPP_URL`) wins outright — the app ships in the remote listener, so a reverse proxy to it needs no extra hosting.
 
+## External agent access
+
+The desktop app can let agents on other machines connect with a credential under **Settings → Agent 接入** (Agent access). Connections reuse the remote control listener and relay and are end-to-end encrypted. This version only supports connecting and checking credentials; running tasks will follow in a later version.
+
+- Credentials can only be created on the desktop settings page. They are shown once and stored as a hash, and there is no command or HTTP endpoint for issuing them. `vane serve` does not support agent access and ignores the switch saved by the desktop app.
+- By default whoever holds a credential answers a task's permission requests, so only give it to parties you trust. The allowed directories limit where a task starts; they are not an OS sandbox.
+- Programs on this machine run as the same OS user as Vane and could rewrite its files. Vane never re-reads them while running, and turns access off until you confirm if they changed before a start, but it cannot fully prevent this.
+
 ## Git Worktrees
 
 In a Git repository, enable **Worktree** from the new-chat composer to start on a separate branch or attach to an existing linked worktree. The conversation header opens Worktree management for reviewing changes, merging or squashing, and cleanup. Deleting a conversation leaves its worktree intact unless you explicitly select cleanup.

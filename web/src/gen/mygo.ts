@@ -13,6 +13,46 @@ export interface ActivePairSession {
   shareUrl?: string;
 }
 
+/** AgentAccessPolicy is the machine-wide policy applied to every external agent. */
+export interface AgentAccessPolicy {
+  enabled: boolean;
+  /** AllowRoots are the directories external tasks may run in (or below). */
+  allowRoots: string[];
+  /** AllowedAgentIDs are the local ACP agents external tasks may use. */
+  allowedAgentIds: string[];
+  /**
+   * PermissionMode is "passthrough" (the token holder answers permission
+   * requests) or "auto" (this machine approves them). Anything else refuses tasks.
+   */
+  permissionMode: string;
+  maxConcurrentTasks: number;
+  maxSubmitsPerMinute: number;
+}
+
+/** AgentAccessStatus is everything the settings page shows. */
+export interface AgentAccessStatus {
+  policy: AgentAccessPolicy;
+  credentials: AgentCredentialInfo[];
+  /** NeedsReview is set when the stored files were changed outside this page. */
+  needsReview: boolean;
+  remoteEnabled: boolean;
+  hostPubKey: string;
+  endpoints: RemoteEndpoint[];
+  /** FullAccessAgentIDs never ask for permission, so they need "auto". */
+  fullAccessAgentIds: string[];
+}
+
+/** AgentCredentialInfo describes a credential without its token or hash. */
+export interface AgentCredentialInfo {
+  credentialId: string;
+  name: string;
+  createdAt: number;
+  expiresAt?: number;
+  revokedAt?: number;
+  /** Connections is how many agent connections use it right now. */
+  connections: number;
+}
+
 /** AgentInfo is an agent the user may start a conversation with. */
 export interface AgentInfo {
   id: string;
@@ -228,6 +268,14 @@ export interface Conversation {
   revision: number;
 }
 
+/** CreatedAgentCredential carries the token, which is shown exactly once. */
+export interface CreatedAgentCredential {
+  token: string;
+  credential: AgentCredentialInfo;
+  hostPubKey: string;
+  endpoints: RemoteEndpoint[];
+}
+
 /** CustomAgent is any other program speaking ACP over stdio. */
 export interface CustomAgent {
   id: string;
@@ -243,7 +291,10 @@ export interface DirListing {
   parent: string;
   dirs: string[];
   isRepo: boolean;
-  /** Roots are the volumes the picker can go back to above Path. */
+  /**
+   * Roots are the volumes the picker can go back to above Path: a Windows
+   * drive root has no Parent, so without these the user is stranded on one drive.
+   */
   roots: string[];
 }
 
@@ -346,6 +397,11 @@ export interface Meta {
   botName?: string;
   scheduleJobId?: string;
   scheduleJobName?: string;
+  /**
+   * TaskID marks the conversation of an external agent's task (RFC 0003).
+   * Only the agent gateway may drive it.
+   */
+  taskId?: string;
   createdAt: number;
   updatedAt: number;
   pinned?: boolean;
@@ -2191,6 +2247,30 @@ export const Host = {
   workspaceWriteFile: bind<[string, string, string], void>("Host.WorkspaceWriteFile", (cwd: string, relPath: string, content: string) => [cwd, relPath, content]),
   worktreeStatus: bind<[string], WorktreeStatus>("Host.WorktreeStatus", (id: string) => [id]),
   writeTransferUpload: bind<[string, number, string], void>("Host.WriteTransferUpload", (id: string, offset: number, data: string) => [id, offset, data]),
+} as const;
+
+/**
+ * AgentAdmin manages external agent access. It is bound only inside the desktop
+ * app and is deliberately separate from API: everything on API is reachable
+ * through /api/call/* and, mostly, by remote clients.
+ */
+export const AgentAdmin = {
+  /** ConfirmReview accepts externally changed files; access stays off until enabled. */
+  confirmReview: bind<[], AgentAccessStatus>("AgentAdmin.ConfirmReview", () => []),
+  /** CreateCredential issues a token. expiresAt is in Unix milliseconds, 0 for never. */
+  createCredential: bind<[string, number], CreatedAgentCredential>("AgentAdmin.CreateCredential", (name: string, expiresAt: number) => [name, expiresAt]),
+  /** EnableRemote turns on remote control, whose listener and relay agents use. */
+  enableRemote: bind<[], AgentAccessStatus>("AgentAdmin.EnableRemote", () => []),
+  /** ResetAccess discards the policy and every credential. */
+  resetAccess: bind<[], AgentAccessStatus>("AgentAdmin.ResetAccess", () => []),
+  /** RevokeAll revokes every credential and drops every agent connection. */
+  revokeAll: bind<[], AgentAccessStatus>("AgentAdmin.RevokeAll", () => []),
+  /** RevokeCredential revokes one credential and drops its connections. */
+  revokeCredential: bind<[string], AgentAccessStatus>("AgentAdmin.RevokeCredential", (credentialID: string) => [credentialID]),
+  /** SavePolicy stores the policy and applies it to every agent connection. */
+  savePolicy: bind<[AgentAccessPolicy], AgentAccessStatus>("AgentAdmin.SavePolicy", (p: AgentAccessPolicy) => [p]),
+  /** Status returns the policy, the credentials and how to reach this machine. */
+  status: bind<[], AgentAccessStatus>("AgentAdmin.Status", () => []),
 } as const;
 
 // ---- Events ----

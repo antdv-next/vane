@@ -45,6 +45,7 @@ func (h *Host) forkConversation(id, turnID string) (Meta, error) {
 		child.Title = "新对话"
 	}
 	child.AcpSessionID = ""
+	child.TaskID = "" // the fork belongs to the owner, not to the external task
 	child.PendingHandoff = false
 	child.PendingImport = false
 	child.PendingFork = true

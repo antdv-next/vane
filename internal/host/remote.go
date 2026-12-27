@@ -118,6 +118,21 @@ func (s *remoteSession) enqueue(ctx context.Context, payload []byte, dropIfFull 
 	}
 }
 
+// writeLoop is the single writer, which guarantees strict monotonic seq ordering.
+func (s *remoteSession) writeLoop() {
+	defer s.close()
+	for {
+		select {
+		case <-s.done:
+			return
+		case plain := <-s.outCh:
+			if err := websocket.Message.Send(s.ws, s.cipher.Seal(plain)); err != nil {
+				return
+			}
+		}
+	}
+}
+
 // RemoteManager owns the host's E2EE identity, authorized remote clients,
 // pairing sessions, local WS listener, optional cloudflared tunnel, and outbound relay.
 type RemoteManager struct {
@@ -342,6 +357,7 @@ func (rm *RemoteManager) Close() {
 }
 
 func (rm *RemoteManager) disconnectAll() {
+	rm.h.agentAccess.disconnect("")
 	rm.mu.Lock()
 	list := make([]*remoteSession, 0, len(rm.sessions))
 	for _, s := range rm.sessions {
@@ -842,6 +858,9 @@ type remoteClientHello struct {
 	ClientNonce     string `json:"clientNonce"`
 	ClientName      string `json:"clientName"`
 	PairCode        string `json:"pairCode,omitempty"`
+	// ClientKind "agent" selects the external agent branch. It is plain,
+	// unsigned and grants nothing.
+	ClientKind string `json:"clientKind,omitempty"`
 }
 
 type remoteServerHello struct {
@@ -924,6 +943,15 @@ func (rm *RemoteManager) handleRemoteConn(ws *websocket.Conn, remoteAddr string)
 	if err := json.Unmarshal([]byte(helloRaw), &hello); err != nil ||
 		hello.Type != "client_hello" || hello.Protocol != remoteProtocolVersion {
 		_ = sendWSJSON(ws, remoteHandshakeNotice{Type: "error", Code: "bad_hello", Message: "协议版本不匹配或握手报文无效"})
+		return
+	}
+	switch hello.ClientKind {
+	case "":
+	case agentClientKind:
+		rm.handleAgentConn(ws, hello)
+		return
+	default:
+		_ = sendWSJSON(ws, remoteHandshakeNotice{Type: "error", Code: "bad_hello", Message: "未知的客户端类型"})
 		return
 	}
 	clientPubRaw, err := b64uDecode(hello.ClientPubKey)
@@ -1049,21 +1077,7 @@ func (rm *RemoteManager) handleRemoteConn(ws *websocket.Conn, remoteAddr string)
 		rm.broadcastStatus()
 	}()
 
-	// Writer goroutine guarantees strict monotonic seq ordering.
-	go func() {
-		defer sess.close()
-		for {
-			select {
-			case <-sess.done:
-				return
-			case plain := <-sess.outCh:
-				frame := sess.cipher.Seal(plain)
-				if err := websocket.Message.Send(ws, frame); err != nil {
-					return
-				}
-			}
-		}
-	}()
+	go sess.writeLoop()
 
 	// Reader loop: open encrypted binary frames and dispatch.
 	for {

@@ -12,11 +12,13 @@ import {
   InfoCircleOutlined,
   PlusOutlined,
   ReloadOutlined,
+  RobotOutlined,
   SettingOutlined,
   SwapOutlined,
 } from "@antdv-next/icons";
 import { Button, Dropdown, Input, Modal, Select, Skeleton, Slider, Switch, Tag, Tooltip, message } from "antdv-next";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { agentAdminAvailable } from "../agentAdmin";
 import { api, inApp } from "../api";
 import { LOGO_COLOR_PRESETS, logoColorPresetOf, normalizeLogoColor, type LogoColorValue } from "../logoColor";
 import { creditOf, flattenModels, isFreeCredit, resolveModelLabel } from "../modelOptions";
@@ -35,6 +37,7 @@ import {
   store,
 } from "../store";
 import type { AgentUpdateChannel, AgentUpdateResult, CustomAgent, Settings } from "../types";
+import AgentAccessPane from "./AgentAccessPane.vue";
 import ProviderIcon from "./ProviderIcon.vue";
 import RemoteSettingsPane from "./RemoteSettingsPane.vue";
 import TerminalSettingsPane from "./TerminalSettingsPane.vue";
@@ -927,8 +930,32 @@ const navGroups = [
   },
 ] as const;
 
+const agentAccessNav = {
+  key: "agentAccess",
+  label: "Agent 接入",
+  desc: "让其他机器上的 Agent 凭凭证连接本机",
+  icon: RobotOutlined,
+} as const;
+
+// Managed on this machine only: hidden in a browser and while a remote host is active.
+type NavItem = (typeof navGroups)[number]["items"][number] | typeof agentAccessNav;
+const visibleNavGroups = computed(() =>
+  navGroups.map((g) => {
+    const items: NavItem[] = [];
+    for (const item of g.items) {
+      items.push(item);
+      if (item.key === "remote" && agentAdminAvailable()) items.push(agentAccessNav);
+    }
+    return { label: g.label, items };
+  }),
+);
+
+watch(agentAdminAvailable, (available) => {
+  if (!available && tab.value === "agentAccess") tab.value = "remote";
+});
+
 const activeNav = computed(() => {
-  for (const g of navGroups) {
+  for (const g of visibleNavGroups.value) {
     const hit = g.items.find((i) => i.key === tab.value);
     if (hit) return hit;
   }
@@ -964,7 +991,7 @@ const activeNav = computed(() => {
         </div>
 
         <nav class="flex-1 min-h-0 overflow-x-auto md:overflow-x-visible md:overflow-y-auto flex flex-row md:flex-col gap-1.5 md:gap-3.5 pb-0.5 md:pb-0" aria-label="设置分类">
-          <div v-for="group in navGroups" :key="group.label" class="flex flex-row md:flex-col gap-1 md:gap-0.5 flex-none">
+          <div v-for="group in visibleNavGroups" :key="group.label" class="flex flex-row md:flex-col gap-1 md:gap-0.5 flex-none">
             <div class="hidden md:block px-2 pb-1 text-[10.5px] fw-560 text-ink-3 uppercase tracking-[0.04em]">
               {{ group.label }}
             </div>
@@ -1991,6 +2018,7 @@ const activeNav = computed(() => {
 
           <TerminalSettingsPane v-else-if="tab === 'terminal' && local" :local="local" />
           <RemoteSettingsPane v-else-if="tab === 'remote' && local" :local="local" />
+          <AgentAccessPane v-else-if="tab === 'agentAccess' && local && agentAdminAvailable()" :local="local" />
           <TransferPane v-else-if="tab === 'transfer'" />
           <div v-else-if="!local" class="flex flex-col gap-4 py-1">
             <Skeleton active :title="{ width: '32%' }" :paragraph="{ rows: 3, width: ['90%', '76%', '62%'] }" />
@@ -1998,7 +2026,7 @@ const activeNav = computed(() => {
           </div>
         </div>
 
-        <footer v-if="tab !== 'transfer'" class="flex-none px-5 py-3 border-0 border-t border-solid border-line flex items-center justify-end gap-2 bg-modal">
+        <footer v-if="tab !== 'transfer' && tab !== 'agentAccess'" class="flex-none px-5 py-3 border-0 border-t border-solid border-line flex items-center justify-end gap-2 bg-modal">
           <Button size="small" @click="emit('update:open', false)">取消</Button>
           <Button size="small" type="primary" :loading="saving" @click="save">保存</Button>
         </footer>
