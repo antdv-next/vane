@@ -1395,26 +1395,29 @@ type TaskPendingPermission struct {
 
 // TaskSnapshot is the caller-visible state of one external Agent task.
 type TaskSnapshot struct {
-	TaskID                string                  `json:"taskId"`
-	State                 string                  `json:"state"` // queued | running | waiting_permission | succeeded | failed | cancelled
-	ConversationID        string                  `json:"conversationId"`
-	AgentID               string                  `json:"agentId"`
-	Cwd                   string                  `json:"cwd"`
-	Worktree              bool                    `json:"worktree,omitempty"`
-	WorktreeRepo          string                  `json:"worktreeRepo,omitempty"`
-	WorktreeBranch        string                  `json:"worktreeBranch,omitempty"`
-	WorktreeBase          string                  `json:"worktreeBase,omitempty"`
-	SourceTaskID          string                  `json:"sourceTaskId,omitempty"`
-	CreatedAt             int64                   `json:"createdAt"`
-	EndedAt               int64                   `json:"endedAt,omitempty"`
-	FinalText             string                  `json:"finalText,omitempty"`
-	FinalTextTruncated    bool                    `json:"finalTextTruncated,omitempty"`
-	ChangedFiles          []string                `json:"changedFiles"`
-	ChangedFilesTruncated bool                    `json:"changedFilesTruncated,omitempty"`
-	ChangedFilesNote      string                  `json:"changedFilesNote,omitempty"`
-	PendingRequests       []TaskPendingPermission `json:"pendingRequests"`
-	Error                 string                  `json:"error,omitempty"`
-	Revision              uint64                  `json:"revision"`
+	TaskID                   string                  `json:"taskId"`
+	State                    string                  `json:"state"` // queued | running | waiting_permission | succeeded | failed | cancelled
+	StopReason               string                  `json:"stopReason,omitempty"`
+	ConversationID           string                  `json:"conversationId"`
+	AgentID                  string                  `json:"agentId"`
+	Cwd                      string                  `json:"cwd"`
+	Worktree                 bool                    `json:"worktree,omitempty"`
+	WorktreeRepo             string                  `json:"worktreeRepo,omitempty"`
+	WorktreeBranch           string                  `json:"worktreeBranch,omitempty"`
+	WorktreeBase             string                  `json:"worktreeBase,omitempty"`
+	SourceTaskID             string                  `json:"sourceTaskId,omitempty"`
+	CreatedAt                int64                   `json:"createdAt"`
+	EndedAt                  int64                   `json:"endedAt,omitempty"`
+	FinalText                string                  `json:"finalText,omitempty"`
+	FinalTextTruncated       bool                    `json:"finalTextTruncated,omitempty"`
+	ChangedFiles             []string                `json:"changedFiles"`
+	ChangedFilesTruncated    bool                    `json:"changedFilesTruncated,omitempty"`
+	ChangedFilesNote         string                  `json:"changedFilesNote,omitempty"`
+	PendingRequests          []TaskPendingPermission `json:"pendingRequests"`
+	PendingRequestsTotal     int                     `json:"pendingRequestsTotal,omitempty"`
+	PendingRequestsTruncated bool                    `json:"pendingRequestsTruncated,omitempty"`
+	Error                    string                  `json:"error,omitempty"`
+	Revision                 uint64                  `json:"revision"`
 }
 
 // RespondPermissionResult reports whether the caller's permission decision won

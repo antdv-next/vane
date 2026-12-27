@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -293,15 +294,24 @@ func TestTaskStorePermissionPassthroughValidationAndFirstWriterWins(t *testing.T
 }
 
 func TestTaskStoreInitialModeAndRuntimeModeDeviationGuard(t *testing.T) {
-	// Initial mode classification checks.
-	if ok, _ := inspectInteractiveMode(&Modes{CurrentModeID: "bypassPermissions"}, nil, true); ok {
-		t.Fatalf("expected bypassPermissions rejected")
+	// Initial mode AND runtime mode classification checks (exact allowlist, no substring bugs).
+	for _, forbidden := range []string{"bypassPermissions", "agent-full-access", "full-access", "acceptEdits", "plan", "mystery_custom_mode"} {
+		if ok, _ := inspectInteractiveMode(&Modes{CurrentModeID: forbidden}, nil); ok {
+			t.Fatalf("expected mode %q rejected under passthrough", forbidden)
+		}
 	}
-	if ok, _ := inspectInteractiveMode(&Modes{CurrentModeID: "mystery_custom_mode"}, nil, true); ok {
-		t.Fatalf("expected unrecognized initial mode rejected under strictInitial=true")
-	}
-	if ok, _ := inspectInteractiveMode(&Modes{CurrentModeID: "default"}, nil, true); !ok {
+	if ok, _ := inspectInteractiveMode(&Modes{CurrentModeID: "default"}, nil); !ok {
 		t.Fatalf("expected default mode allowed")
+	}
+	// Fallback must NOT select "plan" (would silently turn a coding task read-only).
+	if fb, ok := findInteractiveFallbackMode(&Modes{
+		CurrentModeID: "build",
+		AvailableModes: []Mode{
+			{ID: "build", Name: "Build"},
+			{ID: "plan", Name: "Plan"},
+		},
+	}); ok {
+		t.Fatalf("expected no fallback when only build/plan exist, got %q", fb)
 	}
 	fb, ok := findInteractiveFallbackMode(&Modes{
 		CurrentModeID: "bypassPermissions",
@@ -314,7 +324,7 @@ func TestTaskStoreInitialModeAndRuntimeModeDeviationGuard(t *testing.T) {
 		t.Fatalf("expected fallback mode 'default', got %q ok=%v", fb, ok)
 	}
 
-	// Runtime mode_update switching to bypassPermissions under passthrough fails task immediately.
+	// Runtime mode_update switching to full-access under passthrough fails task immediately.
 	h, _, _, credA, _ := setupEnabledAgentHost(t, 10, 30)
 	workDir := h.AgentAccess().Policy().AllowRoots[0]
 	ts := h.TaskStore()
@@ -329,15 +339,15 @@ func TestTaskStoreInitialModeAndRuntimeModeDeviationGuard(t *testing.T) {
 	h.lives[snap.ConversationID] = &live{
 		state: LiveState{
 			Status: "running",
-			Modes:  &Modes{CurrentModeID: "bypassPermissions"},
+			Modes:  &Modes{CurrentModeID: "full-access"},
 		},
 	}
 	h.liveMu.Unlock()
 
-	ts.onAgentEvent(snap.ConversationID, Event{"type": "mode_update", "currentModeId": "bypassPermissions"})
+	ts.onAgentEvent(snap.ConversationID, Event{"type": "mode_update", "currentModeId": "full-access"})
 	after, _ := ts.Get(callerA, snap.TaskID)
 	if after.State != taskStateFailed || !strings.Contains(after.Error, "non-interactive permission mode") {
-		t.Fatalf("expected task failed on non-interactive mode_update, got %+v", after)
+		t.Fatalf("expected task failed on non-interactive mode_update (full-access), got %+v", after)
 	}
 }
 
@@ -498,4 +508,177 @@ func TestTaskStoreFinalTextTruncationAndWaitWakesOnRevision(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatalf("Wait did not wake up when task finished")
 	}
+}
+
+func TestTaskStorePR79ReviewRegressions(t *testing.T) {
+	// 1) Concurrent submits cannot breach MaxConcurrentTasks = 1.
+	t.Run("concurrent_submit_quota", func(t *testing.T) {
+		h, _, _, credA, _ := setupEnabledAgentHost(t, 1, 30)
+		workDir := h.AgentAccess().Policy().AllowRoots[0]
+		ts := h.TaskStore()
+		callerA := AgentCaller{CredentialID: credA}
+
+		var wg sync.WaitGroup
+		var okCount atomic.Int32
+		for i := 0; i < 4; i++ {
+			sub := filepath.Join(workDir, "c-"+string(rune('a'+i)))
+			_ = os.MkdirAll(sub, 0o755)
+			wg.Add(1)
+			go func(idx int, dir string) {
+				defer wg.Done()
+				if _, err := ts.Submit(context.Background(), callerA, SubmitTaskRequest{
+					IdempotencyKey: "conc-" + string(rune('a'+idx)),
+					AgentID:        "claude-code",
+					Cwd:            dir,
+					Prompt:         "work",
+				}); err == nil {
+					okCount.Add(1)
+				}
+			}(i, sub)
+		}
+		wg.Wait()
+		if okCount.Load() != 1 {
+			t.Fatalf("expected exactly 1 concurrent submit to succeed under MaxConcurrentTasks=1, got %d", okCount.Load())
+		}
+	})
+
+	// 2) Revoking credential during submitNew aborts registration cleanly.
+	t.Run("revoke_during_submit", func(t *testing.T) {
+		h, admin, _, credA, _ := setupEnabledAgentHost(t, 5, 30)
+		workDir := h.AgentAccess().Policy().AllowRoots[0]
+		ts := h.TaskStore()
+		callerA := AgentCaller{CredentialID: credA}
+		ts.beforeFinalizeHook = func(taskID string) {
+			_, _ = admin.RevokeCredential(credA)
+		}
+		if _, err := ts.Submit(context.Background(), callerA, SubmitTaskRequest{
+			IdempotencyKey: "rev-mid", AgentID: "claude-code", Cwd: workDir, Prompt: "work",
+		}); err == nil {
+			t.Fatalf("expected Submit aborted when credential is revoked mid-submit")
+		}
+		list, _ := ts.List(callerA, ListTasksRequest{})
+		if len(list) != 0 {
+			t.Fatalf("expected 0 registered tasks after mid-submit revocation, got %+v", list)
+		}
+	})
+
+	// 3) worktree: true rejects subdirectories whose parent git repo root is outside AllowRoots.
+	t.Run("worktree_parent_repo_outside_allowroots", func(t *testing.T) {
+		h, admin, _, credA, _ := setupEnabledAgentHost(t, 5, 30)
+		repoRoot := t.TempDir()
+		subDir := filepath.Join(repoRoot, "sub")
+		_ = os.MkdirAll(subDir, 0o755)
+		run := func(args ...string) {
+			cmd := exec.Command("git", args...)
+			cmd.Dir = repoRoot
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v failed: %v (%s)", args, err, string(out))
+			}
+		}
+		run("init")
+		run("config", "user.email", "test@example.com")
+		run("config", "user.name", "Test")
+		_ = os.WriteFile(filepath.Join(repoRoot, "outside.txt"), []byte("secret"), 0o644)
+		_ = os.WriteFile(filepath.Join(subDir, "inside.txt"), []byte("ok"), 0o644)
+		run("add", ".")
+		run("commit", "-m", "init")
+
+		if _, err := admin.SavePolicy(AgentAccessPolicy{
+			Enabled:             true,
+			AllowRoots:          []string{subDir}, // ONLY subDir allowed, NOT repoRoot
+			AllowedAgentIDs:     []string{"claude-code"},
+			PermissionMode:      agentPermissionPassthrough,
+			MaxConcurrentTasks:  5,
+			MaxSubmitsPerMinute: 30,
+		}, false); err != nil {
+			t.Fatalf("SavePolicy subDir: %v", err)
+		}
+		if _, err := h.TaskStore().Submit(context.Background(), AgentCaller{CredentialID: credA}, SubmitTaskRequest{
+			IdempotencyKey: "wt-escape", AgentID: "claude-code", Cwd: subDir, Prompt: "read outside", Worktree: true,
+		}); err == nil || !strings.Contains(err.Error(), "主仓库不在白名单") {
+			t.Fatalf("expected worktree: true rejected when repo root is outside AllowRoots, got: %v", err)
+		}
+	})
+
+	// 4) Real *RPCError{Code: "permission_unknown"} resolves cleanly, 11th pending request
+	// is retained, map-typed ev["resolved"] does not flicker waiting_permission,
+	// Wait with afterRevision blocks instead of spinning, max_tokens maps to failed,
+	// and FinalText keeps post-tool tail.
+	t.Run("rpc_error_11th_perm_wait_max_tokens_and_final_tail", func(t *testing.T) {
+		h, _, _, credA, _ := setupEnabledAgentHost(t, 5, 30)
+		workDir := h.AgentAccess().Policy().AllowRoots[0]
+		ts := h.TaskStore()
+		callerA := AgentCaller{CredentialID: credA}
+
+		snap, err := ts.Submit(context.Background(), callerA, SubmitTaskRequest{
+			IdempotencyKey: "misc-1", AgentID: "claude-code", Cwd: workDir, Prompt: "work",
+		})
+		if err != nil {
+			t.Fatalf("Submit: %v", err)
+		}
+
+		// Map-typed ev["resolved"] (auto-approved by sidecar) must NOT enter waiting_permission.
+		ts.onAgentEvent(snap.ConversationID, Event{
+			"type":      "permission_request",
+			"requestId": "auto-1",
+			"resolved":  map[string]any{"optionId": "allow", "auto": true},
+		})
+		cur, _ := ts.Get(callerA, snap.TaskID)
+		if cur.State == taskStateWaitingPermission || len(cur.PendingRequests) != 0 {
+			t.Fatalf("auto-resolved map permission_request must not enter waiting_permission: %+v", cur)
+		}
+
+		// Emit 11 pending requests: snapshot exposes 10 + PendingRequestsTotal=11 + Truncated=true,
+		// and the 11th is NOT dropped internally.
+		for i := 1; i <= 11; i++ {
+			ts.onAgentEvent(snap.ConversationID, Event{
+				"type":      "permission_request",
+				"requestId": "p-" + string(rune('a'+i-1)),
+				"options":   []any{map[string]any{"optionId": "ok", "kind": "allow_once", "name": "ok"}},
+			})
+		}
+		cur, _ = ts.Get(callerA, snap.TaskID)
+		if len(cur.PendingRequests) != 10 || cur.PendingRequestsTotal != 11 || !cur.PendingRequestsTruncated {
+			t.Fatalf("expected 10/11 truncated pending requests, got len=%d total=%d trunc=%v",
+				len(cur.PendingRequests), cur.PendingRequestsTotal, cur.PendingRequestsTruncated)
+		}
+
+		// Wait with afterRevision == cur.Revision while waiting_permission must NOT spin immediately.
+		waitCtx, cancelWait := context.WithTimeout(context.Background(), 120*time.Millisecond)
+		defer cancelWait()
+		startWait := time.Now()
+		_, werr := ts.Wait(waitCtx, callerA, snap.TaskID, cur.Revision, 5)
+		if werr != context.DeadlineExceeded || time.Since(startWait) < 80*time.Millisecond {
+			t.Fatalf("expected Wait(afterRevision=cur) to block until timeout/change, err=%v elapsed=%v", werr, time.Since(startWait))
+		}
+
+		// Real *RPCError{Code:"permission_unknown"} must match and clear pending request without sticking.
+		ts.permRPCHook = func(ctx context.Context, convID, requestID, optionID string) error {
+			return &RPCError{Code: "permission_unknown", Message: "Unknown permission requestId: " + requestID}
+		}
+		resUnk, err := ts.RespondPermission(context.Background(), callerA, snap.TaskID, "p-a", "ok")
+		if err != nil || resUnk.Applied {
+			t.Fatalf("expected permission_unknown RPCError to return applied=false without error, got %+v err=%v", resUnk, err)
+		}
+		// 11th request (p-k) is still tracked and now visible in the 10-item window!
+		after1, _ := ts.Get(callerA, snap.TaskID)
+		if after1.PendingRequestsTotal != 10 || after1.PendingRequests[9].RequestID != "p-k" {
+			t.Fatalf("expected 11th request p-k preserved, got total=%d last=%+v", after1.PendingRequestsTotal, after1.PendingRequests)
+		}
+
+		// FinalText keeps post-tool text and preserves UTF-8 tail if > 32KB; max_tokens maps to failed.
+		h.store.append(snap.ConversationID,
+			Event{"type": "message_delta", "text": "pre-tool chatter " + strings.Repeat("Z", 1000), "t": now()},
+			Event{"type": "tool_call", "id": "tc1", "t": now()},
+			Event{"type": "message_delta", "text": strings.Repeat("B", maxTaskFinalTextBytes+100) + "FINAL_CONCLUSION", "t": now()},
+		)
+		ts.onTurnFinished(snap.ConversationID, Event{"type": "turn_end", "stopReason": "max_tokens"})
+		doneSnap, _ := ts.Get(callerA, snap.TaskID)
+		if doneSnap.State != taskStateFailed || doneSnap.StopReason != "max_tokens" {
+			t.Fatalf("expected max_tokens to map to failed, got %+v", doneSnap)
+		}
+		if !doneSnap.FinalTextTruncated || !strings.HasSuffix(doneSnap.FinalText, "FINAL_CONCLUSION") {
+			t.Fatalf("expected FinalText tail to preserve FINAL_CONCLUSION, got suffix=%q", doneSnap.FinalText[max(0, len(doneSnap.FinalText)-30):])
+		}
+	})
 }

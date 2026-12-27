@@ -40,6 +40,7 @@ type agentTaskRecord struct {
 	CredentialID          string                  `json:"credentialId"`
 	IdempotencyKey        string                  `json:"idempotencyKey"`
 	State                 string                  `json:"state"`
+	StopReason            string                  `json:"stopReason,omitempty"`
 	ConversationID        string                  `json:"conversationId"`
 	AgentID               string                  `json:"agentId"`
 	Cwd                   string                  `json:"cwd"`
@@ -85,16 +86,23 @@ type TaskStore struct {
 	h    *Host
 	path string
 
-	mu            sync.Mutex
-	tasks         map[string]*agentTaskRecord // taskId -> record
-	byConv        map[string]string           // conversationId -> taskId
-	byIdemp       map[string]string           // credID + "\x00" + key -> taskId
-	inflight      map[string]*submitInflight  // credID + "\x00" + key -> singleflight
-	submitTimes   map[string][]time.Time      // credID -> timestamps within 1m window
-	waiters       map[string]map[chan struct{}]struct{}
-	permStates    map[string]*permResolutionState // convID + "\x00" + requestId -> first-writer-wins state
+	mu          sync.Mutex
+	tasks       map[string]*agentTaskRecord
+	byConv      map[string]string
+	byIdemp     map[string]string
+	inflight    map[string]*submitInflight
+	submitTimes map[string][]time.Time
+	waiters     map[string]map[chan struct{}]struct{}
+	permStates  map[string]*permResolutionState
+
+	// saveMu serializes disk writes outside ts.mu so fs I/O never blocks readers/waiters.
+	saveMu sync.Mutex
+
 	startTaskHook func(taskID, convID, prompt, contSummary string)
 	permRPCHook   func(ctx context.Context, convID, requestID, optionID string) error
+	// Optional test hook invoked during submitNew after placeholder reservation
+	// and before finalizing registration (for race/revocation tests).
+	beforeFinalizeHook func(taskID string)
 }
 
 func newTaskStore(h *Host) *TaskStore {
@@ -115,7 +123,7 @@ func newTaskStore(h *Host) *TaskStore {
 		if h.agentAccess != nil {
 			h.agentAccess.SetLifecycleHooks(
 				func() { ts.CancelAllActive("外部 Agent 接入已关闭或全部凭证已吊销") },
-				func(credID string) { ts.CancelByCredential(credID, "该 Agent 凭证已被吊销") },
+				func(credID string) { ts.CancelByCredential(credID, "该 Agent 凭证已被吊销或过期") },
 			)
 		}
 	}
@@ -174,11 +182,15 @@ func (ts *TaskStore) loadAndConvergeOnStartup() {
 		}
 	}
 	if changed {
-		ts.saveLocked()
+		list := ts.pruneAndCollectLocked()
+		ts.writeDiskSnapshot(list)
 	}
 }
 
-func (ts *TaskStore) saveLocked() {
+// pruneAndCollectLocked bounds in-memory and on-disk task history to
+// maxPersistedTasks (retaining all active tasks plus the most recent terminal
+// ones) and cleans up orphaned index/permission maps.
+func (ts *TaskStore) pruneAndCollectLocked() []agentTaskRecord {
 	list := make([]agentTaskRecord, 0, len(ts.tasks))
 	for _, r := range ts.tasks {
 		if r != nil {
@@ -192,21 +204,51 @@ func (ts *TaskStore) saveLocked() {
 		return list[i].TaskID < list[j].TaskID
 	})
 	if len(list) > maxPersistedTasks {
-		// Retain all active tasks plus the most recent terminal ones.
 		kept := make([]agentTaskRecord, 0, maxPersistedTasks)
+		keptIDs := make(map[string]bool, maxPersistedTasks)
 		for _, r := range list {
 			if !isTaskTerminal(r.State) || len(kept) < maxPersistedTasks {
 				kept = append(kept, r)
+				keptIDs[r.TaskID] = true
+			}
+		}
+		for id, rec := range ts.tasks {
+			if keptIDs[id] {
+				continue
+			}
+			delete(ts.tasks, id)
+			if rec != nil {
+				if rec.ConversationID != "" {
+					delete(ts.byConv, rec.ConversationID)
+					prefix := rec.ConversationID + "\x00"
+					for pk := range ts.permStates {
+						if strings.HasPrefix(pk, prefix) {
+							delete(ts.permStates, pk)
+						}
+					}
+				}
+				if rec.CredentialID != "" && rec.IdempotencyKey != "" {
+					delete(ts.byIdemp, idempMapKey(rec.CredentialID, rec.IdempotencyKey))
+				}
 			}
 		}
 		list = kept
 	}
+	return list
+}
+
+func (ts *TaskStore) writeDiskSnapshot(list []agentTaskRecord) {
 	b, err := json.MarshalIndent(agentTasksDiskFile{Tasks: list}, "", "  ")
 	if err != nil {
+		logf("agent_tasks marshal failed: %v", err)
 		return
 	}
+	ts.saveMu.Lock()
+	defer ts.saveMu.Unlock()
 	_ = os.MkdirAll(filepath.Dir(ts.path), 0o755)
-	_ = writeAtomicMode(ts.path, b, 0o600)
+	if err := writeAtomicMode(ts.path, b, 0o600); err != nil {
+		logf("agent_tasks write failed: %v", err)
+	}
 }
 
 func (ts *TaskStore) notifyWaitersLocked(taskID string) {
@@ -225,8 +267,15 @@ func snapshotOf(rec *agentTaskRecord) TaskSnapshot {
 	if files == nil {
 		files = []string{}
 	}
-	pending := make([]TaskPendingPermission, 0, len(rec.PendingRequests))
-	for _, p := range rec.PendingRequests {
+	totalPending := len(rec.PendingRequests)
+	pendingTrunc := totalPending > maxTaskPendingRequests
+	limit := totalPending
+	if limit > maxTaskPendingRequests {
+		limit = maxTaskPendingRequests
+	}
+	pending := make([]TaskPendingPermission, 0, limit)
+	for i := 0; i < limit; i++ {
+		p := rec.PendingRequests[i]
 		cp := p
 		cp.Options = append([]TaskPermissionOption{}, p.Options...)
 		if cp.Options == nil {
@@ -235,26 +284,29 @@ func snapshotOf(rec *agentTaskRecord) TaskSnapshot {
 		pending = append(pending, cp)
 	}
 	return TaskSnapshot{
-		TaskID:                rec.TaskID,
-		State:                 rec.State,
-		ConversationID:        rec.ConversationID,
-		AgentID:               rec.AgentID,
-		Cwd:                   rec.Cwd,
-		Worktree:              rec.Worktree,
-		WorktreeRepo:          rec.WorktreeRepo,
-		WorktreeBranch:        rec.WorktreeBranch,
-		WorktreeBase:          rec.WorktreeBase,
-		SourceTaskID:          rec.SourceTaskID,
-		CreatedAt:             rec.CreatedAt,
-		EndedAt:               rec.EndedAt,
-		FinalText:             rec.FinalText,
-		FinalTextTruncated:    rec.FinalTextTruncated,
-		ChangedFiles:          files,
-		ChangedFilesTruncated: rec.ChangedFilesTruncated,
-		ChangedFilesNote:      rec.ChangedFilesNote,
-		PendingRequests:       pending,
-		Error:                 rec.Error,
-		Revision:              rec.Revision,
+		TaskID:                   rec.TaskID,
+		State:                    rec.State,
+		StopReason:               rec.StopReason,
+		ConversationID:           rec.ConversationID,
+		AgentID:                  rec.AgentID,
+		Cwd:                      rec.Cwd,
+		Worktree:                 rec.Worktree,
+		WorktreeRepo:             rec.WorktreeRepo,
+		WorktreeBranch:           rec.WorktreeBranch,
+		WorktreeBase:             rec.WorktreeBase,
+		SourceTaskID:             rec.SourceTaskID,
+		CreatedAt:                rec.CreatedAt,
+		EndedAt:                  rec.EndedAt,
+		FinalText:                rec.FinalText,
+		FinalTextTruncated:       rec.FinalTextTruncated,
+		ChangedFiles:             files,
+		ChangedFilesTruncated:    rec.ChangedFilesTruncated,
+		ChangedFilesNote:         rec.ChangedFilesNote,
+		PendingRequests:          pending,
+		PendingRequestsTotal:     totalPending,
+		PendingRequestsTruncated: pendingTrunc,
+		Error:                    rec.Error,
+		Revision:                 rec.Revision,
 	}
 }
 
@@ -266,14 +318,10 @@ func (ts *TaskStore) IsNonTerminal(taskID string) bool {
 	return ok && rec != nil && !isTaskTerminal(rec.State)
 }
 
-// IsWorktreeBusy reports whether any non-terminal external task occupies wtPath.
-func (ts *TaskStore) IsWorktreeBusy(wtPath string) (string, bool) {
-	canon, err := canonicalDir(wtPath)
-	if err != nil || canon == "" {
-		canon = filepath.Clean(wtPath)
+func (ts *TaskStore) isWorktreeBusyLocked(canon string) (string, bool) {
+	if canon == "" {
+		return "", false
 	}
-	ts.mu.Lock()
-	defer ts.mu.Unlock()
 	for _, rec := range ts.tasks {
 		if rec == nil || isTaskTerminal(rec.State) {
 			continue
@@ -289,11 +337,22 @@ func (ts *TaskStore) IsWorktreeBusy(wtPath string) (string, bool) {
 		if cerr != nil || candCanon == "" {
 			candCanon = filepath.Clean(candidate)
 		}
-		if candCanon == canon {
+		if pathWithinDir(candCanon, canon) && pathWithinDir(canon, candCanon) {
 			return rec.TaskID, true
 		}
 	}
 	return "", false
+}
+
+// IsWorktreeBusy reports whether any non-terminal external task occupies wtPath.
+func (ts *TaskStore) IsWorktreeBusy(wtPath string) (string, bool) {
+	canon, err := canonicalDir(wtPath)
+	if err != nil || canon == "" {
+		canon = filepath.Clean(wtPath)
+	}
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return ts.isWorktreeBusyLocked(canon)
 }
 
 // isWorktreeBusyByNormalSession checks whether any live non-task conversation
@@ -327,7 +386,7 @@ func (h *Host) isWorktreeBusyByNormalSession(wtPath string) (string, bool) {
 		if merr != nil || mc == "" {
 			mc = filepath.Clean(m.Cwd)
 		}
-		if mc == canon {
+		if pathWithinDir(mc, canon) && pathWithinDir(canon, mc) {
 			return m.ID, true
 		}
 	}
@@ -417,9 +476,81 @@ func (ts *TaskStore) submitNew(
 		return TaskSnapshot{}, fmt.Errorf("未知的 agent：%s", req.AgentID)
 	}
 
-	// Check quotas (rate limit + active concurrency) under lock.
+	// Pre-resolve source task & target path before taking the atomic reservation lock.
+	var srcTask *agentTaskRecord
+	if srcID := strings.TrimSpace(req.SourceTaskID); srcID != "" {
+		ts.mu.Lock()
+		r, ok := ts.tasks[srcID]
+		if !ok || r == nil || r.CredentialID != caller.CredentialID {
+			ts.mu.Unlock()
+			return TaskSnapshot{}, errors.New("源任务不存在或不属于当前凭证")
+		}
+		if !isTaskTerminal(r.State) {
+			ts.mu.Unlock()
+			return TaskSnapshot{}, errors.New("只能引用已结束（succeeded / failed / cancelled）的源任务续跑")
+		}
+		cp := *r
+		srcTask = &cp
+		ts.mu.Unlock()
+	}
+
+	reuseSourceWT := srcTask != nil && srcTask.Worktree && srcTask.WorktreePath != ""
+	var (
+		validatedCwd  string
+		reserveDir    string
+		reserveWTPath string
+	)
+
+	if reuseSourceWT {
+		// Continuation reusing source task's persisted worktree metadata (RFC 5.4).
+		if srcTask.WorktreeRepo != "" {
+			if _, err := ts.h.agentAccess.ValidateCwd(srcTask.WorktreeRepo); err != nil {
+				return TaskSnapshot{}, fmt.Errorf("源任务工作区仓库已不在白名单内：%w", err)
+			}
+		}
+		if !isDir(srcTask.WorktreePath) {
+			return TaskSnapshot{}, fmt.Errorf("worktree_missing: 源任务 worktree 目录已不存在（%s）", srcTask.WorktreePath)
+		}
+		reserveDir = srcTask.WorktreePath
+		reserveWTPath = srcTask.WorktreePath
+	} else {
+		rawCwd := strings.TrimSpace(req.Cwd)
+		if rawCwd == "" && srcTask != nil {
+			rawCwd = srcTask.Cwd
+		}
+		var err error
+		validatedCwd, err = ts.h.agentAccess.ValidateCwd(rawCwd)
+		if err != nil {
+			return TaskSnapshot{}, err
+		}
+		if req.Worktree {
+			// Validate the resolved main git repo root against AllowRoots so
+			// worktree: true can NEVER check out files outside AllowRoots.
+			mainRepo, rerr := ts.h.resolveMainGitRepo(ctx, validatedCwd)
+			if rerr != nil {
+				return TaskSnapshot{}, rerr
+			}
+			if _, verr := ts.h.agentAccess.ValidateCwd(mainRepo); verr != nil {
+				return TaskSnapshot{}, fmt.Errorf("worktree 所属主仓库不在白名单范围内，已拒绝：%w", verr)
+			}
+		} else {
+			reserveDir = validatedCwd
+		}
+	}
+
+	// Atomically verify credential, concurrency cap, submit rate limit, and
+	// directory occupancy under ONE lock and immediately register a placeholder
+	// queued record so concurrent Submit calls cannot breach quotas or collide
+	// on the same directory/worktree.
+	taskID := "task_" + newID()
+	ik := idempMapKey(caller.CredentialID, idempKey)
 	nowTime := time.Now()
+
 	ts.mu.Lock()
+	if !ts.h.agentAccess.IsCredentialActive(caller.CredentialID) {
+		ts.mu.Unlock()
+		return TaskSnapshot{}, errors.New("Agent 凭证已失效或外部接入已关闭")
+	}
 	activeCount := 0
 	for _, r := range ts.tasks {
 		if r != nil && r.CredentialID == caller.CredentialID && !isTaskTerminal(r.State) {
@@ -442,28 +573,53 @@ func (ts *TaskStore) submitNew(
 		ts.mu.Unlock()
 		return TaskSnapshot{}, fmt.Errorf("当前凭证每分钟提交频率已达上限（%d/min）", pol.MaxSubmitsPerMinute)
 	}
-	ts.submitTimes[caller.CredentialID] = append(recent, nowTime)
-
-	// Optional continuation from a terminal source task owned by the same credential.
-	var srcTask *agentTaskRecord
-	if srcID := strings.TrimSpace(req.SourceTaskID); srcID != "" {
-		r, ok := ts.tasks[srcID]
-		if !ok || r == nil || r.CredentialID != caller.CredentialID {
-			ts.mu.Unlock()
-			return TaskSnapshot{}, errors.New("源任务不存在或不属于当前凭证")
+	if reserveDir != "" {
+		canonReserve, cerr := canonicalDir(reserveDir)
+		if cerr != nil || canonReserve == "" {
+			canonReserve = filepath.Clean(reserveDir)
 		}
-		if !isTaskTerminal(r.State) {
+		if busyTaskID, busy := ts.isWorktreeBusyLocked(canonReserve); busy {
 			ts.mu.Unlock()
-			return TaskSnapshot{}, errors.New("只能引用已结束（succeeded / failed / cancelled）的源任务续跑")
+			return TaskSnapshot{}, fmt.Errorf("目标目录/worktree 正在被运行中任务（%s）占用", busyTaskID)
 		}
-		cp := *r
-		srcTask = &cp
+		if busyConvID, busy := ts.h.isWorktreeBusyByNormalSession(canonReserve); busy {
+			ts.mu.Unlock()
+			return TaskSnapshot{}, fmt.Errorf("目标目录/worktree 正在被普通会话（%s）占用", busyConvID)
+		}
 	}
+
+	ts.submitTimes[caller.CredentialID] = append(recent, nowTime)
+	placeholder := &agentTaskRecord{
+		TaskID:          taskID,
+		CredentialID:    caller.CredentialID,
+		IdempotencyKey:  idempKey,
+		State:           taskStateQueued,
+		AgentID:         req.AgentID,
+		Cwd:             reserveDir,
+		WorktreePath:    reserveWTPath,
+		SourceTaskID:    strings.TrimSpace(req.SourceTaskID),
+		Prompt:          prompt,
+		CreatedAt:       now(),
+		ChangedFiles:    []string{},
+		PendingRequests: []TaskPendingPermission{},
+		Revision:        1,
+	}
+	ts.tasks[taskID] = placeholder
+	ts.byIdemp[ik] = taskID
+	beforeHook := ts.beforeFinalizeHook
 	ts.mu.Unlock()
+
+	rollbackPlaceholder := func() {
+		ts.mu.Lock()
+		delete(ts.tasks, taskID)
+		if ts.byIdemp[ik] == taskID {
+			delete(ts.byIdemp, ik)
+		}
+		ts.mu.Unlock()
+	}
 
 	var (
 		convMeta       Meta
-		taskID         = "task_" + newID()
 		worktreePath   string
 		worktreeRepo   string
 		worktreeBranch string
@@ -471,6 +627,7 @@ func (ts *TaskStore) submitNew(
 		useWorktree    bool
 		finalCwd       string
 		contSummary    string
+		createdFreshWT bool
 	)
 
 	if srcTask != nil {
@@ -478,23 +635,7 @@ func (ts *TaskStore) submitNew(
 		contSummary = buildTaskContinuationContext(events)
 	}
 
-	if srcTask != nil && srcTask.Worktree && srcTask.WorktreePath != "" {
-		// Continuation reusing source task's persisted worktree metadata (RFC 5.4):
-		// NEVER read Meta.Cwd, NEVER call attachWorktree, NEVER fall back when missing.
-		if srcTask.WorktreeRepo != "" {
-			if _, err := ts.h.agentAccess.ValidateCwd(srcTask.WorktreeRepo); err != nil {
-				return TaskSnapshot{}, fmt.Errorf("源任务工作区仓库已不在白名单内：%w", err)
-			}
-		}
-		if !isDir(srcTask.WorktreePath) {
-			return TaskSnapshot{}, fmt.Errorf("worktree_missing: 源任务 worktree 目录已不存在（%s）", srcTask.WorktreePath)
-		}
-		if busyTaskID, busy := ts.IsWorktreeBusy(srcTask.WorktreePath); busy {
-			return TaskSnapshot{}, fmt.Errorf("worktree 正在被运行中任务（%s）占用", busyTaskID)
-		}
-		if busyConvID, busy := ts.h.isWorktreeBusyByNormalSession(srcTask.WorktreePath); busy {
-			return TaskSnapshot{}, fmt.Errorf("worktree 正在被普通会话（%s）占用", busyConvID)
-		}
+	if reuseSourceWT {
 		useWorktree = true
 		worktreePath = srcTask.WorktreePath
 		worktreeRepo = srcTask.WorktreeRepo
@@ -511,91 +652,86 @@ func (ts *TaskStore) submitNew(
 			mm.WorktreeBase = worktreeBase
 		})
 		if err != nil {
+			rollbackPlaceholder()
 			return TaskSnapshot{}, err
 		}
 		convMeta = m
-	} else {
-		rawCwd := strings.TrimSpace(req.Cwd)
-		if rawCwd == "" && srcTask != nil {
-			rawCwd = srcTask.Cwd
-		}
-		validatedCwd, err := ts.h.agentAccess.ValidateCwd(rawCwd)
+	} else if req.Worktree {
+		m, err := ts.h.createWithWorktreeOpts(ctx, req.AgentID, validatedCwd, "", "", false, false, func(mm *Meta) {
+			mm.TaskID = taskID
+			mm.TaskCredentialID = caller.CredentialID
+		})
 		if err != nil {
+			rollbackPlaceholder()
 			return TaskSnapshot{}, err
 		}
-		if req.Worktree {
-			m, err := ts.h.createWithWorktreeOpts(ctx, req.AgentID, validatedCwd, "", "", false, false, func(mm *Meta) {
-				mm.TaskID = taskID
-				mm.TaskCredentialID = caller.CredentialID
-			})
-			if err != nil {
-				return TaskSnapshot{}, err
-			}
-			convMeta = m
-			useWorktree = true
-			worktreePath = m.Cwd
-			worktreeRepo = m.WorktreeRepo
-			worktreeBranch = m.WorktreeBranch
-			worktreeBase = m.WorktreeBase
-			finalCwd = m.Cwd
-		} else {
-			if busyTaskID, busy := ts.IsWorktreeBusy(validatedCwd); busy {
-				return TaskSnapshot{}, fmt.Errorf("目标目录正在被运行中任务（%s）占用", busyTaskID)
-			}
-			if busyConvID, busy := ts.h.isWorktreeBusyByNormalSession(validatedCwd); busy {
-				return TaskSnapshot{}, fmt.Errorf("目标目录正在被普通会话（%s）占用", busyConvID)
-			}
-			m, err := ts.h.createOpts(req.AgentID, validatedCwd, false, func(mm *Meta) {
-				mm.TaskID = taskID
-				mm.TaskCredentialID = caller.CredentialID
-			})
-			if err != nil {
-				return TaskSnapshot{}, err
-			}
-			convMeta = m
-			finalCwd = validatedCwd
+		convMeta = m
+		useWorktree = true
+		createdFreshWT = true
+		worktreePath = m.Cwd
+		worktreeRepo = m.WorktreeRepo
+		worktreeBranch = m.WorktreeBranch
+		worktreeBase = m.WorktreeBase
+		finalCwd = m.Cwd
+	} else {
+		m, err := ts.h.createOpts(req.AgentID, validatedCwd, false, func(mm *Meta) {
+			mm.TaskID = taskID
+			mm.TaskCredentialID = caller.CredentialID
+		})
+		if err != nil {
+			rollbackPlaceholder()
+			return TaskSnapshot{}, err
 		}
+		convMeta = m
+		finalCwd = validatedCwd
+	}
+
+	if beforeHook != nil {
+		beforeHook(taskID)
 	}
 
 	changedNote := "非 worktree 模式不提供变更文件列表"
 	if useWorktree {
-		if srcTask != nil && srcTask.Worktree {
+		if reuseSourceWT {
 			changedNote = "基于 worktree 的累计改动（含已提交与未提交，续跑包含源任务改动）"
 		} else {
 			changedNote = "基于 worktree 的改动（含已提交与未提交）"
 		}
 	}
 
-	rec := &agentTaskRecord{
-		TaskID:           taskID,
-		CredentialID:     caller.CredentialID,
-		IdempotencyKey:   idempKey,
-		State:            taskStateQueued,
-		ConversationID:   convMeta.ID,
-		AgentID:          req.AgentID,
-		Cwd:              finalCwd,
-		Worktree:         useWorktree,
-		WorktreePath:     worktreePath,
-		WorktreeRepo:     worktreeRepo,
-		WorktreeBranch:   worktreeBranch,
-		WorktreeBase:     worktreeBase,
-		SourceTaskID:     strings.TrimSpace(req.SourceTaskID),
-		Prompt:           prompt,
-		CreatedAt:        now(),
-		ChangedFiles:     []string{},
-		ChangedFilesNote: changedNote,
-		PendingRequests:  []TaskPendingPermission{},
-		Revision:         1,
+	// Re-check credential active AND placeholder not cancelled under lock before
+	// finalizing registration (closes the submit-during-revocation race window).
+	ts.mu.Lock()
+	rec := ts.tasks[taskID]
+	aborted := rec == nil || isTaskTerminal(rec.State) || !ts.h.agentAccess.IsCredentialActive(caller.CredentialID)
+	if aborted {
+		delete(ts.tasks, taskID)
+		if ts.byIdemp[ik] == taskID {
+			delete(ts.byIdemp, ik)
+		}
+		ts.mu.Unlock()
+		ts.h.remove(convMeta.ID)
+		if createdFreshWT && worktreeRepo != "" && worktreePath != "" {
+			_, _ = ts.h.runGit(context.Background(), worktreeRepo, "worktree", "remove", "--force", worktreePath)
+		}
+		return TaskSnapshot{}, errors.New("提交过程中凭证已被吊销或外部接入已关闭，已中止任务")
 	}
 
-	ts.mu.Lock()
-	ts.tasks[taskID] = rec
+	rec.ConversationID = convMeta.ID
+	rec.Cwd = finalCwd
+	rec.Worktree = useWorktree
+	rec.WorktreePath = worktreePath
+	rec.WorktreeRepo = worktreeRepo
+	rec.WorktreeBranch = worktreeBranch
+	rec.WorktreeBase = worktreeBase
+	rec.ChangedFilesNote = changedNote
 	ts.byConv[convMeta.ID] = taskID
-	ts.byIdemp[idempMapKey(caller.CredentialID, idempKey)] = taskID
-	ts.saveLocked()
+	diskList := ts.pruneAndCollectLocked()
 	snap := snapshotOf(rec)
 	hook := ts.startTaskHook
 	ts.mu.Unlock()
+
+	ts.writeDiskSnapshot(diskList)
 
 	if hook != nil {
 		hook(taskID, convMeta.ID, prompt, contSummary)
@@ -607,37 +743,42 @@ func (ts *TaskStore) submitNew(
 
 // --------------------------------------------------------------- Execution & Mode Guard
 
-var nonInteractiveModeKeywords = []string{
-	"bypass", "dontask", "dont_ask", "dont-ask",
-	"full-auto", "full_auto", "fullauto",
-	"danger", "yolo", "auto-approve", "auto_approve", "autoapprove",
-	"allow-all", "allow_all", "allowall", "never", "unrestricted", "skip",
+// exactInteractivePermissionModes enumerates the ONLY exact mode / permission
+// config values recognized as requiring per-action user/gateway approval under
+// passthrough mode. Substring matching is intentionally avoided so values like
+// "agent-full-access", "full-access", "acceptEdits", or unknown modes are
+// unconditionally rejected both at startup and on runtime mode_update.
+var exactInteractivePermissionModes = map[string]bool{
+	"default":     true,
+	"ask":         true,
+	"supervised":  true,
+	"standard":    true,
+	"manual":      true,
+	"normal":      true,
+	"safe":        true,
+	"confirm":     true,
+	"prompt":      true,
+	"interactive": true,
+	"on-request":  true,
+	"on_request":  true,
+	"on-failure":  true,
+	"on_failure":  true,
+	"untrusted":   true,
+	"suggest":     true,
+	"read-only":   true,
+	"read_only":   true,
+	"readonly":    true,
+	"code":        true,
+	"architect":   true,
+	"chat":        true,
 }
 
-var recognizedInteractiveModeKeywords = []string{
-	"default", "ask", "plan", "acceptedits", "accept_edits", "accept-edits",
-	"normal", "on-request", "on_request", "on-failure", "on_failure",
-	"suggest", "untrusted", "read-only", "read_only", "readonly",
-	"workspace-write", "workspace_write", "safe", "confirm", "prompt",
-	"interactive", "standard", "code", "architect", "chat", "agent",
-}
-
-func classifyPermissionModeName(raw string) string {
+func isRecognizedInteractiveModeID(raw string) bool {
 	low := strings.ToLower(strings.TrimSpace(raw))
 	if low == "" {
-		return "empty"
+		return true
 	}
-	for _, kw := range nonInteractiveModeKeywords {
-		if strings.Contains(low, kw) {
-			return "non_interactive"
-		}
-	}
-	for _, kw := range recognizedInteractiveModeKeywords {
-		if low == kw || strings.Contains(low, kw) {
-			return "interactive"
-		}
-	}
-	return "unknown"
+	return exactInteractivePermissionModes[low]
 }
 
 func isPermissionConfigOption(opt map[string]any) bool {
@@ -658,17 +799,12 @@ func isPermissionConfigOption(opt map[string]any) bool {
 	return false
 }
 
-// inspectInteractiveMode checks live Modes & permission ConfigOptions for
-// passthrough compliance. If strictInitial is true, unrecognized non-empty mode
-// names are also rejected (per RFC 0003 PR 2 #4).
-func inspectInteractiveMode(modes *Modes, configOpts []any, strictInitial bool) (ok bool, reason string) {
+// inspectInteractiveMode strictly enforces exactInteractivePermissionModes on
+// both initial open() snapshots and runtime mode_update / config_update events.
+func inspectInteractiveMode(modes *Modes, configOpts []any) (ok bool, reason string) {
 	if modes != nil && strings.TrimSpace(modes.CurrentModeID) != "" {
-		cls := classifyPermissionModeName(modes.CurrentModeID)
-		if cls == "non_interactive" {
-			return false, fmt.Sprintf("检测到免审批模式 %q", modes.CurrentModeID)
-		}
-		if strictInitial && cls == "unknown" {
-			return false, fmt.Sprintf("无法识别初始模式 %q 是否需要权限审批", modes.CurrentModeID)
+		if !isRecognizedInteractiveModeID(modes.CurrentModeID) {
+			return false, fmt.Sprintf("模式 %q 为免审批或未识别为需审批模式", modes.CurrentModeID)
 		}
 	}
 	for _, raw := range configOpts {
@@ -680,24 +816,21 @@ func inspectInteractiveMode(modes *Modes, configOpts []any, strictInitial bool) 
 		if !okStr || strings.TrimSpace(val) == "" {
 			continue
 		}
-		cls := classifyPermissionModeName(val)
-		if cls == "non_interactive" {
+		if !isRecognizedInteractiveModeID(val) {
 			id, _ := opt["id"].(string)
-			return false, fmt.Sprintf("检测到配置项 %q 为免审批值 %q", id, val)
-		}
-		if strictInitial && cls == "unknown" {
-			id, _ := opt["id"].(string)
-			return false, fmt.Sprintf("无法识别配置项 %q 的初始值 %q 是否需要权限审批", id, val)
+			return false, fmt.Sprintf("配置项 %q 的值 %q 为免审批或未识别为需审批模式", id, val)
 		}
 	}
 	return true, ""
 }
 
+// findInteractiveFallbackMode chooses a recognized interactive coding mode
+// (never "plan", which would silently prevent code edits).
 func findInteractiveFallbackMode(modes *Modes) (string, bool) {
 	if modes == nil {
 		return "", false
 	}
-	preferred := []string{"default", "ask", "on-request", "normal", "safe", "interactive", "plan"}
+	preferred := []string{"default", "ask", "supervised", "on-request", "standard", "manual", "normal", "safe", "interactive"}
 	for _, want := range preferred {
 		for _, m := range modes.AvailableModes {
 			if strings.EqualFold(strings.TrimSpace(m.ID), want) {
@@ -706,7 +839,8 @@ func findInteractiveFallbackMode(modes *Modes) (string, bool) {
 		}
 	}
 	for _, m := range modes.AvailableModes {
-		if classifyPermissionModeName(m.ID) == "interactive" {
+		low := strings.ToLower(strings.TrimSpace(m.ID))
+		if low != "" && low != "read-only" && low != "readonly" && low != "read_only" && exactInteractivePermissionModes[low] {
 			return m.ID, true
 		}
 	}
@@ -718,15 +852,14 @@ func (ts *TaskStore) ensureInitialModeForPassthrough(ctx context.Context, convID
 		return nil
 	}
 	st := ts.h.liveState(convID)
-	ok, reason := inspectInteractiveMode(st.Modes, st.ConfigOptions, true)
+	ok, reason := inspectInteractiveMode(st.Modes, st.ConfigOptions)
 	if ok {
 		return nil
 	}
-	// Attempt switching to a recognized interactive mode before failing.
 	if fallbackMode, hasFallback := findInteractiveFallbackMode(st.Modes); hasFallback {
 		if err := ts.h.callLive(ctx, convID, "setMode", map[string]any{"modeId": fallbackMode}); err == nil {
 			after := ts.h.liveState(convID)
-			if okAfter, _ := inspectInteractiveMode(after.Modes, after.ConfigOptions, true); okAfter {
+			if okAfter, _ := inspectInteractiveMode(after.Modes, after.ConfigOptions); okAfter {
 				return nil
 			}
 		}
@@ -750,18 +883,25 @@ func (ts *TaskStore) runTask(taskID, convID, prompt, contSummary string) {
 		return
 	}
 
-	// 3) Atomically check non-terminal and transition queued -> running under the SAME lock (RFC 5.3).
+	// 3) Atomically re-verify credential active, check non-terminal, and transition
+	// queued -> running under the SAME lock (RFC 5.3).
 	ts.mu.Lock()
 	rec, ok := ts.tasks[taskID]
 	if !ok || rec == nil || isTaskTerminal(rec.State) {
 		ts.mu.Unlock()
 		return
 	}
+	if ts.h.agentAccess == nil || !ts.h.agentAccess.IsCredentialActive(rec.CredentialID) {
+		ts.mu.Unlock()
+		_, _ = ts.cancelByTaskID(ctx, taskID, "Agent 凭证已失效或外部接入已关闭")
+		return
+	}
 	rec.State = taskStateRunning
 	rec.Revision++
-	ts.saveLocked()
+	diskList := ts.pruneAndCollectLocked()
 	ts.notifyWaitersLocked(taskID)
 	ts.mu.Unlock()
+	ts.writeDiskSnapshot(diskList)
 
 	// 4) Send prompt through internal host entry with optional continuation summary.
 	blocks := []Block{{"type": "text", "text": prompt}}
@@ -781,11 +921,18 @@ func (ts *TaskStore) runTask(taskID, convID, prompt, contSummary string) {
 	terminated := ok && rec != nil && isTaskTerminal(rec.State)
 	ts.mu.Unlock()
 	if terminated {
-		if sc := ts.h.aliveSidecar(); sc != nil {
-			cancelCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			_ = sc.call(cancelCtx, "cancel", map[string]any{"key": convID}, nil)
-			cancel()
-		}
+		ts.sendSidecarCancel(convID)
+	}
+}
+
+func (ts *TaskStore) sendSidecarCancel(convID string) {
+	if convID == "" || ts.h == nil {
+		return
+	}
+	if sc := ts.h.aliveSidecar(); sc != nil {
+		cancelCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = sc.call(cancelCtx, "cancel", map[string]any{"key": convID}, nil)
+		cancel()
 	}
 }
 
@@ -817,7 +964,13 @@ func (ts *TaskStore) Wait(ctx context.Context, caller AgentCaller, taskID string
 		ts.mu.Unlock()
 		return TaskSnapshot{}, errors.New("任务不存在或不属于当前凭证")
 	}
-	if isTaskTerminal(rec.State) || (afterRevision > 0 && rec.Revision > afterRevision) || rec.State == taskStateWaitingPermission {
+	// When afterRevision > 0, return immediately ONLY if terminal or revision advanced
+	// (preventing busy loops when waiting in waiting_permission for desktop approval).
+	// When afterRevision == 0, return immediately on terminal OR waiting_permission.
+	immediate := isTaskTerminal(rec.State) ||
+		(afterRevision > 0 && rec.Revision > afterRevision) ||
+		(afterRevision == 0 && rec.State == taskStateWaitingPermission)
+	if immediate {
 		snap := snapshotOf(rec)
 		ts.mu.Unlock()
 		return snap, nil
@@ -906,7 +1059,10 @@ func (ts *TaskStore) Cancel(ctx context.Context, caller AgentCaller, taskID stri
 }
 
 // cancelByTaskID is shared by external AgentGateway.Cancel, desktop owner
-// API.Cancel, credential revocation, and disabling Agent Access.
+// API.Cancel, credential revocation/expiry, and disabling Agent Access.
+// Even if the task is already terminal, if the underlying conversation is still
+// running in sidecar, another cancel RPC is forwarded so the owner can always
+// stop a runaway agent.
 func (ts *TaskStore) cancelByTaskID(ctx context.Context, taskID, reason string) (TaskSnapshot, error) {
 	ts.mu.Lock()
 	rec, ok := ts.tasks[taskID]
@@ -914,31 +1070,30 @@ func (ts *TaskStore) cancelByTaskID(ctx context.Context, taskID, reason string) 
 		ts.mu.Unlock()
 		return TaskSnapshot{}, errors.New("任务不存在")
 	}
+	convID := rec.ConversationID
 	if isTaskTerminal(rec.State) {
 		snap := snapshotOf(rec)
 		ts.mu.Unlock()
+		if convID != "" && ts.h != nil && ts.h.liveState(convID).Status == "running" {
+			ts.sendSidecarCancel(convID)
+		}
 		return snap, nil
 	}
-	convID := rec.ConversationID
 	rec.State = taskStateCancelled
+	rec.StopReason = "cancelled"
 	rec.EndedAt = now()
 	rec.PendingRequests = []TaskPendingPermission{}
 	if strings.TrimSpace(reason) != "" {
 		rec.Error = reason
 	}
 	rec.Revision++
-	ts.saveLocked()
+	diskList := ts.pruneAndCollectLocked()
 	ts.notifyWaitersLocked(taskID)
 	snap := snapshotOf(rec)
 	ts.mu.Unlock()
 
-	if convID != "" && ts.h != nil {
-		if sc := ts.h.aliveSidecar(); sc != nil {
-			cancelCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			_ = sc.call(cancelCtx, "cancel", map[string]any{"key": convID}, nil)
-			cancel()
-		}
-	}
+	ts.writeDiskSnapshot(diskList)
+	ts.sendSidecarCancel(convID)
 	return snap, nil
 }
 
@@ -985,17 +1140,12 @@ func (ts *TaskStore) failTask(taskID, errMsg string) {
 	rec.Error = errMsg
 	rec.PendingRequests = []TaskPendingPermission{}
 	rec.Revision++
-	ts.saveLocked()
+	diskList := ts.pruneAndCollectLocked()
 	ts.notifyWaitersLocked(taskID)
 	ts.mu.Unlock()
 
-	if convID != "" && ts.h != nil {
-		if sc := ts.h.aliveSidecar(); sc != nil {
-			cancelCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			_ = sc.call(cancelCtx, "cancel", map[string]any{"key": convID}, nil)
-			cancel()
-		}
-	}
+	ts.writeDiskSnapshot(diskList)
+	ts.sendSidecarCancel(convID)
 }
 
 // --------------------------------------------------------------- Permission Passthrough (First-Writer-Wins)
@@ -1061,12 +1211,26 @@ func buildTaskPendingPermission(ev Event) (TaskPendingPermission, bool) {
 	return p, true
 }
 
+func extractResolvedPermission(raw any) (optionID string, resolved bool) {
+	switch v := raw.(type) {
+	case bool:
+		return "", v
+	case map[string]any:
+		if len(v) == 0 {
+			return "", false
+		}
+		optID, _ := v["optionId"].(string)
+		return optID, true
+	default:
+		return "", false
+	}
+}
+
 func truncateUTF8(s string, maxBytes int) string {
 	if len(s) <= maxBytes {
 		return s
 	}
 	b := []byte(s[:maxBytes])
-	// Trim incomplete trailing UTF-8 continuation bytes.
 	for len(b) > 0 && (b[len(b)-1]&0xC0) == 0x80 {
 		b = b[:len(b)-1]
 	}
@@ -1074,6 +1238,28 @@ func truncateUTF8(s string, maxBytes int) string {
 		b = b[:len(b)-1]
 	}
 	return string(b)
+}
+
+func truncateUTF8Tail(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	start := len(s) - maxBytes
+	for start < len(s) && (s[start]&0xC0) == 0x80 {
+		start++
+	}
+	return s[start:]
+}
+
+func isPermissionUnknownError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var re *RPCError
+	if errors.As(err, &re) && re.Code == "permission_unknown" {
+		return true
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "permission_unknown")
 }
 
 // RespondPermission handles external AgentGateway.RespondPermission calls.
@@ -1110,7 +1296,6 @@ func (ts *TaskStore) RespondPermission(ctx context.Context, caller AgentCaller, 
 	}
 	ts.mu.Unlock()
 
-	// If already resolved earlier, return idempotent {applied: false, ...}.
 	if targetPerm == nil {
 		if res, already := ts.resolvedPermissionResult(convID, rid); already {
 			return res, nil
@@ -1118,7 +1303,6 @@ func (ts *TaskStore) RespondPermission(ctx context.Context, caller AgentCaller, 
 		return RespondPermissionResult{}, errors.New("权限请求不存在或已处理")
 	}
 
-	// Validate optionId belongs to this request and kind is strictly allow_once / reject_once.
 	var matchedOpt *TaskPermissionOption
 	for i := range targetPerm.Options {
 		if targetPerm.Options[i].OptionID == oid {
@@ -1148,15 +1332,9 @@ func (ts *TaskStore) resolvedPermissionResult(convID, requestID string) (Respond
 	if !ok || ps == nil || !ps.resolved {
 		return RespondPermissionResult{}, false
 	}
-	state := ""
-	if taskID, tok := ts.byConv[convID]; tok {
-		if rec := ts.tasks[taskID]; rec != nil {
-			state = rec.State
-		}
-	}
 	return RespondPermissionResult{
 		Applied:           false,
-		State:             state,
+		State:             ts.taskStateForConvLocked(convID),
 		EffectiveOptionID: ps.effectiveOptionID,
 		ResolvedBy:        ps.resolvedBy,
 	}, true
@@ -1193,7 +1371,6 @@ func (ts *TaskStore) respondPermissionShared(ctx context.Context, convID, reques
 				}
 			}
 		}
-		// Claim the in-flight slot atomically so only ONE caller dispatches to sidecar.
 		ps = &permResolutionState{
 			inFlight: true,
 			done:     make(chan struct{}),
@@ -1214,25 +1391,25 @@ func (ts *TaskStore) respondPermissionShared(ctx context.Context, convID, reques
 
 		ts.mu.Lock()
 		if rpcErr != nil {
-			// If sidecar returned a transient error (NOT permission_unknown),
-			// roll back the reservation so the task does not stay wedged in waiting_permission.
-			if !strings.Contains(strings.ToLower(rpcErr.Error()), "permission_unknown") {
+			if !isPermissionUnknownError(rpcErr) {
 				ps.inFlight = false
 				close(ps.done)
 				delete(ts.permStates, pk)
 				ts.mu.Unlock()
 				return RespondPermissionResult{}, rpcErr
 			}
-			// Already resolved in sidecar (e.g. auto-allowed or cancelled concurrently).
 			ps.inFlight = false
 			ps.resolved = true
 			if ps.resolvedBy == "" {
 				ps.resolvedBy = "auto"
 			}
 			close(ps.done)
-			ts.removePendingLocked(convID, requestID)
+			diskList := ts.removePendingLocked(convID, requestID)
 			state := ts.taskStateForConvLocked(convID)
 			ts.mu.Unlock()
+			if diskList != nil {
+				ts.writeDiskSnapshot(diskList)
+			}
 			return RespondPermissionResult{
 				Applied:           false,
 				State:             state,
@@ -1246,10 +1423,13 @@ func (ts *TaskStore) respondPermissionShared(ctx context.Context, convID, reques
 		ps.effectiveOptionID = optionID
 		ps.resolvedBy = source
 		close(ps.done)
-		ts.removePendingLocked(convID, requestID)
+		diskList := ts.removePendingLocked(convID, requestID)
 		state := ts.taskStateForConvLocked(convID)
 		ts.mu.Unlock()
 
+		if diskList != nil {
+			ts.writeDiskSnapshot(diskList)
+		}
 		return RespondPermissionResult{
 			Applied:           true,
 			State:             state,
@@ -1268,14 +1448,14 @@ func (ts *TaskStore) taskStateForConvLocked(convID string) string {
 	return ""
 }
 
-func (ts *TaskStore) removePendingLocked(convID, requestID string) {
+func (ts *TaskStore) removePendingLocked(convID, requestID string) []agentTaskRecord {
 	taskID, ok := ts.byConv[convID]
 	if !ok {
-		return
+		return nil
 	}
 	rec := ts.tasks[taskID]
 	if rec == nil || isTaskTerminal(rec.State) {
-		return
+		return nil
 	}
 	kept := rec.PendingRequests[:0]
 	for _, p := range rec.PendingRequests {
@@ -1288,8 +1468,8 @@ func (ts *TaskStore) removePendingLocked(convID, requestID string) {
 		rec.State = taskStateRunning
 	}
 	rec.Revision++
-	ts.saveLocked()
 	ts.notifyWaitersLocked(taskID)
+	return ts.pruneAndCollectLocked()
 }
 
 // --------------------------------------------------------------- Host Event Callbacks
@@ -1310,13 +1490,9 @@ func (ts *TaskStore) onAgentEvent(convID string, ev Event) {
 	evType, _ := ev["type"].(string)
 	switch evType {
 	case "permission_request":
-		if resolved, _ := ev["resolved"].(bool); resolved {
+		if optID, isResolved := extractResolvedPermission(ev["resolved"]); isResolved {
 			if rid, _ := ev["requestId"].(string); rid != "" {
 				pk := permMapKey(convID, rid)
-				optID := ""
-				if rm, ok := ev["resolved"].(map[string]any); ok {
-					optID, _ = rm["optionId"].(string)
-				}
 				ts.permStates[pk] = &permResolutionState{
 					resolved:          true,
 					effectiveOptionID: optID,
@@ -1334,19 +1510,24 @@ func (ts *TaskStore) onAgentEvent(convID string, ev Event) {
 					break
 				}
 			}
-			if !exists && len(rec.PendingRequests) < maxTaskPendingRequests {
+			if !exists {
+				// Retain ALL pending requests internally; snapshotOf slices to 10.
 				rec.PendingRequests = append(rec.PendingRequests, perm)
 			}
 			rec.State = taskStateWaitingPermission
 			rec.Revision++
-			ts.saveLocked()
+			diskList := ts.pruneAndCollectLocked()
 			ts.notifyWaitersLocked(taskID)
+			ts.mu.Unlock()
+			ts.writeDiskSnapshot(diskList)
+			return
 		}
 		ts.mu.Unlock()
 		return
 
 	case "permission_resolved":
 		rid, _ := ev["requestId"].(string)
+		var diskList []agentTaskRecord
 		if rid != "" {
 			pk := permMapKey(convID, rid)
 			if ps := ts.permStates[pk]; ps == nil {
@@ -1361,18 +1542,21 @@ func (ts *TaskStore) onAgentEvent(convID string, ev Event) {
 					resolvedBy:        by,
 				}
 			}
-			ts.removePendingLocked(convID, rid)
+			diskList = ts.removePendingLocked(convID, rid)
 		}
 		ts.mu.Unlock()
+		if diskList != nil {
+			ts.writeDiskSnapshot(diskList)
+		}
 		return
 
 	case "mode_update", "config_update":
 		ts.mu.Unlock()
-		// RFC 5.1: under non-auto mode, if the agent switches itself to a
-		// non-interactive permission mode, immediately cancel and fail the task.
+		// RFC 5.1: under non-auto mode, if the agent switches itself to any
+		// non-interactive or unrecognized mode, immediately cancel and fail.
 		if ts.h != nil && ts.h.agentAccess != nil && ts.h.agentAccess.PermissionMode() != agentPermissionAuto {
 			st := ts.h.liveState(convID)
-			if okMode, _ := inspectInteractiveMode(st.Modes, st.ConfigOptions, false); !okMode {
+			if okMode, _ := inspectInteractiveMode(st.Modes, st.ConfigOptions); !okMode {
 				ts.failTask(taskID, "agent switched to non-interactive permission mode")
 			}
 		}
@@ -1421,7 +1605,7 @@ func (ts *TaskStore) onTurnFinished(convID string, turnEnd Event) {
 	stopReason, _ := turnEnd["stopReason"].(string)
 	errMsg, _ := turnEnd["error"].(string)
 
-	nextState := taskStateSucceeded
+	nextState := taskStateFailed
 	switch {
 	case stopReason == "cancelled":
 		nextState = taskStateCancelled
@@ -1430,10 +1614,18 @@ func (ts *TaskStore) onTurnFinished(convID string, turnEnd Event) {
 		if errMsg == "" {
 			errMsg = "Agent 回合异常结束"
 		}
+	case stopReason == "max_tokens":
+		nextState = taskStateFailed
+		errMsg = "Agent 输出达到 max_tokens 上限，任务未完整结束"
 	case stopReason == "refusal":
 		nextState = taskStateFailed
+		errMsg = "Agent 拒绝执行该任务"
+	case stopReason == "end_turn":
+		nextState = taskStateSucceeded
+	default:
+		nextState = taskStateFailed
 		if errMsg == "" {
-			errMsg = "Agent 拒绝执行该任务"
+			errMsg = fmt.Sprintf("Agent 非正常结束（stopReason=%q）", stopReason)
 		}
 	}
 
@@ -1444,6 +1636,7 @@ func (ts *TaskStore) onTurnFinished(convID string, turnEnd Event) {
 		return
 	}
 	rec.State = nextState
+	rec.StopReason = stopReason
 	rec.EndedAt = now()
 	rec.FinalText = finalText
 	rec.FinalTextTruncated = finalTrunc
@@ -1454,9 +1647,11 @@ func (ts *TaskStore) onTurnFinished(convID string, turnEnd Event) {
 		rec.Error = errMsg
 	}
 	rec.Revision++
-	ts.saveLocked()
+	diskList := ts.pruneAndCollectLocked()
 	ts.notifyWaitersLocked(taskID)
 	ts.mu.Unlock()
+
+	ts.writeDiskSnapshot(diskList)
 }
 
 func (ts *TaskStore) onSessionClosed(convID, reason string) {
@@ -1480,22 +1675,34 @@ func (ts *TaskStore) onSessionClosed(convID, reason string) {
 	ts.failTask(taskID, msg)
 }
 
+// extractFinalText collects assistant output AFTER the last tool call (falling
+// back to all assistant text if none followed the last tool call) and preserves
+// the UTF-8 tail when exceeding maxTaskFinalTextBytes so conclusions are kept.
 func (ts *TaskStore) extractFinalText(convID string) (string, bool) {
 	if ts.h == nil || ts.h.store == nil {
 		return "", false
 	}
 	events := ts.h.store.transcript(convID)
-	var b strings.Builder
+	var afterLastTool strings.Builder
+	var allText strings.Builder
 	for _, ev := range events {
-		if t, _ := ev["type"].(string); t == "message_delta" {
+		t, _ := ev["type"].(string)
+		switch t {
+		case "user_message", "tool_call", "tool_call_update":
+			afterLastTool.Reset()
+		case "message_delta":
 			if txt, ok := ev["text"].(string); ok {
-				b.WriteString(txt)
+				afterLastTool.WriteString(txt)
+				allText.WriteString(txt)
 			}
 		}
 	}
-	full := strings.TrimSpace(b.String())
-	if len(full) <= maxTaskFinalTextBytes {
-		return full, false
+	chosen := strings.TrimSpace(afterLastTool.String())
+	if chosen == "" {
+		chosen = strings.TrimSpace(allText.String())
 	}
-	return truncateUTF8(full, maxTaskFinalTextBytes), true
+	if len(chosen) <= maxTaskFinalTextBytes {
+		return chosen, false
+	}
+	return truncateUTF8Tail(chosen, maxTaskFinalTextBytes), true
 }
