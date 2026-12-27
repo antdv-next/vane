@@ -10,6 +10,9 @@ import {
 } from "./remote/hosts";
 import type {
   ActivePairSession,
+  AgentAccessPolicy,
+  AgentAccessStatus,
+  AgentCredentialCreateResult,
   AgentInfo,
   AgentUpdateChannel,
   AgentUpdateOptions,
@@ -334,6 +337,37 @@ export const api = {
   discardTransferArchive: (token: string) => call<void>("DiscardTransferArchive", token),
   discardTransferSource: (token: string) => call<void>("DiscardTransferSource", token),
   discardTransferUpload: (id: string) => call<void>("DiscardTransferUpload", id),
+};
+
+/**
+ * Local desktop-only AgentAdmin bindings (RFC 0003).
+ * Intentionally bypasses `request()` so calls NEVER route to `/api/call/*` or
+ * to a remote host connection: managing Agent credentials & policy is strictly
+ * allowed on the local desktop process when NOT controlling a remote machine.
+ */
+export function isLocalDesktopAgentAdminAvailable(): boolean {
+  return inApp && !isRemoteActive();
+}
+
+async function callLocalAgentAdmin<T>(method: string, ...args: unknown[]): Promise<T> {
+  if (!inApp) {
+    throw new Error("Phase 1 仅支持在本地桌面端管理 Agent 接入策略与凭证");
+  }
+  if (isRemoteActive()) {
+    throw new Error("远程控制模式下不允许管理 Agent 接入，请在目标机器的本地桌面端配置");
+  }
+  return mygoCall<T>(`AgentAdmin.${method}`, ...args);
+}
+
+export const agentAdmin = {
+  status: () => callLocalAgentAdmin<AgentAccessStatus>("Status"),
+  savePolicy: (policy: AgentAccessPolicy, enableRemote = false) =>
+    callLocalAgentAdmin<AgentAccessStatus>("SavePolicy", policy, enableRemote),
+  createCredential: (name: string, ttlHours = 0) =>
+    callLocalAgentAdmin<AgentCredentialCreateResult>("CreateCredential", name, ttlHours),
+  revokeCredential: (credentialId: string) =>
+    callLocalAgentAdmin<AgentAccessStatus>("RevokeCredential", credentialId),
+  revokeAllCredentials: () => callLocalAgentAdmin<AgentAccessStatus>("RevokeAllCredentials"),
 };
 
 /** Subscribes to the host's pushes. `onReconnect` runs when a dropped stream requires full snapshot reload. */

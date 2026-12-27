@@ -30,6 +30,9 @@ const importContextHeader = "以下是用户从其他环境导入本对话时带
 // without losing its transcript. When prior messages exist, PendingHandoff is
 // set so the next sent turn automatically carries over a compact history block.
 func (h *Host) switchAgent(ctx context.Context, id, agentID, modelConfigID, modelValue string) (Meta, error) {
+	if err := h.guardExternalTaskConversation(id, "SwitchAgent"); err != nil {
+		return Meta{}, err
+	}
 	m, ok := h.store.meta(id)
 	if !ok {
 		return Meta{}, errors.New("对话不存在")

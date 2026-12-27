@@ -53,6 +53,8 @@ func (h *Host) forkConversation(id, turnID string) (Meta, error) {
 	child.ImportedCwd = ""
 	child.ForkedFrom = parent.ID
 	child.ForkedFromTurnID = boundaryTurnID
+	child.TaskID = ""
+	child.TaskCredentialID = ""
 	child.CreatedAt = t
 	child.UpdatedAt = t
 	child.Pinned = false

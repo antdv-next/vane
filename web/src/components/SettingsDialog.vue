@@ -10,6 +10,7 @@ import {
   DeleteOutlined,
   EditOutlined,
   InfoCircleOutlined,
+  KeyOutlined,
   PlusOutlined,
   ReloadOutlined,
   SettingOutlined,
@@ -17,7 +18,7 @@ import {
 } from "@antdv-next/icons";
 import { Button, Dropdown, Input, Modal, Select, Skeleton, Slider, Switch, Tag, Tooltip, message } from "antdv-next";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { api, inApp } from "../api";
+import { api, inApp, isLocalDesktopAgentAdminAvailable } from "../api";
 import { LOGO_COLOR_PRESETS, logoColorPresetOf, normalizeLogoColor, type LogoColorValue } from "../logoColor";
 import { creditOf, flattenModels, isFreeCredit, resolveModelLabel } from "../modelOptions";
 import { sendTestNotification } from "../notify";
@@ -35,6 +36,7 @@ import {
   store,
 } from "../store";
 import type { AgentUpdateChannel, AgentUpdateResult, CustomAgent, Settings } from "../types";
+import AgentAccessSettingsPane from "./AgentAccessSettingsPane.vue";
 import ProviderIcon from "./ProviderIcon.vue";
 import RemoteSettingsPane from "./RemoteSettingsPane.vue";
 import TerminalSettingsPane from "./TerminalSettingsPane.vue";
@@ -922,17 +924,33 @@ const navGroups = [
       { key: "terminal", label: "终端", desc: "终端字体、字号、行高、光标样式与默认 Shell", icon: CodeOutlined },
       { key: "notify", label: "通知", desc: "站内汇总、待确认提醒、会话完成通知与提示音", icon: BellOutlined },
       { key: "remote", label: "远程控制", desc: "零服务器端到端加密远程访问、扫码配对与手机审批通知", icon: CloudServerOutlined },
+      { key: "agent-access", label: "Agent 接入", desc: "外部 Agent（MCP / CLI）任务网关策略与桌面凭证管理", icon: KeyOutlined, desktopLocalOnly: true },
       { key: "about", label: "关于", desc: "版本信息与软件更新", icon: InfoCircleOutlined },
     ],
   },
-] as const;
+];
+
+const showAgentAccessTab = computed(() => isLocalDesktopAgentAdminAvailable());
+
+const visibleNavGroups = computed(() =>
+  navGroups.map((g) => ({
+    ...g,
+    items: g.items.filter((item) => !("desktopLocalOnly" in item && item.desktopLocalOnly) || showAgentAccessTab.value),
+  })),
+);
+
+watch(showAgentAccessTab, (visible) => {
+  if (!visible && tab.value === "agent-access") {
+    tab.value = "remote";
+  }
+});
 
 const activeNav = computed(() => {
-  for (const g of navGroups) {
+  for (const g of visibleNavGroups.value) {
     const hit = g.items.find((i) => i.key === tab.value);
     if (hit) return hit;
   }
-  return navGroups[0].items[0];
+  return visibleNavGroups.value[0].items[0];
 });
 </script>
 
@@ -964,7 +982,7 @@ const activeNav = computed(() => {
         </div>
 
         <nav class="flex-1 min-h-0 overflow-x-auto md:overflow-x-visible md:overflow-y-auto flex flex-row md:flex-col gap-1.5 md:gap-3.5 pb-0.5 md:pb-0" aria-label="设置分类">
-          <div v-for="group in navGroups" :key="group.label" class="flex flex-row md:flex-col gap-1 md:gap-0.5 flex-none">
+          <div v-for="group in visibleNavGroups" :key="group.label" class="flex flex-row md:flex-col gap-1 md:gap-0.5 flex-none">
             <div class="hidden md:block px-2 pb-1 text-[10.5px] fw-560 text-ink-3 uppercase tracking-[0.04em]">
               {{ group.label }}
             </div>
@@ -1991,6 +2009,7 @@ const activeNav = computed(() => {
 
           <TerminalSettingsPane v-else-if="tab === 'terminal' && local" :local="local" />
           <RemoteSettingsPane v-else-if="tab === 'remote' && local" :local="local" />
+          <AgentAccessSettingsPane v-else-if="tab === 'agent-access' && showAgentAccessTab" />
           <TransferPane v-else-if="tab === 'transfer'" />
           <div v-else-if="!local" class="flex flex-col gap-4 py-1">
             <Skeleton active :title="{ width: '32%' }" :paragraph="{ rows: 3, width: ['90%', '76%', '62%'] }" />
@@ -1998,7 +2017,7 @@ const activeNav = computed(() => {
           </div>
         </div>
 
-        <footer v-if="tab !== 'transfer'" class="flex-none px-5 py-3 border-0 border-t border-solid border-line flex items-center justify-end gap-2 bg-modal">
+        <footer v-if="tab !== 'transfer' && tab !== 'agent-access'" class="flex-none px-5 py-3 border-0 border-t border-solid border-line flex items-center justify-end gap-2 bg-modal">
           <Button size="small" @click="emit('update:open', false)">取消</Button>
           <Button size="small" type="primary" :loading="saving" @click="save">保存</Button>
         </footer>

@@ -39,6 +39,12 @@ const (
 	remoteApproveTimeout    = 2 * time.Minute
 	remoteMaxBlobBytes      = 16 << 20 // 16 MiB
 	remoteBlobChunkBytes    = 192 * 1024
+
+	// External Agent gateway handshake bounds (independent from human remote pool).
+	defaultAgentMaxUnauthConns = 32
+	agentAuthTimeout           = 10 * time.Second
+	agentAuthFailWindow        = time.Minute
+	agentAuthMaxFailures       = 20
 )
 
 // remoteSessionReadTimeout closes half-open WebSockets that stop sending
@@ -74,14 +80,16 @@ type pairFailure struct {
 }
 
 type remoteSession struct {
-	id         string
-	pubKey     string
-	ws         *websocket.Conn
-	cipher     *e2eeCipher
-	outCh      chan []byte
-	done       chan struct{}
-	closeOnce  sync.Once
-	cancelFunc context.CancelFunc
+	id           string
+	pubKey       string
+	credentialID string // non-empty ONLY for authenticated external agent sessions
+	isAgent      bool
+	ws           *websocket.Conn
+	cipher       *e2eeCipher
+	outCh        chan []byte
+	done         chan struct{}
+	closeOnce    sync.Once
+	cancelFunc   context.CancelFunc
 }
 
 func (s *remoteSession) close() {
@@ -142,30 +150,39 @@ type RemoteManager struct {
 	pairFailures   map[string]*pairFailure // keyed by client fingerprint
 	sessions       map[string]*remoteSession
 	activeSessions atomic.Int32
-	calls          map[string]method
-	tunnelStatus   string // off | starting | running | error
-	tunnelURL      string
-	tunnelErr      string
-	tunnelCmd      *exec.Cmd
-	tunnelCancel   context.CancelFunc
-	relayStatus    string // off | connecting | connected | error
-	relayErr       string
-	relayCancel    context.CancelFunc
-	relayConfig    string
-	relayGen       uint64
-	closed         bool
+	// agentSessions holds authenticated external Agent connections completely
+	// isolated from human remote sessions (never receives Push, never enters
+	// handleRemoteRPC or blob_req).
+	agentSessions       map[string]*remoteSession
+	unauthAgentConns    atomic.Int32
+	maxUnauthAgentConns int32
+	agentAuthFailTimes  []time.Time
+	calls               map[string]method
+	tunnelStatus        string // off | starting | running | error
+	tunnelURL           string
+	tunnelErr           string
+	tunnelCmd           *exec.Cmd
+	tunnelCancel        context.CancelFunc
+	relayStatus         string // off | connecting | connected | error
+	relayErr            string
+	relayCancel         context.CancelFunc
+	relayConfig         string
+	relayGen            uint64
+	closed              bool
 }
 
 func newRemoteManager(h *Host) *RemoteManager {
 	rm := &RemoteManager{
-		h:            h,
-		statePath:    filepath.Join(h.opts.DataDir, "remote.json"),
-		authorized:   map[string]*AuthorizedClient{},
-		pendingPairs: map[string]*pendingPairEntry{},
-		pairFailures: map[string]*pairFailure{},
-		sessions:     map[string]*remoteSession{},
-		tunnelStatus: "off",
-		relayStatus:  "off",
+		h:                   h,
+		statePath:           filepath.Join(h.opts.DataDir, "remote.json"),
+		authorized:          map[string]*AuthorizedClient{},
+		pendingPairs:        map[string]*pendingPairEntry{},
+		pairFailures:        map[string]*pairFailure{},
+		sessions:            map[string]*remoteSession{},
+		agentSessions:       map[string]*remoteSession{},
+		maxUnauthAgentConns: defaultAgentMaxUnauthConns,
+		tunnelStatus:        "off",
+		relayStatus:         "off",
 	}
 	rm.loadOrInitState()
 	rm.calls = methodTable(NewAPI(h))
@@ -343,12 +360,54 @@ func (rm *RemoteManager) Close() {
 
 func (rm *RemoteManager) disconnectAll() {
 	rm.mu.Lock()
-	list := make([]*remoteSession, 0, len(rm.sessions))
+	list := make([]*remoteSession, 0, len(rm.sessions)+len(rm.agentSessions))
 	for _, s := range rm.sessions {
 		list = append(list, s)
 	}
+	for _, s := range rm.agentSessions {
+		list = append(list, s)
+	}
 	rm.sessions = map[string]*remoteSession{}
+	rm.agentSessions = map[string]*remoteSession{}
 	rm.activeSessions.Store(0)
+	rm.mu.Unlock()
+	for _, s := range list {
+		s.close()
+	}
+}
+
+// AgentSessionCount returns the number of currently authenticated external Agent sessions.
+func (rm *RemoteManager) AgentSessionCount() int {
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	return len(rm.agentSessions)
+}
+
+// DisconnectAllAgentSessions immediately closes every active external Agent session.
+func (rm *RemoteManager) DisconnectAllAgentSessions() {
+	rm.mu.Lock()
+	list := make([]*remoteSession, 0, len(rm.agentSessions))
+	for _, s := range rm.agentSessions {
+		list = append(list, s)
+	}
+	rm.agentSessions = map[string]*remoteSession{}
+	rm.mu.Unlock()
+	for _, s := range list {
+		s.close()
+	}
+}
+
+// DisconnectAgentCredential immediately closes every active external Agent
+// session bound to credentialID.
+func (rm *RemoteManager) DisconnectAgentCredential(credentialID string) {
+	rm.mu.Lock()
+	var list []*remoteSession
+	for id, s := range rm.agentSessions {
+		if s.credentialID == credentialID {
+			list = append(list, s)
+			delete(rm.agentSessions, id)
+		}
+	}
 	rm.mu.Unlock()
 	for _, s := range list {
 		s.close()
@@ -837,6 +896,7 @@ func (rm *RemoteManager) RevokeClient(pubKey string) error {
 type remoteClientHello struct {
 	Type            string `json:"type"`
 	Protocol        string `json:"protocol"`
+	ClientKind      string `json:"clientKind,omitempty"` // "" (human) | "agent" (plaintext branch selector only)
 	ClientPubKey    string `json:"clientPubKey"`
 	ClientEphemeral string `json:"clientEphemeral"`
 	ClientNonce     string `json:"clientNonce"`
@@ -867,20 +927,23 @@ type remoteHandshakeNotice struct {
 }
 
 type remoteWireMsg struct {
-	Kind     string            `json:"kind"` // rpc_req | rpc_res | push | blob_req | blob_chunk | blob_err | ping | pong
-	ID       string            `json:"id,omitempty"`
-	Method   string            `json:"method,omitempty"`
-	Args     []json.RawMessage `json:"args,omitempty"`
-	Result   any               `json:"result,omitempty"`
-	Error    string            `json:"error,omitempty"`
-	Push     *Push             `json:"push,omitempty"`
-	Cwd      string            `json:"cwd,omitempty"`
-	Path     string            `json:"path,omitempty"`
-	MimeType string            `json:"mimeType,omitempty"`
-	Size     int64             `json:"size,omitempty"`
-	Seq      int               `json:"seq,omitempty"`
-	EOF      bool              `json:"eof,omitempty"`
-	Data     string            `json:"data,omitempty"` // base64 chunk
+	Kind         string            `json:"kind"` // rpc_req | rpc_res | push | blob_req | blob_chunk | blob_err | ping | pong | agent_auth | agent_auth_res
+	ID           string            `json:"id,omitempty"`
+	Method       string            `json:"method,omitempty"`
+	Args         []json.RawMessage `json:"args,omitempty"`
+	Result       any               `json:"result,omitempty"`
+	Error        string            `json:"error,omitempty"`
+	Push         *Push             `json:"push,omitempty"`
+	Cwd          string            `json:"cwd,omitempty"`
+	Path         string            `json:"path,omitempty"`
+	MimeType     string            `json:"mimeType,omitempty"`
+	Size         int64             `json:"size,omitempty"`
+	Seq          int               `json:"seq,omitempty"`
+	EOF          bool              `json:"eof,omitempty"`
+	Data         string            `json:"data,omitempty"` // base64 chunk
+	Token        string            `json:"token,omitempty"`
+	OK           bool              `json:"ok,omitempty"`
+	CredentialID string            `json:"credentialId,omitempty"`
 }
 
 // remoteBlockedMethods cannot be invoked by remote clients for safety and UX clarity.
@@ -946,6 +1009,15 @@ func (rm *RemoteManager) handleRemoteConn(ws *websocket.Conn, remoteAddr string)
 	clientName := strings.TrimSpace(hello.ClientName)
 	if clientName == "" {
 		clientName = "远程浏览器"
+	}
+
+	if hello.ClientKind == "agent" {
+		rm.handleAgentConn(ws, clientPubRaw, clientEphRaw, clientNonce)
+		return
+	}
+	if hello.ClientKind != "" {
+		_ = sendWSJSON(ws, remoteHandshakeNotice{Type: "error", Code: "bad_hello", Message: "不支持的客户端类型"})
+		return
 	}
 
 	// 2. Authorization check or pairing approval wait.

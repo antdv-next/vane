@@ -13,6 +13,61 @@ export interface ActivePairSession {
   shareUrl?: string;
 }
 
+/**
+ * AgentAccessPolicy configures the desktop-managed external Agent gateway.
+ * Stored separately in agent_access.json (never inside Settings).
+ */
+export interface AgentAccessPolicy {
+  enabled: boolean;
+  allowRoots: string[];
+  allowedAgentIds: string[];
+  /** "passthrough" (default) | "auto" */
+  permissionMode: string;
+  maxConcurrentTasks: number;
+  maxSubmitsPerMinute: number;
+}
+
+/** AgentAccessStatus summarizes the desktop Agent Access configuration and live state. */
+export interface AgentAccessStatus {
+  policy: AgentAccessPolicy;
+  credentials: AgentCredentialView[];
+  remoteEnabled: boolean;
+  remoteRunning: boolean;
+  hostPubKey: string;
+  deviceId: string;
+  endpoints: RemoteEndpoint[];
+  activeConnections: number;
+  desktopOnly: boolean;
+  tamperWarning?: string;
+}
+
+/**
+ * AgentCredentialCreateResult returns the newly minted plaintext token ONCE
+ * together with the host identity & endpoints for MCP/CLI configuration.
+ */
+export interface AgentCredentialCreateResult {
+  credential: AgentCredentialView;
+  token: string;
+  hostPubKey: string;
+  deviceId: string;
+  endpoints: RemoteEndpoint[];
+}
+
+/**
+ * AgentCredentialView is the safe UI representation of an Agent credential
+ * (token hashes are never exposed outside Go).
+ */
+export interface AgentCredentialView {
+  credentialId: string;
+  name: string;
+  createdAt: number;
+  expiresAt?: number;
+  revokedAt?: number;
+  lastUsedAt?: number;
+  /** active | revoked | expired */
+  status: string;
+}
+
 /** AgentInfo is an agent the user may start a conversation with. */
 export interface AgentInfo {
   id: string;
@@ -243,7 +298,10 @@ export interface DirListing {
   parent: string;
   dirs: string[];
   isRepo: boolean;
-  /** Roots are the volumes the picker can go back to above Path. */
+  /**
+   * Roots are the volumes the picker can go back to above Path: a Windows
+   * drive root has no Parent, so without these the user is stranded on one drive.
+   */
   roots: string[];
 }
 
@@ -406,6 +464,13 @@ export interface Meta {
   ephemeral?: boolean;
   /** BtwParentID is the main conversation an ephemeral btw thread belongs to. */
   btwParentId?: string;
+  /**
+   * TaskID / TaskCredentialID mark conversations created by the external
+   * Agent-to-Machine gateway (RFC 0003). Non-gateway mutation APIs are
+   * guarded while TaskID is set.
+   */
+  taskId?: string;
+  taskCredentialId?: string;
 }
 
 export interface Mode {
@@ -2191,6 +2256,35 @@ export const Host = {
   workspaceWriteFile: bind<[string, string, string], void>("Host.WorkspaceWriteFile", (cwd: string, relPath: string, content: string) => [cwd, relPath, content]),
   worktreeStatus: bind<[string], WorktreeStatus>("Host.WorktreeStatus", (id: string) => [id]),
   writeTransferUpload: bind<[string, number, string], void>("Host.WriteTransferUpload", (id: string, offset: number, data: string) => [id, offset, data]),
+} as const;
+
+export const AgentAdmin = {
+  /**
+   * CreateCredential generates a high-entropy token (returned ONCE in plaintext),
+   * persists only its SHA-256 hash in agent_credentials.json, and returns the
+   * host public key & connection endpoints for MCP client setup.
+   */
+  createCredential: bind<[string, number], AgentCredentialCreateResult>("AgentAdmin.CreateCredential", (name: string, ttlHours: number) => [name, ttlHours]),
+  /**
+   * RevokeAllCredentials revokes every active credential, immediately disconnects
+   * all live agent sessions, and cancels all running external tasks.
+   */
+  revokeAllCredentials: bind<[], AgentAccessStatus>("AgentAdmin.RevokeAllCredentials", () => []),
+  /**
+   * RevokeCredential revokes one credential, immediately disconnects all live
+   * agent sessions bound to it, and cancels any running external tasks under it.
+   */
+  revokeCredential: bind<[string], AgentAccessStatus>("AgentAdmin.RevokeCredential", (credentialID: string) => [credentialID]),
+  /**
+   * SavePolicy validates and persists agent_access.json, optionally enabling
+   * Remote Control in one click when enabling Agent Access.
+   */
+  savePolicy: bind<[AgentAccessPolicy, boolean], AgentAccessStatus>("AgentAdmin.SavePolicy", (policy: AgentAccessPolicy, enableRemote: boolean) => [policy, enableRemote]),
+  /**
+   * Status returns the current policy, credentials (without token hashes), and
+   * connection info for the desktop Settings → Agent Access pane.
+   */
+  status: bind<[], AgentAccessStatus>("AgentAdmin.Status", () => []),
 } as const;
 
 // ---- Events ----

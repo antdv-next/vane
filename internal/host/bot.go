@@ -503,6 +503,15 @@ func (h *Host) effectiveAutoAllow(m Meta) bool {
 	if m.Ephemeral {
 		return false
 	}
+	// External Agent gateway tasks (RFC 0003) are strictly governed by
+	// agent_access.json's PermissionMode, decoupled from Settings.AutoAllow so
+	// remote SaveSettings can never widen a passthrough task.
+	if m.TaskID != "" {
+		if h.agentAccess == nil {
+			return false
+		}
+		return h.agentAccess.PermissionMode() == agentPermissionAuto
+	}
 	// Pi / Oh My Pi only supports full access. The composer offers no other
 	// mode for it, so forcing the policy here keeps the visible mode and the
 	// real one in sync; a per-bot override cannot be honored anyway.

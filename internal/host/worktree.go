@@ -173,6 +173,16 @@ func (h *Host) isBranchCheckedOut(ctx context.Context, mainRepo, branch string) 
 }
 
 func (h *Host) createWithWorktree(ctx context.Context, agentID, repoDir, baseBranch, branchName string, detach bool) (Meta, error) {
+	return h.createWithWorktreeOpts(ctx, agentID, repoDir, baseBranch, branchName, detach, true, nil)
+}
+
+func (h *Host) createWithWorktreeOpts(
+	ctx context.Context,
+	agentID, repoDir, baseBranch, branchName string,
+	detach bool,
+	remember bool,
+	mutate func(*Meta),
+) (Meta, error) {
 	h.worktreeMu.Lock()
 	defer h.worktreeMu.Unlock()
 	a, ok := h.agent(agentID)
@@ -280,9 +290,14 @@ func (h *Host) createWithWorktree(ctx context.Context, agentID, repoDir, baseBra
 		Status:         "idle",
 	}
 	h.applyChatModelDefault(&m)
+	if mutate != nil {
+		mutate(&m)
+	}
 	h.store.create(m)
-	// Remember the source repository (not the ephemeral worktree path) in RecentDirs.
-	h.rememberDir(mainRepo, a.ID)
+	if remember {
+		// Remember the source repository (not the ephemeral worktree path) in RecentDirs.
+		h.rememberDir(mainRepo, a.ID)
+	}
 	h.pushMeta(m)
 	if len(copied) > 0 {
 		preview := strings.Join(copied, "、")

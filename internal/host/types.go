@@ -905,6 +905,11 @@ type Meta struct {
 	Ephemeral bool `json:"ephemeral,omitempty"`
 	// BtwParentID is the main conversation an ephemeral btw thread belongs to.
 	BtwParentID string `json:"btwParentId,omitempty"`
+	// TaskID / TaskCredentialID mark conversations created by the external
+	// Agent-to-Machine gateway (RFC 0003). Non-gateway mutation APIs are
+	// guarded while TaskID is set.
+	TaskID           string `json:"taskId,omitempty"`
+	TaskCredentialID string `json:"taskCredentialId,omitempty"`
 }
 
 // Conversation is a conversation with its transcript and live state.
@@ -1304,4 +1309,53 @@ type RuntimeJobSummary struct {
 	BotID          string `json:"botId"`
 	ConversationID string `json:"conversationId,omitempty"`
 	StartedAt      int64  `json:"startedAt,omitempty"`
+}
+
+// ------------------------------------------------------------ Agent Gateway (RFC 0003)
+
+// AgentAccessPolicy configures the desktop-managed external Agent gateway.
+// Stored separately in agent_access.json (never inside Settings).
+type AgentAccessPolicy struct {
+	Enabled             bool     `json:"enabled"`
+	AllowRoots          []string `json:"allowRoots"`
+	AllowedAgentIDs     []string `json:"allowedAgentIds"`
+	PermissionMode      string   `json:"permissionMode"` // "passthrough" (default) | "auto"
+	MaxConcurrentTasks  int      `json:"maxConcurrentTasks"`
+	MaxSubmitsPerMinute int      `json:"maxSubmitsPerMinute"`
+}
+
+// AgentCredentialView is the safe UI representation of an Agent credential
+// (token hashes are never exposed outside Go).
+type AgentCredentialView struct {
+	CredentialID string `json:"credentialId"`
+	Name         string `json:"name"`
+	CreatedAt    int64  `json:"createdAt"`
+	ExpiresAt    int64  `json:"expiresAt,omitempty"`
+	RevokedAt    int64  `json:"revokedAt,omitempty"`
+	LastUsedAt   int64  `json:"lastUsedAt,omitempty"`
+	Status       string `json:"status"` // active | revoked | expired
+}
+
+// AgentCredentialCreateResult returns the newly minted plaintext token ONCE
+// together with the host identity & endpoints for MCP/CLI configuration.
+type AgentCredentialCreateResult struct {
+	Credential AgentCredentialView `json:"credential"`
+	Token      string              `json:"token"`
+	HostPubKey string              `json:"hostPubKey"`
+	DeviceID   string              `json:"deviceId"`
+	Endpoints  []RemoteEndpoint    `json:"endpoints"`
+}
+
+// AgentAccessStatus summarizes the desktop Agent Access configuration and live state.
+type AgentAccessStatus struct {
+	Policy            AgentAccessPolicy     `json:"policy"`
+	Credentials       []AgentCredentialView `json:"credentials"`
+	RemoteEnabled     bool                  `json:"remoteEnabled"`
+	RemoteRunning     bool                  `json:"remoteRunning"`
+	HostPubKey        string                `json:"hostPubKey"`
+	DeviceID          string                `json:"deviceId"`
+	Endpoints         []RemoteEndpoint      `json:"endpoints"`
+	ActiveConnections int                   `json:"activeConnections"`
+	DesktopOnly       bool                  `json:"desktopOnly"`
+	TamperWarning     string                `json:"tamperWarning,omitempty"`
 }

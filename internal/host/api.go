@@ -388,6 +388,9 @@ func (a *API) Respond(ctx context.Context, id, requestID, optionID string) error
 
 // SetMode switches the session mode (e.g. plan mode).
 func (a *API) SetMode(ctx context.Context, id, modeID string) error {
+	if err := a.h.guardExternalTaskConversation(id, "SetMode"); err != nil {
+		return err
+	}
 	return a.h.callLive(ctx, id, "setMode", map[string]any{"modeId": modeID})
 }
 
@@ -401,6 +404,9 @@ func (a *API) SwitchAgent(ctx context.Context, id, agentID, modelConfigID, model
 
 // SetConfig changes a session config option, such as the model.
 func (a *API) SetConfig(ctx context.Context, id, configID string, value any) error {
+	if err := a.h.guardExternalTaskConversation(id, "SetConfig"); err != nil {
+		return err
+	}
 	prevOpts := a.h.liveState(id).ConfigOptions
 	prevVal := currentConfigOptionValue(configID, prevOpts)
 	if err := a.h.callLive(ctx, id, "setConfig", map[string]any{"configId": configID, "value": value}); err != nil {
@@ -692,6 +698,9 @@ func (a *API) Archive(id string, archived bool) (Meta, error) {
 
 // Delete removes a conversation and ends its session.
 func (a *API) Delete(id string) error {
+	if err := a.h.guardExternalTaskDelete(id); err != nil {
+		return err
+	}
 	a.h.remove(id)
 	return nil
 }

@@ -836,6 +836,9 @@ export interface Meta {
   ephemeral?: boolean;
   /** Main conversation id an ephemeral btw thread belongs to. */
   btwParentId?: string;
+  /** External Agent gateway task provenance (RFC 0003). */
+  taskId?: string;
+  taskCredentialId?: string;
 }
 
 export interface Mode {
@@ -1519,4 +1522,44 @@ export interface RuntimeOverview {
   activeInstalls?: string[];
   activeJobs?: RuntimeJobSummary[];
   warnings?: string[];
+}
+
+export interface AgentAccessPolicy {
+  enabled: boolean;
+  allowRoots: string[];
+  allowedAgentIds: string[];
+  permissionMode: "passthrough" | "auto";
+  maxConcurrentTasks: number;
+  maxSubmitsPerMinute: number;
+}
+
+export interface AgentCredentialView {
+  credentialId: string;
+  name: string;
+  createdAt: number;
+  expiresAt?: number;
+  revokedAt?: number;
+  lastUsedAt?: number;
+  status: "active" | "revoked" | "expired" | string;
+}
+
+export interface AgentCredentialCreateResult {
+  credential: AgentCredentialView;
+  token: string;
+  hostPubKey: string;
+  deviceId: string;
+  endpoints: RemoteEndpoint[];
+}
+
+export interface AgentAccessStatus {
+  policy: AgentAccessPolicy;
+  credentials: AgentCredentialView[];
+  remoteEnabled: boolean;
+  remoteRunning: boolean;
+  hostPubKey: string;
+  deviceId: string;
+  endpoints: RemoteEndpoint[];
+  activeConnections: number;
+  desktopOnly: boolean;
+  tamperWarning?: string;
 }

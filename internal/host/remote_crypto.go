@@ -66,6 +66,29 @@ func remoteTranscript(clientPub, clientEph, clientNonce, hostPub, serverEph, ser
 	return h.Sum(nil), nil
 }
 
+// remoteAgentTranscript computes a domain-separated SHA-256 transcript for the
+// external Agent gateway branch (clientKind == "agent") so agent handshakes can
+// never be cross-replayed against human remote-control handshakes.
+func remoteAgentTranscript(clientPub, clientEph, clientNonce, hostPub, serverEph, serverNonce []byte) ([]byte, error) {
+	if len(clientPub) != ed25519.PublicKeySize ||
+		len(clientEph) != 32 ||
+		len(clientNonce) != 16 ||
+		len(hostPub) != ed25519.PublicKeySize ||
+		len(serverEph) != 32 ||
+		len(serverNonce) != 16 {
+		return nil, errors.New("invalid agent handshake parameter lengths")
+	}
+	h := sha256.New()
+	h.Write([]byte(remoteProtocolVersion + "/agent"))
+	h.Write(clientPub)
+	h.Write(clientEph)
+	h.Write(clientNonce)
+	h.Write(hostPub)
+	h.Write(serverEph)
+	h.Write(serverNonce)
+	return h.Sum(nil), nil
+}
+
 func remoteSignTranscript(priv ed25519.PrivateKey, role string, transcript []byte) []byte {
 	msg := make([]byte, 0, len(role)+1+len(transcript))
 	msg = append(msg, role...)
@@ -93,6 +116,14 @@ type remoteSessionKeys struct {
 }
 
 func deriveRemoteSessionKeys(myEph *ecdh.PrivateKey, peerEphRaw, transcript []byte) (*remoteSessionKeys, error) {
+	return deriveSessionKeysWithScope(myEph, peerEphRaw, transcript, remoteProtocolVersion)
+}
+
+func deriveRemoteAgentSessionKeys(myEph *ecdh.PrivateKey, peerEphRaw, transcript []byte) (*remoteSessionKeys, error) {
+	return deriveSessionKeysWithScope(myEph, peerEphRaw, transcript, remoteProtocolVersion+"/agent")
+}
+
+func deriveSessionKeysWithScope(myEph *ecdh.PrivateKey, peerEphRaw, transcript []byte, scope string) (*remoteSessionKeys, error) {
 	peerEph, err := ecdh.X25519().NewPublicKey(peerEphRaw)
 	if err != nil {
 		return nil, fmt.Errorf("invalid peer ephemeral key: %w", err)
@@ -101,19 +132,19 @@ func deriveRemoteSessionKeys(myEph *ecdh.PrivateKey, peerEphRaw, transcript []by
 	if err != nil {
 		return nil, fmt.Errorf("x25519 key agreement failed: %w", err)
 	}
-	c2sKey, err := hkdf.Key(sha256.New, shared, transcript, remoteProtocolVersion+"/c2s", 32)
+	c2sKey, err := hkdf.Key(sha256.New, shared, transcript, scope+"/c2s", 32)
 	if err != nil {
 		return nil, err
 	}
-	s2cKey, err := hkdf.Key(sha256.New, shared, transcript, remoteProtocolVersion+"/s2c", 32)
+	s2cKey, err := hkdf.Key(sha256.New, shared, transcript, scope+"/s2c", 32)
 	if err != nil {
 		return nil, err
 	}
-	c2sIvBase, err := hkdf.Key(sha256.New, shared, transcript, remoteProtocolVersion+"/c2s-iv", 12)
+	c2sIvBase, err := hkdf.Key(sha256.New, shared, transcript, scope+"/c2s-iv", 12)
 	if err != nil {
 		return nil, err
 	}
-	s2cIvBase, err := hkdf.Key(sha256.New, shared, transcript, remoteProtocolVersion+"/s2c-iv", 12)
+	s2cIvBase, err := hkdf.Key(sha256.New, shared, transcript, scope+"/s2c-iv", 12)
 	if err != nil {
 		return nil, err
 	}

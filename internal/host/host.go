@@ -140,9 +140,14 @@ type Host struct {
 	botRuns    map[string]botRunState
 	scheduler  *botScheduler
 
-	localPush func(Push)
-	pushLog   *pushLog
-	remote    *RemoteManager
+	localPush    func(Push)
+	pushLog      *pushLog
+	remote       *RemoteManager
+	agentAccess  *AgentAccessManager
+	agentGateway *AgentGateway
+	// Optional hook installed by TaskStore (PR 2) so API.Delete blocks deleting
+	// a task conversation while its external task is non-terminal.
+	isExternalTaskNonTerminal func(taskID string) bool
 }
 
 type pendingConversationSteer struct {
@@ -377,6 +382,8 @@ func New(opts Options) (*Host, error) {
 		botRuns:           map[string]botRunState{},
 	}
 	h.remote = newRemoteManager(h)
+	h.agentAccess = newAgentAccessManager(h)
+	h.agentGateway = newAgentGateway(h)
 	h.scheduler = newBotScheduler(h, schedSt)
 	h.transfer = newTransferManager(h)
 	h.opts.Push = func(p Push) {
@@ -401,6 +408,53 @@ func New(opts Options) (*Host, error) {
 
 // Remote returns the host's zero-server E2EE remote control manager.
 func (h *Host) Remote() *RemoteManager { return h.remote }
+
+// AgentAccess returns the host's external Agent policy and credential manager.
+func (h *Host) AgentAccess() *AgentAccessManager { return h.agentAccess }
+
+// AgentGateway returns the host's external Agent RPC gateway.
+func (h *Host) AgentGateway() *AgentGateway { return h.agentGateway }
+
+func (h *Host) resolveConnectCwd(m Meta) (string, error) {
+	sessionCwd, err := canonicalDir(m.Cwd)
+	if err != nil {
+		return "", err
+	}
+	if sessionCwd == "" || !isDir(sessionCwd) {
+		if m.TaskID != "" {
+			return "", fmt.Errorf("外部任务工作目录不存在或不可访问：%s", m.Cwd)
+		}
+		return h.scratchDir(), nil
+	}
+	return sessionCwd, nil
+}
+
+// guardExternalTaskConversation blocks non-gateway mutation APIs on conversations
+// created by the external Agent gateway (RFC 0003 Section 5.2).
+func (h *Host) guardExternalTaskConversation(id, action string) error {
+	m, ok := h.store.meta(id)
+	if !ok || m.TaskID == "" {
+		return nil
+	}
+	return fmt.Errorf("该会话由外部 Agent 任务（%s）管理，不允许执行 %s 操作", m.TaskID, action)
+}
+
+// guardExternalTaskDelete blocks deleting an external task conversation while
+// its task is still non-terminal (queued / running / waiting_permission).
+func (h *Host) guardExternalTaskDelete(id string) error {
+	m, ok := h.store.meta(id)
+	if !ok || m.TaskID == "" {
+		return nil
+	}
+	if h.isExternalTaskNonTerminal != nil && h.isExternalTaskNonTerminal(m.TaskID) {
+		return fmt.Errorf("外部 Agent 任务（%s）尚未结束，请先取消任务后再删除会话", m.TaskID)
+	}
+	st := h.liveState(id)
+	if st.Status == "running" || st.Status == "connecting" || len(st.PendingRequests) > 0 {
+		return fmt.Errorf("外部 Agent 任务（%s）仍在运行或等待审批，请先取消任务后再删除会话", m.TaskID)
+	}
+	return nil
+}
 
 // ConfigureRemote mutates Settings.Remote, persists settings.json, and applies
 // the updated E2EE remote bridge configuration immediately.
@@ -1180,13 +1234,11 @@ func (h *Host) open(ctx context.Context, m Meta) (LiveState, string, error) {
 		Modes         *Modes        `json:"modes"`
 		ConfigOptions []any         `json:"configOptions"`
 	}
-	sessionCwd, err := canonicalDir(m.Cwd)
+	sessionCwd, err := h.resolveConnectCwd(m)
 	if err != nil {
 		return LiveState{}, "", err
 	}
-	if sessionCwd == "" || !isDir(sessionCwd) {
-		sessionCwd = h.scratchDir()
-	} else if sessionCwd != m.Cwd {
+	if sessionCwd != m.Cwd {
 		// Heal a cwd persisted in a non-absolute form (a drive-relative
 		// "D:dev\work" from an older build, say): agents reject it.
 		h.store.update(m.ID, func(mm *Meta) { mm.Cwd = sessionCwd })
@@ -1494,6 +1546,13 @@ func (h *Host) send(ctx context.Context, id string, blocks []Block) error {
 }
 
 func (h *Host) sendWithKey(ctx context.Context, id string, blocks []Block, idempotencyKey string) error {
+	if err := h.guardExternalTaskConversation(id, "Send"); err != nil {
+		return err
+	}
+	return h.sendWithKeyInternal(ctx, id, blocks, idempotencyKey)
+}
+
+func (h *Host) sendWithKeyInternal(ctx context.Context, id string, blocks []Block, idempotencyKey string) error {
 	m, ok := h.store.meta(id)
 	if !ok {
 		return errors.New("对话不存在")
@@ -1697,6 +1756,9 @@ func (h *Host) finishTurn(id string, e Event) {
 // or turn boundary WITHOUT cancelling the active turn. When the conversation is
 // idle, it behaves as a normal send.
 func (h *Host) steer(ctx context.Context, id string, blocks []Block, idempotencyKey string) (SteerResult, error) {
+	if err := h.guardExternalTaskConversation(id, "Steer"); err != nil {
+		return SteerResult{}, err
+	}
 	m, ok := h.store.meta(id)
 	if !ok {
 		return SteerResult{}, errors.New("对话不存在")
@@ -1784,6 +1846,9 @@ func (h *Host) steer(ctx context.Context, id string, blocks []Block, idempotency
 // interrupt cancels the active conversation turn and schedules blocks to run as
 // soon as the cancelled turn settles (explicit interrupt semantics).
 func (h *Host) interrupt(ctx context.Context, id string, blocks []Block, idempotencyKey string) error {
+	if err := h.guardExternalTaskConversation(id, "Interrupt"); err != nil {
+		return err
+	}
 	if _, ok := h.store.meta(id); !ok {
 		return errors.New("对话不存在")
 	}
