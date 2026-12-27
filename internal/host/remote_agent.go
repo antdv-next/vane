@@ -11,35 +11,6 @@ import (
 	"golang.org/x/net/websocket"
 )
 
-func (rm *RemoteManager) isAgentAuthThrottled() bool {
-	now := time.Now()
-	cutoff := now.Add(-agentAuthFailWindow)
-	rm.mu.Lock()
-	defer rm.mu.Unlock()
-	kept := rm.agentAuthFailTimes[:0]
-	for _, ts := range rm.agentAuthFailTimes {
-		if ts.After(cutoff) {
-			kept = append(kept, ts)
-		}
-	}
-	rm.agentAuthFailTimes = kept
-	return len(rm.agentAuthFailTimes) >= agentAuthMaxFailures
-}
-
-func (rm *RemoteManager) recordAgentAuthFailure() {
-	now := time.Now()
-	cutoff := now.Add(-agentAuthFailWindow)
-	rm.mu.Lock()
-	defer rm.mu.Unlock()
-	kept := rm.agentAuthFailTimes[:0]
-	for _, ts := range rm.agentAuthFailTimes {
-		if ts.After(cutoff) {
-			kept = append(kept, ts)
-		}
-	}
-	rm.agentAuthFailTimes = append(kept, now)
-}
-
 func (rm *RemoteManager) acquireUnauthAgentSlot() bool {
 	limit := rm.maxUnauthAgentConns
 	if limit <= 0 {
@@ -56,6 +27,12 @@ func (rm *RemoteManager) acquireUnauthAgentSlot() bool {
 	}
 }
 
+func delayFailedAgentAuth() {
+	if agentAuthFailureDelay > 0 {
+		time.Sleep(agentAuthFailureDelay)
+	}
+}
+
 // handleAgentConn runs the isolated E2EE handshake & RPC loop for external
 // Agent connections (clientKind == "agent").
 //
@@ -67,8 +44,10 @@ func (rm *RemoteManager) acquireUnauthAgentSlot() bool {
 //   - Uses domain-separated transcript ("x-chat-remote/v1/agent"), signature role
 //     ("agent-server"), and HKDF scope so human and agent handshakes cannot be
 //     cross-replayed.
+//   - Lowers ws.MaxPayloadBytes to 16 KiB before authentication completes.
 //   - Accepts exactly ONE encrypted agent_auth frame within 10s; any failure
-//     closes the socket immediately.
+//     holds the unauth slot briefly (~1s) before closing, with NO global lockout
+//     so anonymous callers cannot DoS valid token holders.
 //   - Authenticated agent sessions ONLY dispatch rpc_req to AgentGateway's
 //     explicit whitelist and reject blob_req / all host.API methods.
 func (rm *RemoteManager) handleAgentConn(
@@ -100,14 +79,8 @@ func (rm *RemoteManager) handleAgentConn(
 	}
 	defer releaseUnauth()
 
-	if rm.isAgentAuthThrottled() {
-		_ = sendWSJSON(ws, remoteHandshakeNotice{
-			Type:    "error",
-			Code:    "auth_throttled",
-			Message: "Agent 凭证校验失败过于频繁，请稍后再试",
-		})
-		return
-	}
+	// Bound memory per unauthenticated connection before token auth succeeds.
+	ws.MaxPayloadBytes = agentPreAuthMaxPayloadBytes
 
 	// Generate ephemeral X25519 key + nonce and send domain-separated signed server_hello.
 	serverEph, err := ecdh.X25519().GenerateKey(rand.Reader)
@@ -155,12 +128,12 @@ func (rm *RemoteManager) handleAgentConn(
 	}
 	plainAuth, err := cipher.Open(authFrame)
 	if err != nil {
-		rm.recordAgentAuthFailure()
+		delayFailedAgentAuth()
 		return
 	}
 	var authMsg remoteWireMsg
 	if err := json.Unmarshal(plainAuth, &authMsg); err != nil || authMsg.Kind != "agent_auth" {
-		rm.recordAgentAuthFailure()
+		delayFailedAgentAuth()
 		if b, merr := json.Marshal(remoteWireMsg{Kind: "agent_auth_res", OK: false, Error: "缺少 agent_auth 认证帧"}); merr == nil {
 			_ = websocket.Message.Send(ws, cipher.Seal(b))
 		}
@@ -169,15 +142,16 @@ func (rm *RemoteManager) handleAgentConn(
 
 	credID, ok := rm.h.agentAccess.VerifyToken(authMsg.Token)
 	if !ok {
-		rm.recordAgentAuthFailure()
+		delayFailedAgentAuth()
 		if b, merr := json.Marshal(remoteWireMsg{Kind: "agent_auth_res", OK: false, Error: "凭证无效、已过期或已吊销"}); merr == nil {
 			_ = websocket.Message.Send(ws, cipher.Seal(b))
 		}
 		return
 	}
 
-	// Authenticated: release unauth slot and register ONLY in rm.agentSessions.
+	// Authenticated: release unauth slot, restore normal frame limit, and register ONLY in rm.agentSessions.
 	releaseUnauth()
+	ws.MaxPayloadBytes = 32 << 20
 	_ = ws.SetReadDeadline(time.Time{})
 
 	sessCtx, sessCancel := context.WithCancel(context.Background())

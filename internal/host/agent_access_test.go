@@ -192,7 +192,8 @@ func TestAgentAdminPolicyPersistenceStartupOnlyAndTamperDetection(t *testing.T) 
 		t.Fatalf("in-memory valid credential must remain active during runtime")
 	}
 
-	// On restart, tamper detection must automatically disable Enabled and set TamperWarning.
+	// On restart, tamper detection must automatically disable Enabled, quarantine the forged
+	// credential (status=unverified), and set CredentialsTamperWarning.
 	h.Close()
 	h2, err := New(Options{
 		DataDir:  dataDir,
@@ -209,12 +210,147 @@ func TestAgentAdminPolicyPersistenceStartupOnlyAndTamperDetection(t *testing.T) 
 	if h2.AgentAccess().IsEnabled() {
 		t.Fatalf("expected startup tamper detection to disable AgentAccess.Enabled")
 	}
-	st2, err := NewAgentAdmin(h2).Status()
+	admin2 := NewAgentAdmin(h2)
+	st2, err := admin2.Status()
 	if err != nil {
 		t.Fatalf("Status after restart: %v", err)
 	}
-	if st2.TamperWarning == "" {
-		t.Fatalf("expected non-empty TamperWarning after disk tampering")
+	if st2.CredentialsTamperWarning == "" || st2.TamperWarning == "" {
+		t.Fatalf("expected non-empty CredentialsTamperWarning after disk tampering")
+	}
+
+	// Creating a new credential must NOT launder the forged credential or clear the warning.
+	fresh, err := admin2.CreateCredential("fresh-legit", 0)
+	if err != nil {
+		t.Fatalf("CreateCredential while tampered: %v", err)
+	}
+	stAfterCreate, _ := admin2.Status()
+	if stAfterCreate.CredentialsTamperWarning == "" {
+		t.Fatalf("CreateCredential must NOT clear CredentialsTamperWarning while unverified entries remain")
+	}
+	// Enabling while quarantined credentials remain must be rejected.
+	if _, err := admin2.SavePolicy(AgentAccessPolicy{
+		Enabled:         true,
+		AllowRoots:      []string{allowedDir},
+		AllowedAgentIDs: []string{"claude-code"},
+		PermissionMode:  agentPermissionPassthrough,
+	}, false); err == nil {
+		t.Fatalf("expected SavePolicy(Enabled=true) rejected while unverified credentials remain")
+	}
+	// Revoking the forged credential clears CredentialsTamperWarning and re-signs cleanly.
+	if _, err := admin2.RevokeCredential("cred_rogue"); err != nil {
+		t.Fatalf("RevokeCredential rogue: %v", err)
+	}
+	stResolved, _ := admin2.Status()
+	if stResolved.CredentialsTamperWarning != "" {
+		t.Fatalf("expected CredentialsTamperWarning cleared after revoking forged credential, got %q", stResolved.CredentialsTamperWarning)
+	}
+	if _, err := admin2.SavePolicy(AgentAccessPolicy{
+		Enabled:         true,
+		AllowRoots:      []string{allowedDir},
+		AllowedAgentIDs: []string{"claude-code"},
+		PermissionMode:  agentPermissionPassthrough,
+	}, false); err != nil {
+		t.Fatalf("SavePolicy after resolving tamper: %v", err)
+	}
+	if _, ok := h2.AgentAccess().VerifyToken(rogueToken); ok {
+		t.Fatalf("revoked rogue token must NOT pass VerifyToken")
+	}
+	if _, ok := h2.AgentAccess().VerifyToken(fresh.Token); !ok {
+		t.Fatalf("fresh verified token must pass VerifyToken")
+	}
+
+	// Next restart MUST stay enabled with zero warnings (fixes PR #78 review #2).
+	h2.Close()
+	h3, err := New(Options{
+		DataDir:  dataDir,
+		CacheDir: t.TempDir(),
+		Version:  "0.1.5-test",
+		Mode:     "desktop",
+		Push:     func(Push) {},
+	})
+	if err != nil {
+		t.Fatalf("third restart host: %v", err)
+	}
+	defer h3.Close()
+	if !h3.AgentAccess().IsEnabled() {
+		t.Fatalf("expected AgentAccess to remain Enabled after restart once tampering was resolved")
+	}
+	st3, _ := NewAgentAdmin(h3).Status()
+	if st3.TamperWarning != "" {
+		t.Fatalf("expected zero TamperWarning after clean restart, got %q", st3.TamperWarning)
+	}
+}
+
+func TestAgentAdminRevokeAllDoesNotClearPolicyTamperAndHandlesDiskError(t *testing.T) {
+	h, dataDir := newDesktopTestHost(t)
+	admin := NewAgentAdmin(h)
+	allowedDir := t.TempDir()
+
+	if _, err := admin.SavePolicy(AgentAccessPolicy{
+		Enabled:         true,
+		AllowRoots:      []string{allowedDir},
+		AllowedAgentIDs: []string{"claude-code"},
+		PermissionMode:  agentPermissionPassthrough,
+	}, false); err != nil {
+		t.Fatalf("SavePolicy: %v", err)
+	}
+	created, err := admin.CreateCredential("c1", 0)
+	if err != nil {
+		t.Fatalf("CreateCredential: %v", err)
+	}
+
+	// Tamper policy file only and restart.
+	_ = os.WriteFile(filepath.Join(dataDir, agentAccessFileName), []byte(`{"policy":{"enabled":true}}`), 0o600)
+	h.Close()
+
+	h2, err := New(Options{
+		DataDir:  dataDir,
+		CacheDir: t.TempDir(),
+		Version:  "0.1.5-test",
+		Mode:     "desktop",
+		Push:     func(Push) {},
+	})
+	if err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	defer h2.Close()
+	admin2 := NewAgentAdmin(h2)
+	if _, err := admin2.RevokeAllCredentials(); err != nil {
+		t.Fatalf("RevokeAllCredentials: %v", err)
+	}
+	st, _ := admin2.Status()
+	if st.PolicyTamperWarning == "" {
+		t.Fatalf("RevokeAllCredentials must NOT clear PolicyTamperWarning")
+	}
+
+	// Force disk write failure during RevokeCredential (pointing credPath to a directory):
+	// runtime disconnect & onRevokeCredential hook MUST still fire before returning error.
+	_ = created
+	if _, err := admin2.SavePolicy(AgentAccessPolicy{
+		Enabled:         true,
+		AllowRoots:      []string{allowedDir},
+		AllowedAgentIDs: []string{"claude-code"},
+		PermissionMode:  agentPermissionPassthrough,
+	}, false); err != nil {
+		t.Fatalf("SavePolicy: %v", err)
+	}
+	c2, err := admin2.CreateCredential("c2", 0)
+	if err != nil {
+		t.Fatalf("CreateCredential c2: %v", err)
+	}
+	revokedHookCalled := false
+	h2.AgentAccess().SetLifecycleHooks(nil, func(id string) {
+		if id == c2.Credential.CredentialID {
+			revokedHookCalled = true
+		}
+	})
+	h2.AgentAccess().credPath = filepath.Join(t.TempDir(), "nonexistent-parent", "\x00bad")
+	if _, err := admin2.RevokeCredential(c2.Credential.CredentialID); err == nil {
+		t.Fatalf("expected disk write error")
+	}
+	if !revokedHookCalled {
+		t.Fatalf("expected onRevokeCredential hook to fire even when disk write fails")
 	}
 }
 
@@ -228,13 +364,13 @@ func TestAgentAdminValidationDataDirAndPiRestriction(t *testing.T) {
 	if err := os.MkdirAll(subInData, 0o755); err != nil {
 		t.Fatalf("mkdir nested: %v", err)
 	}
-	for _, badRoot := range []string{dataDir, filepath.Dir(dataDir), subInData} {
+	for _, badRoot := range []string{dataDir, filepath.Dir(dataDir), subInData, `\\localhost\C$\Users`, `//server/share`} {
 		if _, err := admin.SavePolicy(AgentAccessPolicy{
 			Enabled:        true,
 			AllowRoots:     []string{badRoot},
 			PermissionMode: agentPermissionPassthrough,
 		}, false); err == nil {
-			t.Fatalf("expected AllowRoots to reject DataDir overlap %q", badRoot)
+			t.Fatalf("expected AllowRoots to reject DataDir overlap or UNC path %q", badRoot)
 		}
 	}
 
@@ -287,7 +423,7 @@ func TestAgentAdminIsolatedFromHTTPAndRemoteRPC(t *testing.T) {
 	// Verify AgentAdmin and AgentGateway methods are NOT in methodTable(api) or /api/call/*.
 	handler := Handler(api, NewHub(), fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("ok")}}, "")
 	for _, forbidden := range []string{
-		"Status", "SavePolicy", "CreateCredential", "RevokeCredential", "RevokeAllCredentials",
+		"Status", "SavePolicy", "CreateCredential", "ConfirmCredential", "RevokeCredential", "RevokeAllCredentials",
 		"Submit", "Get", "Wait", "RespondPermission",
 	} {
 		req := httptest.NewRequest(http.MethodPost, "/api/call/"+forbidden, strings.NewReader("[]"))
@@ -423,11 +559,18 @@ func TestAgentHandshakeIsolationBidirectionalGateAndRevocation(t *testing.T) {
 	defer ts.Close()
 	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/remote/ws"
 
-	// 1) Invalid token must fail agent_auth and never register in agentSessions.
-	badWS, _, badRes := dialAgentSession(t, wsURL, h.remote.hostPub, agentTokenPrefix+"invalid_token_1234567890abcdef")
-	_ = badWS.Close()
-	if badRes.Kind != "agent_auth_res" || badRes.OK {
-		t.Fatalf("expected failed agent_auth_res, got %+v", badRes)
+	// Use short failure delay in test so we can verify no global DoS lockout quickly.
+	prevDelay := agentAuthFailureDelay
+	agentAuthFailureDelay = 5 * time.Millisecond
+	t.Cleanup(func() { agentAuthFailureDelay = prevDelay })
+
+	// 1) Repeated anonymous bad tokens must NOT globally lock out a valid token holder.
+	for i := 0; i < 25; i++ {
+		badWS, _, badRes := dialAgentSession(t, wsURL, h.remote.hostPub, agentTokenPrefix+"invalid_token_1234567890abcdef")
+		_ = badWS.Close()
+		if badRes.Kind != "agent_auth_res" || badRes.OK {
+			t.Fatalf("expected failed agent_auth_res on attempt %d, got %+v", i, badRes)
+		}
 	}
 	if h.remote.AgentSessionCount() != 0 {
 		t.Fatalf("failed agent auth must not register session")
@@ -566,7 +709,7 @@ func TestAgentHandshakeIsolationBidirectionalGateAndRevocation(t *testing.T) {
 		t.Fatalf("expected revoked agent WebSocket to close immediately")
 	}
 
-	// 8) Disabling Enabled triggers onDisable hook.
+	// 9) Disabling Enabled triggers onDisable hook.
 	if _, err := admin.SavePolicy(AgentAccessPolicy{
 		Enabled:        false,
 		AllowRoots:     []string{allowedDir},
@@ -576,6 +719,70 @@ func TestAgentHandshakeIsolationBidirectionalGateAndRevocation(t *testing.T) {
 	}
 	if disableCalls != 1 {
 		t.Fatalf("expected onDisable hook called once, got %d", disableCalls)
+	}
+}
+
+func TestAgentCredentialExpiryTimerDisconnectsIdleSessionAndFiresHook(t *testing.T) {
+	h, _ := newDesktopTestHost(t)
+	admin := NewAgentAdmin(h)
+	allowedDir := t.TempDir()
+
+	expiredCh := make(chan string, 1)
+	h.AgentAccess().SetLifecycleHooks(nil, func(id string) {
+		select {
+		case expiredCh <- id:
+		default:
+		}
+	})
+
+	if _, err := admin.SavePolicy(AgentAccessPolicy{
+		Enabled:         true,
+		AllowRoots:      []string{allowedDir},
+		AllowedAgentIDs: []string{"claude-code"},
+		PermissionMode:  agentPermissionPassthrough,
+	}, false); err != nil {
+		t.Fatalf("SavePolicy: %v", err)
+	}
+	created, err := admin.CreateCredential("short-lived", 1)
+	if err != nil {
+		t.Fatalf("CreateCredential: %v", err)
+	}
+
+	// Shorten expiry to 150ms from now and re-arm timer.
+	h.AgentAccess().mu.Lock()
+	nowMs := now()
+	expMs := nowMs + 150
+	h.AgentAccess().creds[created.Credential.CredentialID].ExpiresAt = expMs
+	h.AgentAccess().armExpiryTimerLocked(created.Credential.CredentialID, expMs, nowMs)
+	h.AgentAccess().mu.Unlock()
+
+	h.remote.ApplySettings(RemoteSettings{Enabled: true, ListenAddr: "127.0.0.1:0"})
+	mux := http.NewServeMux()
+	h.remote.MountRoutes(mux)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/remote/ws"
+
+	ws, _, authRes := dialAgentSession(t, wsURL, h.remote.hostPub, created.Token)
+	defer ws.Close()
+	if !authRes.OK {
+		t.Fatalf("expected auth ok, got %+v", authRes)
+	}
+
+	// Without sending any frames (idle session), expiry timer must disconnect ws & trigger hook.
+	select {
+	case gotID := <-expiredCh:
+		if gotID != created.Credential.CredentialID {
+			t.Fatalf("expected expiry hook for %s, got %s", created.Credential.CredentialID, gotID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for credential expiry hook")
+	}
+
+	_ = ws.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var frame []byte
+	if err := websocket.Message.Receive(ws, &frame); err == nil {
+		t.Fatalf("expected idle agent WebSocket to close immediately on credential expiry")
 	}
 }
 

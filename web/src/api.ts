@@ -365,6 +365,8 @@ export const agentAdmin = {
     callLocalAgentAdmin<AgentAccessStatus>("SavePolicy", policy, enableRemote),
   createCredential: (name: string, ttlHours = 0) =>
     callLocalAgentAdmin<AgentCredentialCreateResult>("CreateCredential", name, ttlHours),
+  confirmCredential: (credentialId: string) =>
+    callLocalAgentAdmin<AgentAccessStatus>("ConfirmCredential", credentialId),
   revokeCredential: (credentialId: string) =>
     callLocalAgentAdmin<AgentAccessStatus>("RevokeCredential", credentialId),
   revokeAllCredentials: () => callLocalAgentAdmin<AgentAccessStatus>("RevokeAllCredentials"),

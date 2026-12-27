@@ -511,6 +511,9 @@ func (h *Host) Close() {
 	if h.scheduler != nil {
 		h.scheduler.Stop()
 	}
+	if h.agentAccess != nil {
+		h.agentAccess.Close()
+	}
 	if h.remote != nil {
 		h.remote.Close()
 	}

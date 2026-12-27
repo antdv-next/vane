@@ -1333,7 +1333,7 @@ type AgentCredentialView struct {
 	ExpiresAt    int64  `json:"expiresAt,omitempty"`
 	RevokedAt    int64  `json:"revokedAt,omitempty"`
 	LastUsedAt   int64  `json:"lastUsedAt,omitempty"`
-	Status       string `json:"status"` // active | revoked | expired
+	Status       string `json:"status"` // active | unverified | revoked | expired
 }
 
 // AgentCredentialCreateResult returns the newly minted plaintext token ONCE
@@ -1348,14 +1348,16 @@ type AgentCredentialCreateResult struct {
 
 // AgentAccessStatus summarizes the desktop Agent Access configuration and live state.
 type AgentAccessStatus struct {
-	Policy            AgentAccessPolicy     `json:"policy"`
-	Credentials       []AgentCredentialView `json:"credentials"`
-	RemoteEnabled     bool                  `json:"remoteEnabled"`
-	RemoteRunning     bool                  `json:"remoteRunning"`
-	HostPubKey        string                `json:"hostPubKey"`
-	DeviceID          string                `json:"deviceId"`
-	Endpoints         []RemoteEndpoint      `json:"endpoints"`
-	ActiveConnections int                   `json:"activeConnections"`
-	DesktopOnly       bool                  `json:"desktopOnly"`
-	TamperWarning     string                `json:"tamperWarning,omitempty"`
+	Policy                   AgentAccessPolicy     `json:"policy"`
+	Credentials              []AgentCredentialView `json:"credentials"`
+	RemoteEnabled            bool                  `json:"remoteEnabled"`
+	RemoteRunning            bool                  `json:"remoteRunning"`
+	HostPubKey               string                `json:"hostPubKey"`
+	DeviceID                 string                `json:"deviceId"`
+	Endpoints                []RemoteEndpoint      `json:"endpoints"`
+	ActiveConnections        int                   `json:"activeConnections"`
+	DesktopOnly              bool                  `json:"desktopOnly"`
+	TamperWarning            string                `json:"tamperWarning,omitempty"`
+	PolicyTamperWarning      string                `json:"policyTamperWarning,omitempty"`
+	CredentialsTamperWarning string                `json:"credentialsTamperWarning,omitempty"`
 }

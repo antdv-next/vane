@@ -18,6 +18,7 @@ import type { AgentAccessPolicy, AgentAccessStatus, AgentCredentialCreateResult 
 const loading = ref(false);
 const saving = ref(false);
 const creating = ref(false);
+const confirmingId = ref("");
 const revokingId = ref("");
 const revokingAll = ref(false);
 const status = ref<AgentAccessStatus | null>(null);
@@ -45,7 +46,7 @@ const availableAgents = computed(() =>
 );
 
 const activeCredentialsCount = computed(() =>
-  (status.value?.credentials ?? []).filter((c) => c.status === "active").length,
+  (status.value?.credentials ?? []).filter((c) => c.status === "active" || c.status === "unverified").length,
 );
 
 const ttlOptions = [
@@ -169,6 +170,15 @@ function toggleAllowedAgent(agentId: string, checked: boolean) {
   }
 }
 
+async function refreshStatusOnly() {
+  if (!canManage.value) return;
+  try {
+    status.value = await agentAdmin.status();
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  }
+}
+
 async function createCredential() {
   const name = newCredName.value.trim();
   if (!name) {
@@ -180,11 +190,24 @@ async function createCredential() {
     const res = await agentAdmin.createCredential(name, Number(newCredTtlHours.value) || 0);
     createdResult.value = res;
     newCredName.value = "";
-    await load();
+    // Only refresh status (credentials list), never clobber unsaved policy draft.
+    await refreshStatusOnly();
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e));
   } finally {
     creating.value = false;
+  }
+}
+
+async function confirmCredential(credentialId: string) {
+  confirmingId.value = credentialId;
+  try {
+    status.value = await agentAdmin.confirmCredential(credentialId);
+    message.success("已确认保留该凭证");
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  } finally {
+    confirmingId.value = "";
   }
 }
 
@@ -199,8 +222,8 @@ function confirmRevoke(credentialId: string, name: string) {
     onOk: async () => {
       revokingId.value = credentialId;
       try {
-        const st = await agentAdmin.revokeCredential(credentialId);
-        syncDraftFromStatus(st);
+        // Only update status (credentials list), preserving any unsaved policy draft.
+        status.value = await agentAdmin.revokeCredential(credentialId);
         message.success("已吊销凭证");
       } catch (e) {
         message.error(e instanceof Error ? e.message : String(e));
@@ -215,15 +238,14 @@ function confirmRevokeAll() {
   Modal.confirm({
     centered: true,
     title: "一键吊销全部 Agent 凭证？",
-    content: "将吊销所有活跃凭证，立即断开全部外部 Agent 连接并取消所有运行中的外部任务。",
+    content: "将吊销所有活跃与未确认凭证，立即断开全部外部 Agent 连接并取消所有运行中的外部任务。",
     okText: "全部吊销",
     okButtonProps: { danger: true },
     cancelText: "取消",
     onOk: async () => {
       revokingAll.value = true;
       try {
-        const st = await agentAdmin.revokeAllCredentials();
-        syncDraftFromStatus(st);
+        status.value = await agentAdmin.revokeAllCredentials();
         message.success("已吊销全部凭证");
       } catch (e) {
         message.error(e instanceof Error ? e.message : String(e));
@@ -473,10 +495,26 @@ onMounted(() => {
               <div class="flex items-center gap-2">
                 <span class="text-[12.5px] font-medium text-ink truncate">{{ cred.name }}</span>
                 <Tag
-                  :color="cred.status === 'active' ? 'success' : cred.status === 'expired' ? 'warning' : 'default'"
+                  :color="
+                    cred.status === 'active'
+                      ? 'success'
+                      : cred.status === 'unverified'
+                        ? 'error'
+                        : cred.status === 'expired'
+                          ? 'warning'
+                          : 'default'
+                  "
                   class="m-0 text-[10.5px]"
                 >
-                  {{ cred.status === "active" ? "有效" : cred.status === "expired" ? "已过期" : "已吊销" }}
+                  {{
+                    cred.status === "active"
+                      ? "有效"
+                      : cred.status === "unverified"
+                        ? "待确认（已隔离）"
+                        : cred.status === "expired"
+                          ? "已过期"
+                          : "已吊销"
+                  }}
                 </Tag>
               </div>
               <div class="text-[11px] text-ink-3 mt-0.5 font-mono truncate">
@@ -484,15 +522,25 @@ onMounted(() => {
                 <template v-if="cred.expiresAt"> · 过期于 {{ formatTime(cred.expiresAt) }}</template>
               </div>
             </div>
-            <Button
-              v-if="cred.status === 'active'"
-              size="small"
-              danger
-              :loading="revokingId === cred.credentialId"
-              @click="confirmRevoke(cred.credentialId, cred.name)"
-            >
-              吊销
-            </Button>
+            <div class="flex items-center gap-1.5 flex-none">
+              <Button
+                v-if="cred.status === 'unverified'"
+                size="small"
+                :loading="confirmingId === cred.credentialId"
+                @click="confirmCredential(cred.credentialId)"
+              >
+                确认保留
+              </Button>
+              <Button
+                v-if="cred.status === 'active' || cred.status === 'unverified'"
+                size="small"
+                danger
+                :loading="revokingId === cred.credentialId"
+                @click="confirmRevoke(cred.credentialId, cred.name)"
+              >
+                吊销
+              </Button>
+            </div>
           </div>
         </div>
       </section>
@@ -505,6 +553,8 @@ onMounted(() => {
       :width="560"
       centered
       :footer="null"
+      :mask-closable="false"
+      :keyboard="false"
       @cancel="createdResult = null"
     >
       <div v-if="createdResult" class="flex flex-col gap-3">

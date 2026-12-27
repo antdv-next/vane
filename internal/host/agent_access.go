@@ -46,6 +46,12 @@ type agentCredentialRecord struct {
 	ExpiresAt    int64  `json:"expiresAt,omitempty"`
 	RevokedAt    int64  `json:"revokedAt,omitempty"`
 	LastUsedAt   int64  `json:"lastUsedAt,omitempty"`
+	// Unverified marks a credential loaded from a tampered credentials file.
+	// Unverified records can NEVER pass VerifyToken or IsCredentialActive until
+	// explicitly confirmed by the owner in desktop GUI (ConfirmCredential), and
+	// are persisted with Unverified=true so creating a new credential cannot
+	// silently launder/re-sign them.
+	Unverified bool `json:"unverified,omitempty"`
 }
 
 type agentCredentialsDiskFile struct {
@@ -64,10 +70,15 @@ type AgentAccessManager struct {
 	polPath  string
 	credPath string
 
-	mu            sync.Mutex
-	policy        AgentAccessPolicy
-	creds         map[string]*agentCredentialRecord
-	tamperWarning string
+	mu                       sync.Mutex
+	closed                   bool
+	policy                   AgentAccessPolicy
+	creds                    map[string]*agentCredentialRecord
+	policyTampered           bool
+	policyTamperWarning      string
+	credentialsTampered      bool
+	credentialsTamperWarning string
+	expiryTimers             map[string]*time.Timer
 
 	onDisable          func()
 	onRevokeCredential func(credentialID string)
@@ -86,14 +97,26 @@ func defaultAgentAccessPolicy() AgentAccessPolicy {
 
 func newAgentAccessManager(h *Host) *AgentAccessManager {
 	m := &AgentAccessManager{
-		h:        h,
-		polPath:  filepath.Join(h.opts.DataDir, agentAccessFileName),
-		credPath: filepath.Join(h.opts.DataDir, agentCredentialsFileName),
-		policy:   defaultAgentAccessPolicy(),
-		creds:    map[string]*agentCredentialRecord{},
+		h:            h,
+		polPath:      filepath.Join(h.opts.DataDir, agentAccessFileName),
+		credPath:     filepath.Join(h.opts.DataDir, agentCredentialsFileName),
+		policy:       defaultAgentAccessPolicy(),
+		creds:        map[string]*agentCredentialRecord{},
+		expiryTimers: map[string]*time.Timer{},
 	}
 	m.loadAtStartup()
 	return m
+}
+
+// Close cancels all scheduled credential expiration timers.
+func (m *AgentAccessManager) Close() {
+	m.mu.Lock()
+	m.closed = true
+	for id, t := range m.expiryTimers {
+		t.Stop()
+		delete(m.expiryTimers, id)
+	}
+	m.mu.Unlock()
 }
 
 func (m *AgentAccessManager) isDesktopMode() bool {
@@ -143,17 +166,17 @@ func canonicalCredentialsPayload(creds []agentCredentialRecord, updatedAt int64)
 }
 
 func (m *AgentAccessManager) loadAtStartup() {
-	var warnings []string
-
 	if raw, err := os.ReadFile(m.polPath); err == nil {
 		var df agentAccessDiskFile
 		if uerr := json.Unmarshal(raw, &df); uerr != nil {
-			warnings = append(warnings, "agent_access.json 解析失败，已自动关闭 Agent 接入，请在设置页重新确认")
+			m.policyTampered = true
+			m.policyTamperWarning = "agent_access.json 解析失败，已自动停用 Agent 接入，请在设置页重新确认并保存策略"
 			m.policy = defaultAgentAccessPolicy()
 		} else {
 			norm := normalizeLoadedPolicy(df.Policy)
 			if df.Signature == "" || !m.verifyBytes("agent-access-policy", canonicalPolicyPayload(df.Policy, df.UpdatedAt), df.Signature) {
-				warnings = append(warnings, "检测到 agent_access.json 与上次桌面界面写入不一致，已自动停用 Agent 接入，请核对策略后手动重新开启")
+				m.policyTampered = true
+				m.policyTamperWarning = "检测到 agent_access.json 与上次桌面界面写入不一致，已自动停用 Agent 接入，请核对策略后手动重新保存"
 				norm.Enabled = false
 			}
 			m.policy = norm
@@ -163,25 +186,90 @@ func (m *AgentAccessManager) loadAtStartup() {
 	if raw, err := os.ReadFile(m.credPath); err == nil {
 		var df agentCredentialsDiskFile
 		if uerr := json.Unmarshal(raw, &df); uerr != nil {
-			warnings = append(warnings, "agent_credentials.json 解析失败，已自动关闭 Agent 接入，请核对凭证列表")
+			m.credentialsTampered = true
+			m.credentialsTamperWarning = "agent_credentials.json 解析失败，已自动停用 Agent 接入，请点击「一键全部吊销」或重新清理凭证后开启"
 			m.policy.Enabled = false
 		} else {
-			if df.Signature == "" || !m.verifyBytes("agent-access-credentials", canonicalCredentialsPayload(df.Credentials, df.UpdatedAt), df.Signature) {
-				warnings = append(warnings, "检测到 agent_credentials.json 与上次桌面界面写入不一致，已自动停用 Agent 接入，请核对或吊销可疑凭证后重新开启")
+			sigValid := df.Signature != "" && m.verifyBytes("agent-access-credentials", canonicalCredentialsPayload(df.Credentials, df.UpdatedAt), df.Signature)
+			if !sigValid {
+				m.credentialsTampered = true
+				m.credentialsTamperWarning = "检测到 agent_credentials.json 与上次桌面界面写入不一致，已自动停用 Agent 接入；所有未验证凭证已隔离且禁止鉴权，请逐条确认或吊销"
 				m.policy.Enabled = false
 			}
+			hasUnverified := false
 			for _, rec := range df.Credentials {
 				if strings.TrimSpace(rec.CredentialID) == "" || strings.TrimSpace(rec.TokenHash) == "" {
 					continue
 				}
 				cp := rec
+				if !sigValid && cp.RevokedAt == 0 {
+					cp.Unverified = true
+				}
+				if cp.Unverified && cp.RevokedAt == 0 {
+					hasUnverified = true
+				}
 				m.creds[cp.CredentialID] = &cp
+			}
+			if hasUnverified && !m.credentialsTampered {
+				m.credentialsTampered = true
+				m.credentialsTamperWarning = "存在尚未确认的可疑凭证（已隔离且禁止鉴权），请在凭证列表中逐条确认保留或吊销"
+				m.policy.Enabled = false
 			}
 		}
 	}
 
-	if len(warnings) > 0 {
-		m.tamperWarning = strings.Join(warnings, "；")
+	nowMs := now()
+	for id, rec := range m.creds {
+		if rec != nil && rec.RevokedAt == 0 && !rec.Unverified && rec.ExpiresAt > 0 {
+			m.armExpiryTimerLocked(id, rec.ExpiresAt, nowMs)
+		}
+	}
+}
+
+func (m *AgentAccessManager) armExpiryTimerLocked(credentialID string, expiresAtMs, nowMs int64) {
+	if t, ok := m.expiryTimers[credentialID]; ok {
+		t.Stop()
+		delete(m.expiryTimers, credentialID)
+	}
+	if m.closed || expiresAtMs <= 0 {
+		return
+	}
+	delay := time.Duration(expiresAtMs-nowMs) * time.Millisecond
+	if delay <= 0 {
+		delay = time.Millisecond
+	}
+	m.expiryTimers[credentialID] = time.AfterFunc(delay, func() {
+		m.handleCredentialExpired(credentialID)
+	})
+}
+
+func (m *AgentAccessManager) stopExpiryTimerLocked(credentialID string) {
+	if t, ok := m.expiryTimers[credentialID]; ok {
+		t.Stop()
+		delete(m.expiryTimers, credentialID)
+	}
+}
+
+func (m *AgentAccessManager) handleCredentialExpired(credentialID string) {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return
+	}
+	delete(m.expiryTimers, credentialID)
+	rec := m.creds[credentialID]
+	if rec == nil || rec.RevokedAt > 0 || rec.ExpiresAt == 0 || now() < rec.ExpiresAt {
+		m.mu.Unlock()
+		return
+	}
+	onRevoke := m.onRevokeCredential
+	m.mu.Unlock()
+
+	if m.h != nil && m.h.remote != nil {
+		m.h.remote.DisconnectAgentCredential(credentialID)
+	}
+	if onRevoke != nil {
+		onRevoke(credentialID)
 	}
 }
 
@@ -250,7 +338,7 @@ func cloneAgentAccessPolicy(p AgentAccessPolicy) AgentAccessPolicy {
 }
 
 // SetLifecycleHooks wires task cancellation hooks (used by PR 2 TaskStore)
-// invoked whenever Agent access is disabled or a credential is revoked.
+// invoked whenever Agent access is disabled or a credential is revoked/expired.
 func (m *AgentAccessManager) SetLifecycleHooks(onDisable func(), onRevoke func(credentialID string)) {
 	m.mu.Lock()
 	m.onDisable = onDisable
@@ -263,8 +351,8 @@ func hashAgentToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// VerifyToken checks a bearer token in constant time against all active
-// (non-revoked, non-expired) credentials in memory.
+// VerifyToken checks a bearer token in constant time against all active,
+// verified (non-revoked, non-expired, non-unverified) credentials in memory.
 func (m *AgentAccessManager) VerifyToken(token string) (string, bool) {
 	if !m.IsEnabled() {
 		return "", false
@@ -284,7 +372,7 @@ func (m *AgentAccessManager) VerifyToken(token string) (string, bool) {
 	}
 	var matchedID string
 	for id, rec := range m.creds {
-		if rec == nil || rec.RevokedAt > 0 {
+		if rec == nil || rec.RevokedAt > 0 || rec.Unverified {
 			continue
 		}
 		if rec.ExpiresAt > 0 && nowMs >= rec.ExpiresAt {
@@ -302,8 +390,8 @@ func (m *AgentAccessManager) VerifyToken(token string) (string, bool) {
 	return matchedID, true
 }
 
-// IsCredentialActive verifies that credentialID still exists, is not revoked,
-// is not expired, and Agent access is still enabled.
+// IsCredentialActive verifies that credentialID still exists, is verified, is
+// not revoked, is not expired, and Agent access is still enabled.
 func (m *AgentAccessManager) IsCredentialActive(credentialID string) bool {
 	if !m.IsEnabled() || strings.TrimSpace(credentialID) == "" {
 		return false
@@ -315,7 +403,7 @@ func (m *AgentAccessManager) IsCredentialActive(credentialID string) bool {
 		return false
 	}
 	rec, ok := m.creds[credentialID]
-	if !ok || rec == nil || rec.RevokedAt > 0 {
+	if !ok || rec == nil || rec.RevokedAt > 0 || rec.Unverified {
 		return false
 	}
 	if rec.ExpiresAt > 0 && nowMs >= rec.ExpiresAt {
@@ -362,8 +450,9 @@ func (m *AgentAccessManager) ValidateAgentAllowed(agentID string) error {
 	return nil
 }
 
-// ValidateCwd checks that cwd exists, resolves symlinks, is inside AllowRoots,
-// and does not overlap Vane's own DataDir.
+// ValidateCwd checks that cwd exists, resolves symlinks & Windows junctions,
+// rejects UNC/network paths, is inside AllowRoots, and does not overlap Vane's
+// own DataDir.
 func (m *AgentAccessManager) ValidateCwd(cwd string) (string, error) {
 	p := m.Policy()
 	resolved, err := resolveRealDir(cwd)
@@ -388,40 +477,6 @@ func (m *AgentAccessManager) ValidateCwd(cwd string) (string, error) {
 	return "", fmt.Errorf("工作目录 %s 不在允许的白名单范围内", resolved)
 }
 
-func resolveRealDir(raw string) (string, error) {
-	s := expandHome(strings.TrimSpace(raw))
-	if s == "" {
-		return "", errors.New("目录路径不能为空")
-	}
-	abs, err := filepath.Abs(s)
-	if err != nil {
-		return "", err
-	}
-	realPath, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return "", err
-	}
-	info, err := os.Stat(realPath)
-	if err != nil {
-		return "", err
-	}
-	if !info.IsDir() {
-		return "", errors.New("目标路径不是目录")
-	}
-	return filepath.Clean(realPath), nil
-}
-
-func pathWithinDir(target, base string) bool {
-	rel, err := filepath.Rel(base, target)
-	if err != nil {
-		return false
-	}
-	if rel == "." {
-		return true
-	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
-}
-
 // rejectDataDirOverlap prevents AllowRoots or task cwds from covering or
 // entering Vane's own DataDir (which houses agent_access.json,
 // agent_credentials.json, remote.json, settings.json).
@@ -429,18 +484,27 @@ func (m *AgentAccessManager) rejectDataDirOverlap(realDir string) error {
 	if m.h == nil || strings.TrimSpace(m.h.opts.DataDir) == "" {
 		return nil
 	}
-	dataAbs, err := filepath.Abs(m.h.opts.DataDir)
+	dataResolved, err := resolveRealDir(m.h.opts.DataDir)
 	if err != nil {
-		return nil
+		dataAbs, aerr := filepath.Abs(m.h.opts.DataDir)
+		if aerr != nil {
+			return nil
+		}
+		dataResolved = filepath.Clean(dataAbs)
 	}
-	if eval, err := filepath.EvalSymlinks(dataAbs); err == nil {
-		dataAbs = eval
-	}
-	dataAbs = filepath.Clean(dataAbs)
-	if pathWithinDir(realDir, dataAbs) || pathWithinDir(dataAbs, realDir) {
+	if pathWithinDir(realDir, dataResolved) || pathWithinDir(dataResolved, realDir) {
 		return fmt.Errorf("目录 %s 覆盖或位于 Vane 数据目录内，已拒绝以保护本地配置与凭证", realDir)
 	}
 	return nil
+}
+
+func (m *AgentAccessManager) hasUnverifiedCredentialsLocked() bool {
+	for _, rec := range m.creds {
+		if rec != nil && rec.Unverified && rec.RevokedAt == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *AgentAccessManager) savePolicyLocked() error {
@@ -518,15 +582,27 @@ func (m *AgentAccessManager) status() AgentAccessStatus {
 		pol.Enabled = false
 	}
 	recs := m.sortedCredentialsLocked()
-	tamper := m.tamperWarning
+	polWarn := m.policyTamperWarning
+	credWarn := m.credentialsTamperWarning
 	m.mu.Unlock()
+
+	var combined []string
+	if polWarn != "" {
+		combined = append(combined, polWarn)
+	}
+	if credWarn != "" {
+		combined = append(combined, credWarn)
+	}
 
 	views := make([]AgentCredentialView, 0, len(recs))
 	for _, rec := range recs {
 		status := "active"
-		if rec.RevokedAt > 0 {
+		switch {
+		case rec.RevokedAt > 0:
 			status = "revoked"
-		} else if rec.ExpiresAt > 0 && nowMs >= rec.ExpiresAt {
+		case rec.Unverified:
+			status = "unverified"
+		case rec.ExpiresAt > 0 && nowMs >= rec.ExpiresAt:
 			status = "expired"
 		}
 		views = append(views, AgentCredentialView{
@@ -541,20 +617,22 @@ func (m *AgentAccessManager) status() AgentAccessStatus {
 	}
 
 	return AgentAccessStatus{
-		Policy:            pol,
-		Credentials:       views,
-		RemoteEnabled:     remoteEnabled,
-		RemoteRunning:     remoteRunning,
-		HostPubKey:        hostPub,
-		DeviceID:          deviceID,
-		Endpoints:         endpoints,
-		ActiveConnections: activeConns,
-		DesktopOnly:       !m.isDesktopMode(),
-		TamperWarning:     tamper,
+		Policy:                   pol,
+		Credentials:              views,
+		RemoteEnabled:            remoteEnabled,
+		RemoteRunning:            remoteRunning,
+		HostPubKey:               hostPub,
+		DeviceID:                 deviceID,
+		Endpoints:                endpoints,
+		ActiveConnections:        activeConns,
+		DesktopOnly:              !m.isDesktopMode(),
+		TamperWarning:            strings.Join(combined, "；"),
+		PolicyTamperWarning:      polWarn,
+		CredentialsTamperWarning: credWarn,
 	}
 }
 
-func (m *AgentAccessManager) syncLiveTaskAutoAllow(newMode string) {
+func (m *AgentAccessManager) syncLiveTaskAutoAllow() {
 	if m.h == nil {
 		return
 	}
@@ -571,7 +649,6 @@ func (m *AgentAccessManager) syncLiveTaskAutoAllow(newMode string) {
 		}
 		m.h.syncAutoAllowForConversation(id)
 	}
-	_ = newMode
 }
 
 // --------------------------------------------------------------- AgentAdmin
@@ -677,15 +754,35 @@ func (a *AgentAdmin) SavePolicy(policy AgentAccessPolicy, enableRemote bool) (Ag
 	}
 
 	m.mu.Lock()
+	if next.Enabled && (m.credentialsTampered || m.hasUnverifiedCredentialsLocked()) {
+		m.mu.Unlock()
+		return AgentAccessStatus{}, errors.New("检测到凭证文件存在未确认的异常变更，请先在凭证列表中逐条确认保留或吊销可疑凭证（或一键全部吊销）后再开启接入")
+	}
 	wasEnabled := m.policy.Enabled
 	prevMode := m.policy.PermissionMode
 	m.policy = next
-	m.tamperWarning = ""
+	m.policyTampered = false
+	m.policyTamperWarning = ""
 	saveErr := m.savePolicyLocked()
 	onDisable := m.onDisable
 	m.mu.Unlock()
+
+	// Always enforce runtime teardown BEFORE surfacing any disk write failure so
+	// disabling Agent Access immediately disconnects active sessions & cancels tasks.
+	if wasEnabled && !next.Enabled {
+		if a.h.remote != nil {
+			a.h.remote.DisconnectAllAgentSessions()
+		}
+		if onDisable != nil {
+			onDisable()
+		}
+	}
+	if prevMode != next.PermissionMode {
+		m.syncLiveTaskAutoAllow()
+	}
+
 	if saveErr != nil {
-		return AgentAccessStatus{}, saveErr
+		return m.status(), fmt.Errorf("策略已在内存中生效，但写入磁盘失败（重启后可能恢复）：%w", saveErr)
 	}
 
 	if enableRemote && next.Enabled {
@@ -696,23 +793,15 @@ func (a *AgentAdmin) SavePolicy(policy AgentAccessPolicy, enableRemote bool) (Ag
 		}
 	}
 
-	if wasEnabled && !next.Enabled {
-		if a.h.remote != nil {
-			a.h.remote.DisconnectAllAgentSessions()
-		}
-		if onDisable != nil {
-			onDisable()
-		}
-	} else if prevMode != next.PermissionMode {
-		m.syncLiveTaskAutoAllow(next.PermissionMode)
-	}
-
 	return m.status(), nil
 }
 
 // CreateCredential generates a high-entropy token (returned ONCE in plaintext),
 // persists only its SHA-256 hash in agent_credentials.json, and returns the
 // host public key & connection endpoints for MCP client setup.
+//
+// Creating a new credential NEVER clears credentialsTampered and NEVER promotes
+// quarantined Unverified records into verified credentials.
 func (a *AgentAdmin) CreateCredential(name string, ttlHours int) (AgentCredentialCreateResult, error) {
 	m, err := a.requireDesktop()
 	if err != nil {
@@ -742,11 +831,14 @@ func (a *AgentAdmin) CreateCredential(name string, ttlHours int) (AgentCredentia
 		TokenHash:    hashAgentToken(token),
 		CreatedAt:    createdAt,
 		ExpiresAt:    expiresAt,
+		Unverified:   false,
 	}
 
 	m.mu.Lock()
 	m.creds[rec.CredentialID] = rec
-	m.tamperWarning = ""
+	if expiresAt > 0 {
+		m.armExpiryTimerLocked(rec.CredentialID, expiresAt, createdAt)
+	}
 	saveErr := m.saveCredentialsLocked()
 	m.mu.Unlock()
 	if saveErr != nil {
@@ -770,6 +862,43 @@ func (a *AgentAdmin) CreateCredential(name string, ttlHours int) (AgentCredentia
 	}, nil
 }
 
+// ConfirmCredential explicitly approves a quarantined (unverified) credential
+// loaded from a tampered agent_credentials.json. Once all quarantined entries
+// are resolved (confirmed or revoked), the credentials tamper warning clears
+// and agent_credentials.json is re-signed cleanly.
+func (a *AgentAdmin) ConfirmCredential(credentialID string) (AgentAccessStatus, error) {
+	m, err := a.requireDesktop()
+	if err != nil {
+		return AgentAccessStatus{}, err
+	}
+	id := strings.TrimSpace(credentialID)
+	nowMs := now()
+	m.mu.Lock()
+	rec, ok := m.creds[id]
+	if !ok || rec == nil {
+		m.mu.Unlock()
+		return AgentAccessStatus{}, errors.New("凭证不存在")
+	}
+	if rec.RevokedAt > 0 {
+		m.mu.Unlock()
+		return AgentAccessStatus{}, errors.New("已吊销的凭证不能重新确认")
+	}
+	rec.Unverified = false
+	if rec.ExpiresAt > 0 {
+		m.armExpiryTimerLocked(id, rec.ExpiresAt, nowMs)
+	}
+	if !m.hasUnverifiedCredentialsLocked() {
+		m.credentialsTampered = false
+		m.credentialsTamperWarning = ""
+	}
+	saveErr := m.saveCredentialsLocked()
+	m.mu.Unlock()
+	if saveErr != nil {
+		return m.status(), fmt.Errorf("凭证已在内存中确认，但写入磁盘失败：%w", saveErr)
+	}
+	return m.status(), nil
+}
+
 // RevokeCredential revokes one credential, immediately disconnects all live
 // agent sessions bound to it, and cancels any running external tasks under it.
 func (a *AgentAdmin) RevokeCredential(credentialID string) (AgentAccessStatus, error) {
@@ -787,24 +916,32 @@ func (a *AgentAdmin) RevokeCredential(credentialID string) (AgentAccessStatus, e
 	if rec.RevokedAt == 0 {
 		rec.RevokedAt = now()
 	}
+	rec.Unverified = false
+	m.stopExpiryTimerLocked(id)
+	if !m.hasUnverifiedCredentialsLocked() {
+		m.credentialsTampered = false
+		m.credentialsTamperWarning = ""
+	}
 	saveErr := m.saveCredentialsLocked()
 	onRevoke := m.onRevokeCredential
 	m.mu.Unlock()
-	if saveErr != nil {
-		return AgentAccessStatus{}, saveErr
-	}
 
+	// Always disconnect & cancel tasks BEFORE returning any disk write error.
 	if a.h.remote != nil {
 		a.h.remote.DisconnectAgentCredential(id)
 	}
 	if onRevoke != nil {
 		onRevoke(id)
 	}
+	if saveErr != nil {
+		return m.status(), fmt.Errorf("凭证已在内存中吊销并断开连接，但写入磁盘失败（重启后可能恢复）：%w", saveErr)
+	}
 	return m.status(), nil
 }
 
-// RevokeAllCredentials revokes every active credential, immediately disconnects
-// all live agent sessions, and cancels all running external tasks.
+// RevokeAllCredentials revokes every active/unverified credential, immediately
+// disconnects all live agent sessions, and cancels all running external tasks.
+// Does NOT clear policyTamperWarning if agent_access.json was tampered.
 func (a *AgentAdmin) RevokeAllCredentials() (AgentAccessStatus, error) {
 	m, err := a.requireDesktop()
 	if err != nil {
@@ -812,24 +949,30 @@ func (a *AgentAdmin) RevokeAllCredentials() (AgentAccessStatus, error) {
 	}
 	ts := now()
 	m.mu.Lock()
-	for _, rec := range m.creds {
-		if rec != nil && rec.RevokedAt == 0 {
-			rec.RevokedAt = ts
+	for id, rec := range m.creds {
+		if rec != nil {
+			if rec.RevokedAt == 0 {
+				rec.RevokedAt = ts
+			}
+			rec.Unverified = false
 		}
+		m.stopExpiryTimerLocked(id)
 	}
-	m.tamperWarning = ""
+	m.credentialsTampered = false
+	m.credentialsTamperWarning = ""
 	saveErr := m.saveCredentialsLocked()
 	onDisable := m.onDisable
 	m.mu.Unlock()
-	if saveErr != nil {
-		return AgentAccessStatus{}, saveErr
-	}
 
+	// Always disconnect & cancel tasks BEFORE returning any disk write error.
 	if a.h.remote != nil {
 		a.h.remote.DisconnectAllAgentSessions()
 	}
 	if onDisable != nil {
 		onDisable()
+	}
+	if saveErr != nil {
+		return m.status(), fmt.Errorf("全部凭证已在内存中吊销并断开连接，但写入磁盘失败（重启后可能恢复）：%w", saveErr)
 	}
 	return m.status(), nil
 }

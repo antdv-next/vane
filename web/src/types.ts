@@ -1540,7 +1540,7 @@ export interface AgentCredentialView {
   expiresAt?: number;
   revokedAt?: number;
   lastUsedAt?: number;
-  status: "active" | "revoked" | "expired" | string;
+  status: "active" | "unverified" | "revoked" | "expired" | string;
 }
 
 export interface AgentCredentialCreateResult {
@@ -1562,4 +1562,6 @@ export interface AgentAccessStatus {
   activeConnections: number;
   desktopOnly: boolean;
   tamperWarning?: string;
+  policyTamperWarning?: string;
+  credentialsTamperWarning?: string;
 }

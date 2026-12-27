@@ -39,6 +39,8 @@ export interface AgentAccessStatus {
   activeConnections: number;
   desktopOnly: boolean;
   tamperWarning?: string;
+  policyTamperWarning?: string;
+  credentialsTamperWarning?: string;
 }
 
 /**
@@ -64,7 +66,7 @@ export interface AgentCredentialView {
   expiresAt?: number;
   revokedAt?: number;
   lastUsedAt?: number;
-  /** active | revoked | expired */
+  /** active | unverified | revoked | expired */
   status: string;
 }
 
@@ -2260,14 +2262,25 @@ export const Host = {
 
 export const AgentAdmin = {
   /**
+   * ConfirmCredential explicitly approves a quarantined (unverified) credential
+   * loaded from a tampered agent_credentials.json. Once all quarantined entries
+   * are resolved (confirmed or revoked), the credentials tamper warning clears
+   * and agent_credentials.json is re-signed cleanly.
+   */
+  confirmCredential: bind<[string], AgentAccessStatus>("AgentAdmin.ConfirmCredential", (credentialID: string) => [credentialID]),
+  /**
    * CreateCredential generates a high-entropy token (returned ONCE in plaintext),
    * persists only its SHA-256 hash in agent_credentials.json, and returns the
    * host public key & connection endpoints for MCP client setup.
+   *
+   * Creating a new credential NEVER clears credentialsTampered and NEVER promotes
+   * quarantined Unverified records into verified credentials.
    */
   createCredential: bind<[string, number], AgentCredentialCreateResult>("AgentAdmin.CreateCredential", (name: string, ttlHours: number) => [name, ttlHours]),
   /**
-   * RevokeAllCredentials revokes every active credential, immediately disconnects
-   * all live agent sessions, and cancels all running external tasks.
+   * RevokeAllCredentials revokes every active/unverified credential, immediately
+   * disconnects all live agent sessions, and cancels all running external tasks.
+   * Does NOT clear policyTamperWarning if agent_access.json was tampered.
    */
   revokeAllCredentials: bind<[], AgentAccessStatus>("AgentAdmin.RevokeAllCredentials", () => []),
   /**

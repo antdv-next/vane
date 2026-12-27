@@ -41,11 +41,16 @@ const (
 	remoteBlobChunkBytes    = 192 * 1024
 
 	// External Agent gateway handshake bounds (independent from human remote pool).
-	defaultAgentMaxUnauthConns = 32
-	agentAuthTimeout           = 10 * time.Second
-	agentAuthFailWindow        = time.Minute
-	agentAuthMaxFailures       = 20
+	defaultAgentMaxUnauthConns  = 32
+	agentAuthTimeout            = 10 * time.Second
+	agentPreAuthMaxPayloadBytes = 16 << 10 // 16 KiB before token auth succeeds
 )
+
+// agentAuthFailureDelay holds a failed unauthenticated connection briefly
+// inside its unauth concurrency slot before closing, throttling resource burn
+// without any global lockout that an anonymous attacker could abuse to DoS
+// legitimate token holders.
+var agentAuthFailureDelay = time.Second
 
 // remoteSessionReadTimeout closes half-open WebSockets that stop sending
 // application frames or client keepalive pings (sent every 20s).
@@ -156,7 +161,6 @@ type RemoteManager struct {
 	agentSessions       map[string]*remoteSession
 	unauthAgentConns    atomic.Int32
 	maxUnauthAgentConns int32
-	agentAuthFailTimes  []time.Time
 	calls               map[string]method
 	tunnelStatus        string // off | starting | running | error
 	tunnelURL           string

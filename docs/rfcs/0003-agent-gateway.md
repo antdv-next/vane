@@ -1,6 +1,6 @@
 # RFC 0003: 外部 Agent 远程调用网关（Agent-to-Machine · MCP / CLI · 桌面凭证与权限透传）
 
-- **状态**: Implemented (Phase 1 / v3.3 + 源码护栏)
+- **状态**: In Progress (v3.3 + 源码护栏；PR 1 已实现，PR 2 / PR 3 叠加推进中)
 - **日期**: 2026-12-27
 - **相关 Issue**: #76
 - **前置 RFC**: RFC 0001（零服务器远程控制）、RFC 0002（运行总览面板）
