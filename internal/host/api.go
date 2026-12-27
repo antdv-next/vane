@@ -369,8 +369,14 @@ func (a *API) Interrupt(ctx context.Context, id string, blocks []Block, idempote
 	return a.h.interrupt(context.WithoutCancel(ctx), id, blocks, idempotencyKey)
 }
 
-// Cancel stops the running turn.
+// Cancel stops the running turn. For external Agent gateway task conversations,
+// local desktop cancel routes through TaskStore so the task atomically moves to
+// cancelled and frees its concurrency slot (RFC 0003).
 func (a *API) Cancel(ctx context.Context, id string) error {
+	if m, ok := a.h.store.meta(id); ok && m.TaskID != "" && a.h.taskStore != nil {
+		_, err := a.h.taskStore.cancelByTaskID(ctx, m.TaskID, "机主已在本机取消任务")
+		return err
+	}
 	if a.h.liveState(id).Status != "running" {
 		return nil
 	}
@@ -378,7 +384,13 @@ func (a *API) Cancel(ctx context.Context, id string) error {
 }
 
 // Respond answers a permission request; an empty optionID dismisses it.
+// Shares Host-level per-requestId first-writer-wins locking with external
+// AgentGateway.RespondPermission so only one response reaches sidecar.
 func (a *API) Respond(ctx context.Context, id, requestID, optionID string) error {
+	if a.h.taskStore != nil {
+		_, err := a.h.taskStore.respondPermissionShared(ctx, id, requestID, optionID, "local")
+		return err
+	}
 	params := map[string]any{"requestId": requestID}
 	if optionID != "" {
 		params["optionId"] = optionID

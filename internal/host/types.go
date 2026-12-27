@@ -1361,3 +1361,73 @@ type AgentAccessStatus struct {
 	PolicyTamperWarning      string                `json:"policyTamperWarning,omitempty"`
 	CredentialsTamperWarning string                `json:"credentialsTamperWarning,omitempty"`
 }
+
+// SubmitTaskRequest is the AgentGateway.Submit payload (RFC 0003 Section 4).
+type SubmitTaskRequest struct {
+	IdempotencyKey string `json:"idempotencyKey"`
+	AgentID        string `json:"agentId"`
+	Cwd            string `json:"cwd"`
+	Prompt         string `json:"prompt"`
+	SourceTaskID   string `json:"sourceTaskId,omitempty"`
+	Worktree       bool   `json:"worktree,omitempty"`
+}
+
+// TaskPermissionOption describes one selectable ACP permission option.
+type TaskPermissionOption struct {
+	OptionID string `json:"optionId"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"` // allow_once | allow_always | reject_once | reject_always | ...
+}
+
+// TaskPendingPermission is one pending ACP permission request surfaced to the
+// token holder for passthrough approval.
+type TaskPendingPermission struct {
+	RequestID       string                 `json:"requestId"`
+	ToolCallTitle   string                 `json:"toolCallTitle,omitempty"`
+	ToolCallKind    string                 `json:"toolCallKind,omitempty"`
+	Command         string                 `json:"command,omitempty"`
+	FilePath        string                 `json:"filePath,omitempty"`
+	Detail          string                 `json:"detail,omitempty"`
+	DetailTruncated bool                   `json:"detailTruncated,omitempty"`
+	Options         []TaskPermissionOption `json:"options"`
+	CreatedAt       int64                  `json:"createdAt"`
+}
+
+// TaskSnapshot is the caller-visible state of one external Agent task.
+type TaskSnapshot struct {
+	TaskID                string                  `json:"taskId"`
+	State                 string                  `json:"state"` // queued | running | waiting_permission | succeeded | failed | cancelled
+	ConversationID        string                  `json:"conversationId"`
+	AgentID               string                  `json:"agentId"`
+	Cwd                   string                  `json:"cwd"`
+	Worktree              bool                    `json:"worktree,omitempty"`
+	WorktreeRepo          string                  `json:"worktreeRepo,omitempty"`
+	WorktreeBranch        string                  `json:"worktreeBranch,omitempty"`
+	WorktreeBase          string                  `json:"worktreeBase,omitempty"`
+	SourceTaskID          string                  `json:"sourceTaskId,omitempty"`
+	CreatedAt             int64                   `json:"createdAt"`
+	EndedAt               int64                   `json:"endedAt,omitempty"`
+	FinalText             string                  `json:"finalText,omitempty"`
+	FinalTextTruncated    bool                    `json:"finalTextTruncated,omitempty"`
+	ChangedFiles          []string                `json:"changedFiles"`
+	ChangedFilesTruncated bool                    `json:"changedFilesTruncated,omitempty"`
+	ChangedFilesNote      string                  `json:"changedFilesNote,omitempty"`
+	PendingRequests       []TaskPendingPermission `json:"pendingRequests"`
+	Error                 string                  `json:"error,omitempty"`
+	Revision              uint64                  `json:"revision"`
+}
+
+// RespondPermissionResult reports whether the caller's permission decision won
+// the host-level first-writer-wins race.
+type RespondPermissionResult struct {
+	Applied           bool   `json:"applied"`
+	State             string `json:"state"`
+	EffectiveOptionID string `json:"effectiveOptionId,omitempty"`
+	ResolvedBy        string `json:"resolvedBy,omitempty"` // external | local | auto
+}
+
+// ListTasksRequest filters AgentGateway.List results for the caller credential.
+type ListTasksRequest struct {
+	State string `json:"state,omitempty"`
+	Limit int    `json:"limit,omitempty"`
+}

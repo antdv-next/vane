@@ -440,6 +440,8 @@ interface Live {
   autoDeny: boolean;
   /** True when this live was created by ACP session/fork (shares the parent's connection). */
   forked: boolean;
+  /** True when this live belongs to an external Agent gateway task (RFC 0003). */
+  externalTask: boolean;
   buffer: SessionEvent[];
   timer: NodeJS.Timeout | null;
   /** Permission requests waiting on the user, so a closing session can release them. */
@@ -1541,7 +1543,7 @@ function enqueue(live: Live, event: SessionEvent): void {
 const agentTurnTails = new Map<string, Promise<void>>();
 const AGENT_TURN_CAP_MS = 30 * 60_000;
 
-function runAgentTurnLocked<T>(agentKey: string, fn: () => Promise<T>): Promise<T> {
+function runAgentTurnLocked<T>(agentKey: string, fn: () => Promise<T>, noCap = false): Promise<T> {
   const wait = (agentTurnTails.get(agentKey) ?? Promise.resolve()).then(
     () => undefined,
     () => undefined,
@@ -1550,14 +1552,15 @@ function runAgentTurnLocked<T>(agentKey: string, fn: () => Promise<T>): Promise<
   const myTurn = new Promise<void>((resolve) => (release = resolve));
   agentTurnTails.set(agentKey, wait.then(() => myTurn));
   return wait.then(async () => {
-    // Hard cap so a wedged turn cannot block the queue forever; the dangling
-    // prompt's late completion is ignored via live.promptSeq.
-    const cap = setTimeout(release, AGENT_TURN_CAP_MS);
-    cap.unref?.();
+    // Hard cap so a wedged human turn cannot block the queue forever; the dangling
+    // prompt's late completion is ignored via live.promptSeq. External Agent tasks
+    // have no task-level timeout (RFC 0003) and bypass the 30-minute lock cap.
+    const cap = noCap ? null : setTimeout(release, AGENT_TURN_CAP_MS);
+    cap?.unref?.();
     try {
       return await fn();
     } finally {
-      clearTimeout(cap);
+      if (cap) clearTimeout(cap);
       release();
     }
   });
@@ -1618,11 +1621,17 @@ function armWatchdog(live: Live, stage: 1 | 2 = 1): void {
             {
               type: "notice",
               level: "warn",
-              text: "该 Agent 已 10 分钟没有任何输出，可能已卡住；若仍无输出将在 20 分钟后自动中断本次回合",
+              text: live.externalTask
+                ? "该外部任务 Agent 已 10 分钟没有任何输出，可能已卡住；外部任务不会自动超时中断，可在需要时手动取消"
+                : "该 Agent 已 10 分钟没有任何输出，可能已卡住；若仍无输出将在 20 分钟后自动中断本次回合",
             },
           ],
         });
-        armWatchdog(live, 2);
+        // External Agent tasks keep the 10-minute silence notice for visibility,
+        // but disable the 30-minute automatic force-cancel watchdog (RFC 0003).
+        if (!live.externalTask) {
+          armWatchdog(live, 2);
+        }
       } else {
         forceCancel(live, "Agent 长时间没有任何输出（30 分钟），已自动中断本次回合，可重试或停止该成员");
       }
@@ -2222,6 +2231,7 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
         autoAllow: params?.autoAllow === true,
         autoDeny: params?.autoDeny === true,
         forked: Boolean(forkFrom) || btw,
+        externalTask: params?.externalTask === true,
         buffer: [],
         timer: null,
         pendingPermissions: new Set(),
@@ -2310,7 +2320,7 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
         if (live.cancelGen !== cancelGen) return { stopReason: "cancelled" };
       }
       return { stopReason: "cancelled" };
-    })
+    }, live.externalTask)
       .then((result) => {
         if (live.promptSeq !== seq) return;
         if (live.cancelTimer) {

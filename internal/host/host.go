@@ -145,6 +145,7 @@ type Host struct {
 	remote       *RemoteManager
 	agentAccess  *AgentAccessManager
 	agentGateway *AgentGateway
+	taskStore    *TaskStore
 	// Optional hook installed by TaskStore (PR 2) so API.Delete blocks deleting
 	// a task conversation while its external task is non-terminal.
 	isExternalTaskNonTerminal func(taskID string) bool
@@ -384,6 +385,7 @@ func New(opts Options) (*Host, error) {
 	h.remote = newRemoteManager(h)
 	h.agentAccess = newAgentAccessManager(h)
 	h.agentGateway = newAgentGateway(h)
+	h.taskStore = newTaskStore(h)
 	h.scheduler = newBotScheduler(h, schedSt)
 	h.transfer = newTransferManager(h)
 	h.opts.Push = func(p Push) {
@@ -414,6 +416,9 @@ func (h *Host) AgentAccess() *AgentAccessManager { return h.agentAccess }
 
 // AgentGateway returns the host's external Agent RPC gateway.
 func (h *Host) AgentGateway() *AgentGateway { return h.agentGateway }
+
+// TaskStore returns the host's external Agent task store.
+func (h *Host) TaskStore() *TaskStore { return h.taskStore }
 
 func (h *Host) resolveConnectCwd(m Meta) (string, error) {
 	sessionCwd, err := canonicalDir(m.Cwd)
@@ -1252,6 +1257,9 @@ func (h *Host) open(ctx context.Context, m Meta) (LiveState, string, error) {
 		"cwd":       sessionCwd,
 		"autoAllow": h.effectiveAutoAllow(m),
 	}
+	if m.TaskID != "" {
+		params["externalTask"] = true
+	}
 	if m.Ephemeral {
 		// A btw session must not run tools: Claude disables its built-ins via
 		// _meta (in the sidecar), and every agent also auto-rejects permission
@@ -1552,7 +1560,96 @@ func (h *Host) sendWithKey(ctx context.Context, id string, blocks []Block, idemp
 	if err := h.guardExternalTaskConversation(id, "Send"); err != nil {
 		return err
 	}
+	if err := h.guardWorktreeOccupiedByTask(id); err != nil {
+		return err
+	}
 	return h.sendWithKeyInternal(ctx, id, blocks, idempotencyKey)
+}
+
+// sendExternalTaskPrompt is the internal gateway-only entry for dispatching a
+// task's initial prompt (after connect() & initial-mode verification).
+func (h *Host) sendExternalTaskPrompt(ctx context.Context, id string, blocks []Block, continuationPrefix string) error {
+	m, ok := h.store.meta(id)
+	if !ok {
+		return errors.New("对话不存在")
+	}
+	blocks = stripInjectedBlocks(blocks)
+	if len(blocks) == 0 {
+		return errors.New("消息不能为空")
+	}
+	if strings.TrimSpace(continuationPrefix) != "" {
+		out := make([]Block, len(blocks))
+		injected := false
+		for i, b := range blocks {
+			cp := make(Block, len(b))
+			for k, v := range b {
+				cp[k] = v
+			}
+			if !injected && cp["type"] == "text" {
+				s, _ := cp["text"].(string)
+				cp["text"] = continuationPrefix + "\n\n" + s
+				injected = true
+			}
+			out[i] = cp
+		}
+		if !injected {
+			out = append([]Block{{"type": "text", "text": continuationPrefix}}, out...)
+		}
+		blocks = out
+	}
+
+	text := ""
+	for _, b := range blocks {
+		if b["type"] == "text" {
+			s, _ := b["text"].(string)
+			text += s
+		}
+	}
+	userEv := Event{
+		"type":      "user_message",
+		"id":        newID(),
+		"blocks":    blocks,
+		"agentId":   m.AgentID,
+		"agentName": m.AgentName,
+		"t":         now(),
+	}
+	h.emit(id, userEv)
+	displayText := stripDisplayContext(text)
+	m, _ = h.store.update(id, func(mm *Meta) {
+		mm.UpdatedAt = now()
+		if p := oneLine(displayText, 80); p != "" {
+			mm.Preview = p
+		}
+		if !mm.TitleLocked && mm.Title == "新对话" {
+			if t := cleanTitle(displayText, 120); t != "" {
+				mm.Title = t
+			}
+		}
+	})
+	h.pushMeta(m)
+
+	h.liveMu.Lock()
+	l := h.lives[id]
+	if l == nil {
+		h.liveMu.Unlock()
+		return errors.New("连接已断开")
+	}
+	sid := l.acpSessionID
+	l.state.Status = "running"
+	l.state.TurnStartedAt = now()
+	h.liveMu.Unlock()
+	if sid != "" {
+		if updated, ok := h.store.update(id, func(mm *Meta) { mm.AcpSessionID = sid }); ok {
+			h.pushMeta(updated)
+		}
+	}
+	h.pushLive(id)
+
+	sc, err := h.sidecar()
+	if err != nil {
+		return err
+	}
+	return sc.call(ctx, "prompt", map[string]any{"key": id, "blocks": blocks}, nil)
 }
 
 func (h *Host) sendWithKeyInternal(ctx context.Context, id string, blocks []Block, idempotencyKey string) error {
@@ -1762,6 +1859,9 @@ func (h *Host) steer(ctx context.Context, id string, blocks []Block, idempotency
 	if err := h.guardExternalTaskConversation(id, "Steer"); err != nil {
 		return SteerResult{}, err
 	}
+	if err := h.guardWorktreeOccupiedByTask(id); err != nil {
+		return SteerResult{}, err
+	}
 	m, ok := h.store.meta(id)
 	if !ok {
 		return SteerResult{}, errors.New("对话不存在")
@@ -1850,6 +1950,9 @@ func (h *Host) steer(ctx context.Context, id string, blocks []Block, idempotency
 // soon as the cancelled turn settles (explicit interrupt semantics).
 func (h *Host) interrupt(ctx context.Context, id string, blocks []Block, idempotencyKey string) error {
 	if err := h.guardExternalTaskConversation(id, "Interrupt"); err != nil {
+		return err
+	}
+	if err := h.guardWorktreeOccupiedByTask(id); err != nil {
 		return err
 	}
 	if _, ok := h.store.meta(id); !ok {
@@ -1968,11 +2071,18 @@ func (h *Host) agentEvents(id string, events []Event) {
 	}
 	h.liveMu.Unlock()
 	ephemeral := false
+	isExternalTask := false
 	if m, ok := h.store.meta(id); ok {
 		ephemeral = m.Ephemeral
+		isExternalTask = m.TaskID != ""
 	}
 	if len(keep) > 0 {
 		h.emit(id, keep...)
+		if h.taskStore != nil && isExternalTask {
+			for _, ev := range keep {
+				h.taskStore.onAgentEvent(id, ev)
+			}
+		}
 		settled := map[string]bool{}
 		for _, ev := range keep {
 			if t, _ := ev["type"].(string); t == "permission_resolved" {
@@ -2016,7 +2126,7 @@ func (h *Host) agentEvents(id string, events []Event) {
 							_ = h.opts.Notify(id, nTitle, "需要你的确认", nBody, settings.NotifySound)
 						}
 					}
-					if h.remote != nil {
+					if h.remote != nil && !isExternalTask {
 						h.remote.notifyRemoteWebhooks("need_you", id, title, detail)
 					}
 				}
@@ -2029,7 +2139,10 @@ func (h *Host) agentEvents(id string, events []Event) {
 			turnEnd["scheduled"] = true
 		}
 		h.finishTurn(id, turnEnd)
-		if h.remote != nil && !wasScheduled && !ephemeral {
+		if h.taskStore != nil && isExternalTask {
+			h.taskStore.onTurnFinished(id, turnEnd)
+		}
+		if h.remote != nil && !wasScheduled && !ephemeral && !isExternalTask {
 			reason, _ := turnEnd["stopReason"].(string)
 			errMsg, _ := turnEnd["error"].(string)
 			if reason == "end_turn" || reason == "error" || reason == "max_tokens" || reason == "refusal" || errMsg != "" {
@@ -2066,6 +2179,9 @@ func (h *Host) sessionClosed(id, reason string) {
 	h.releaseBotRun(id)
 	if h.scheduler != nil {
 		h.scheduler.onSessionClosed(id, reason)
+	}
+	if h.taskStore != nil {
+		h.taskStore.onSessionClosed(id, reason)
 	}
 	h.pushLive(id)
 }

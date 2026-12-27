@@ -9,15 +9,17 @@ import (
 )
 
 const (
-	handoffContextOpenTag  = "<handoff-context>"
-	handoffContextCloseTag = "</handoff-context>"
-	forkContextOpenTag     = "<fork-context>"
-	forkContextCloseTag    = "</fork-context>"
-	importContextOpenTag   = "<import-context>"
-	importContextCloseTag  = "</import-context>"
-	maxHandoffChars        = 24000
-	maxHandoffTurns        = 20
-	maxHandoffEntryChars   = 3200
+	handoffContextOpenTag          = "<handoff-context>"
+	handoffContextCloseTag         = "</handoff-context>"
+	forkContextOpenTag             = "<fork-context>"
+	forkContextCloseTag            = "</fork-context>"
+	importContextOpenTag           = "<import-context>"
+	importContextCloseTag          = "</import-context>"
+	taskContinuationContextOpenTag = "<task-continuation-context>"
+	taskContinuationContextClose   = "</task-continuation-context>"
+	maxHandoffChars                = 24000
+	maxHandoffTurns                = 20
+	maxHandoffEntryChars           = 3200
 )
 
 const handoffContextHeader = "以下是本对话此前与其他 Agent 的历史记录。用户刚刚将对话切换给你继续处理，请结合这些上下文和当前工作目录中的最新文件状态无缝衔接，无需重复已完成的工作。"
@@ -25,6 +27,8 @@ const handoffContextHeader = "以下是本对话此前与其他 Agent 的历史�
 const forkContextHeader = "以下是本对话在分叉前已经完成的历史记录（分叉点之前的对话）。用户从那里分叉出了这个新会话，请把它当作已经发生的上下文，直接继续处理，无需重复已完成的工作。"
 
 const importContextHeader = "以下是用户从其他环境导入本对话时带来的历史记录。导入后这是新会话，并非原 Agent 的原生会话；请把这些历史当作已经发生的对话，结合当前工作目录继续处理，无需重复已完成的工作。"
+
+const taskContinuationContextHeader = "以下是外部 Agent 上一任务已经完成的历史摘要。这是一个引用上一任务创建的新会话，请把它当作已经发生的上下文，结合当前工作目录中的最新文件状态继续完成本次任务，无需重复已完成的工作。"
 
 // switchAgent changes a conversation's active ACP agent (and optional model)
 // without losing its transcript. When prior messages exist, PendingHandoff is
@@ -130,6 +134,12 @@ func stripImportContext(text string) string {
 	return stripContextTag(text, importContextOpenTag, importContextCloseTag)
 }
 
+// stripTaskContinuationContext removes a prepended <task-continuation-context>
+// wrapper injected when continuing from a prior external Agent task.
+func stripTaskContinuationContext(text string) string {
+	return stripContextTag(text, taskContinuationContextOpenTag, taskContinuationContextClose)
+}
+
 func stripContextTag(text, openTag, closeTag string) string {
 	trimmed := strings.TrimSpace(text)
 	if !strings.HasPrefix(trimmed, openTag) {
@@ -143,12 +153,12 @@ func stripContextTag(text, openTag, closeTag string) string {
 }
 
 // stripDisplayContext removes the <bot-context> wrapper plus every injected
-// context block (handoff, fork, import) from either end of it.
+// context block (handoff, fork, import, task-continuation) from either end of it.
 func stripDisplayContext(text string) string {
 	for i := 0; i < 64; i++ {
 		before := text
 		text = stripBotContext(text)
-		text = stripImportContext(stripForkContext(stripHandoffContext(text)))
+		text = stripTaskContinuationContext(stripImportContext(stripForkContext(stripHandoffContext(text))))
 		if text == before {
 			break
 		}
@@ -156,19 +166,22 @@ func stripDisplayContext(text string) string {
 	return text
 }
 
-// stripInjectedBlocks removes any stale <handoff-context> / <fork-context>
-// prefix from outgoing blocks (e.g. when retrying a turn that carried one).
+// stripInjectedBlocks removes any stale <handoff-context> / <fork-context> /
+// <import-context> / <task-continuation-context> prefix from outgoing blocks.
 func stripInjectedBlocks(blocks []Block) []Block {
 	out := make([]Block, 0, len(blocks))
 	for _, b := range blocks {
 		if b["type"] == "text" {
 			if s, ok := b["text"].(string); ok {
 				trimmed := strings.TrimSpace(s)
-				if strings.HasPrefix(trimmed, handoffContextOpenTag) || strings.HasPrefix(trimmed, forkContextOpenTag) || strings.HasPrefix(trimmed, importContextOpenTag) {
+				if strings.HasPrefix(trimmed, handoffContextOpenTag) ||
+					strings.HasPrefix(trimmed, forkContextOpenTag) ||
+					strings.HasPrefix(trimmed, importContextOpenTag) ||
+					strings.HasPrefix(trimmed, taskContinuationContextOpenTag) {
 					cleaned := s
 					for i := 0; i < 64; i++ {
 						before := cleaned
-						cleaned = stripImportContext(stripForkContext(stripHandoffContext(cleaned)))
+						cleaned = stripTaskContinuationContext(stripImportContext(stripForkContext(stripHandoffContext(cleaned))))
 						if cleaned == before || cleaned == "" {
 							break
 						}
@@ -242,6 +255,10 @@ func buildForkContext(events []Event) string {
 
 func buildImportContext(events []Event) string {
 	return buildContextSummary(events, importContextHeader)
+}
+
+func buildTaskContinuationContext(events []Event) string {
+	return buildContextSummary(events, taskContinuationContextHeader)
 }
 
 // injectImportContextIfNeeded prepends the copied pre-import transcript to the

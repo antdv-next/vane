@@ -43,7 +43,7 @@ func (g *AgentGateway) AllowedMethod(method string) bool {
 // non-revoked, non-expired agent caller and desktop mode) and dispatches only
 // whitelisted AgentGateway methods.
 func (g *AgentGateway) Dispatch(ctx context.Context, caller AgentCaller, method string, args []json.RawMessage) (any, error) {
-	if g == nil || g.h == nil || g.h.agentAccess == nil {
+	if g == nil || g.h == nil || g.h.agentAccess == nil || g.h.taskStore == nil {
 		return nil, errors.New("Agent 网关未初始化")
 	}
 	if strings.TrimSpace(caller.CredentialID) == "" {
@@ -55,7 +55,64 @@ func (g *AgentGateway) Dispatch(ctx context.Context, caller AgentCaller, method 
 	if !g.AllowedMethod(method) {
 		return nil, fmt.Errorf("Agent 网关不支持的方法：%s", method)
 	}
-	// PR 2 implements the full TaskStore and execution handlers behind these
-	// whitelisted methods.
-	return nil, fmt.Errorf("AgentGateway.%s 将在 PR 2（任务执行与权限透传）中启用", method)
+
+	switch method {
+	case "Submit":
+		var req SubmitTaskRequest
+		if len(args) < 1 || json.Unmarshal(args[0], &req) != nil {
+			return nil, errors.New("Submit 参数无效，需要 SubmitTaskRequest")
+		}
+		return g.h.taskStore.Submit(ctx, caller, req)
+
+	case "Get":
+		var taskID string
+		if len(args) < 1 || json.Unmarshal(args[0], &taskID) != nil {
+			return nil, errors.New("Get 参数无效，需要 taskId")
+		}
+		return g.h.taskStore.Get(caller, taskID)
+
+	case "Wait":
+		var taskID string
+		var afterRev uint64
+		var timeoutSec int
+		if len(args) < 1 || json.Unmarshal(args[0], &taskID) != nil {
+			return nil, errors.New("Wait 参数无效，需要 taskId")
+		}
+		if len(args) >= 2 && len(args[1]) > 0 {
+			_ = json.Unmarshal(args[1], &afterRev)
+		}
+		if len(args) >= 3 && len(args[2]) > 0 {
+			_ = json.Unmarshal(args[2], &timeoutSec)
+		}
+		return g.h.taskStore.Wait(ctx, caller, taskID, afterRev, timeoutSec)
+
+	case "Cancel":
+		var taskID string
+		if len(args) < 1 || json.Unmarshal(args[0], &taskID) != nil {
+			return nil, errors.New("Cancel 参数无效，需要 taskId")
+		}
+		return g.h.taskStore.Cancel(ctx, caller, taskID)
+
+	case "List":
+		var req ListTasksRequest
+		if len(args) >= 1 && len(args[0]) > 0 {
+			if err := json.Unmarshal(args[0], &req); err != nil {
+				return nil, fmt.Errorf("List 参数无效：%w", err)
+			}
+		}
+		return g.h.taskStore.List(caller, req)
+
+	case "RespondPermission":
+		var taskID, requestID, optionID string
+		if len(args) < 3 ||
+			json.Unmarshal(args[0], &taskID) != nil ||
+			json.Unmarshal(args[1], &requestID) != nil ||
+			json.Unmarshal(args[2], &optionID) != nil {
+			return nil, errors.New("RespondPermission 参数无效，需要 (taskId, requestId, optionId)")
+		}
+		return g.h.taskStore.RespondPermission(ctx, caller, taskID, requestID, optionID)
+
+	default:
+		return nil, fmt.Errorf("Agent 网关不支持的方法：%s", method)
+	}
 }
