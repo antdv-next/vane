@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/antdv-next/x-chat/internal/host"
 )
@@ -16,9 +17,14 @@ const (
 	mcpProtocolLatest = "2025-06-18"
 )
 
+// eofShutdownGrace gives short in-flight requests a brief window to finish
+// writing their responses after stdin EOF before cancelling long polls (wait_task).
+var mcpEOFShutdownGrace = 2 * time.Second
+
+// 2025-03-26 is omitted because it requires JSON-RPC batch arrays; clients
+// requesting it negotiate to 2025-06-18 cleanly.
 var supportedMCPProtocolVersions = []string{
 	"2025-06-18",
-	"2025-03-26",
 	"2024-11-05",
 }
 
@@ -122,19 +128,36 @@ func (s *MCPServer) ServeStdio(ctx context.Context, r io.Reader, w io.Writer) er
 	}()
 
 	var wg sync.WaitGroup
-	defer wg.Wait()
+	waitWithGrace := func(grace time.Duration) {
+		done := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+			return
+		case <-time.After(grace):
+			s.cancelAllInflight()
+			<-done
+		}
+	}
 
 	for {
 		select {
 		case <-ctx.Done():
 			s.cancelAllInflight()
+			wg.Wait()
 			return ctx.Err()
 		case item := <-lines:
 			if item.err != nil {
 				s.cancelAllInflight()
+				wg.Wait()
 				return item.err
 			}
 			if item.eof {
+				// Let short requests finish writing, then cancel long polls (e.g. 60s wait_task).
+				waitWithGrace(mcpEOFShutdownGrace)
 				return nil
 			}
 			line := strings.TrimSpace(item.line)

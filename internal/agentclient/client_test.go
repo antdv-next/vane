@@ -341,6 +341,55 @@ func TestMCPServerContextCancelExitsImmediatelyAndHandlesConcurrentPing(t *testi
 	case <-time.After(500 * time.Millisecond):
 		t.Fatalf("ServeStdio did not exit promptly upon ctx cancellation")
 	}
+
+	// 2) Handshake respects ctx cancellation immediately when peer accepts WS but stays silent.
+	silentAccept := httptest.NewServer(websocket.Handler(func(ws *websocket.Conn) {
+		defer ws.Close()
+		var hello string
+		_ = websocket.Message.Receive(ws, &hello)
+		time.Sleep(5 * time.Second)
+	}))
+	defer silentAccept.Close()
+	dummyPub, _, _ := ed25519.GenerateKey(rand.Reader)
+	c2, _ := New(Config{
+		URL:        "ws" + strings.TrimPrefix(silentAccept.URL, "http"),
+		HostPubKey: b64uEncode(dummyPub),
+		Token:      "vane_at_cancel_handshake_test_123456",
+	})
+	defer c2.Close()
+	hsCtx, hsCancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+	defer hsCancel()
+	hsStart := time.Now()
+	if err := c2.Connect(hsCtx); err == nil {
+		t.Fatalf("expected handshake cancelled")
+	}
+	if time.Since(hsStart) > time.Second {
+		t.Fatalf("handshake did not abort promptly on ctx cancel (took %v)", time.Since(hsStart))
+	}
+
+	// 3) Cancelling one RPC does NOT tear down the shared connection for sibling requests.
+	if err := client.Connect(context.Background()); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	client.mu.Lock()
+	connBefore := client.conn
+	client.mu.Unlock()
+	cancelledCtx, cancelOne := context.WithCancel(context.Background())
+	cancelOne()
+	if _, err := client.List(cancelledCtx, host.ListTasksRequest{}); err == nil {
+		t.Fatalf("expected pre-cancelled RPC to fail")
+	}
+	client.mu.Lock()
+	connAfter := client.conn
+	client.mu.Unlock()
+	select {
+	case <-connBefore.done:
+		t.Fatalf("cancelling one RPC must NOT close the shared connection")
+	default:
+	}
+	if connAfter != connBefore {
+		t.Fatalf("expected shared connection preserved")
+	}
 }
 
 func TestAgentClientDetectsSilentNetworkDrop(t *testing.T) {

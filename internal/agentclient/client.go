@@ -210,7 +210,8 @@ type liveConn struct {
 func (lc *liveConn) close() {
 	lc.closeOnce.Do(func() {
 		close(lc.done)
-		_ = lc.ws.Close()
+		// Notify all pending RPC waiters FIRST so a blocked writer holding ws's
+		// internal write mutex cannot stall waiters inside ws.Close().
 		lc.pendingMu.Lock()
 		for id, p := range lc.pending {
 			select {
@@ -220,6 +221,9 @@ func (lc *liveConn) close() {
 			delete(lc.pending, id)
 		}
 		lc.pendingMu.Unlock()
+		// Force any blocked read/write on ws to fail immediately before closing.
+		_ = lc.ws.SetDeadline(time.Now())
+		_ = lc.ws.Close()
 	})
 }
 
@@ -379,6 +383,11 @@ func (c *Client) dialAndHandshake(ctx context.Context) (*liveConn, error) {
 		deadline = d
 	}
 	_ = ws.SetDeadline(deadline)
+	// Abort server_hello / agent_auth reads immediately if ctx is cancelled (e.g. Ctrl+C).
+	stopHandshakeCancel := context.AfterFunc(ctx, func() {
+		_ = ws.SetDeadline(time.Now())
+	})
+	defer stopHandshakeCancel()
 
 	clientPub, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -519,6 +528,12 @@ func (c *Client) dialAndHandshake(ctx context.Context) (*liveConn, error) {
 	}
 
 	// Single writer goroutine preserves strict monotonic AES-GCM seq order.
+	// Enforce a bounded write deadline per frame so a stalled/silent peer cannot
+	// block the writer mutex indefinitely when sending large prompts.
+	writeTimeout := 3 * c.cfg.HeartbeatInterval
+	if writeTimeout < 150*time.Millisecond {
+		writeTimeout = 150 * time.Millisecond
+	}
 	go func() {
 		defer lc.close()
 		for {
@@ -526,6 +541,7 @@ func (c *Client) dialAndHandshake(ctx context.Context) (*liveConn, error) {
 			case <-lc.done:
 				return
 			case plain := <-lc.outCh:
+				_ = lc.ws.SetWriteDeadline(time.Now().Add(writeTimeout))
 				if err := websocket.Message.Send(lc.ws, lc.cipher.seal(plain)); err != nil {
 					return
 				}
@@ -629,6 +645,11 @@ func (c *Client) call(ctx context.Context, method string, args ...any) (json.Raw
 			lc.pendingMu.Lock()
 			delete(lc.pending, id)
 			lc.pendingMu.Unlock()
+			// If the caller cancelled ctx, return immediately WITHOUT tearing down
+			// the shared connection for sibling concurrent requests.
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			lc.close()
 			lastErr = err
 			continue

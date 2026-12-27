@@ -9,12 +9,19 @@ import (
 
 const attachParentProcess = ^uintptr(0) // (DWORD)-1
 
-// attachParentConsoleIfNeeded reconnects stdout/stderr to the caller's terminal
-// when Vane (built with -H=windowsgui) is invoked as a CLI subcommand (`vane agent ...`).
-// If stdout is already redirected to a pipe or file, it is left untouched.
+func isRedirectedStdFile(f *os.File) bool {
+	st, err := f.Stat()
+	return err == nil && (st.Mode()&os.ModeCharDevice) == 0 && st.Size() >= 0
+}
+
+// attachParentConsoleIfNeeded reconnects stdout and/or stderr to the caller's
+// terminal independently when Vane (built with -H=windowsgui) is invoked as a
+// CLI subcommand (`vane agent ...`). Redirected streams (e.g. `> out.json`) are
+// preserved so stderr errors remain visible on the terminal even when stdout is redirected.
 func attachParentConsoleIfNeeded() {
-	if st, err := os.Stdout.Stat(); err == nil && (st.Mode()&os.ModeCharDevice) == 0 && st.Size() >= 0 {
-		// Piped or file-redirected stdout is already usable.
+	needStdout := !isRedirectedStdFile(os.Stdout)
+	needStderr := !isRedirectedStdFile(os.Stderr)
+	if !needStdout && !needStderr {
 		return
 	}
 	k32 := syscall.NewLazyDLL("kernel32.dll")
@@ -23,8 +30,14 @@ func attachParentConsoleIfNeeded() {
 	if r == 0 {
 		return
 	}
-	if conOut, err := os.OpenFile("CONOUT$", os.O_WRONLY, 0); err == nil {
-		os.Stdout = conOut
-		os.Stderr = conOut
+	if needStdout {
+		if conOut, err := os.OpenFile("CONOUT$", os.O_WRONLY, 0); err == nil {
+			os.Stdout = conOut
+		}
+	}
+	if needStderr {
+		if conErr, err := os.OpenFile("CONOUT$", os.O_WRONLY, 0); err == nil {
+			os.Stderr = conErr
+		}
 	}
 }
