@@ -12,7 +12,15 @@ import (
 	"github.com/antdv-next/x-chat/internal/host"
 )
 
-const mcpProtocolVersion = "2024-11-05"
+const (
+	mcpProtocolLatest = "2025-06-18"
+)
+
+var supportedMCPProtocolVersions = []string{
+	"2025-06-18",
+	"2025-03-26",
+	"2024-11-05",
+}
 
 type jsonRPCRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -23,7 +31,7 @@ type jsonRPCRequest struct {
 
 type jsonRPCResponse struct {
 	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id,omitempty"`
+	ID      json.RawMessage `json:"id"`
 	Result  any             `json:"result,omitempty"`
 	Error   *jsonRPCError   `json:"error,omitempty"`
 }
@@ -37,7 +45,12 @@ type jsonRPCError struct {
 type MCPServer struct {
 	client  *Client
 	version string
+
 	writeMu sync.Mutex
+
+	stateMu         sync.Mutex
+	protocolVersion string
+	inflight        map[string]context.CancelFunc
 }
 
 // NewMCPServer wraps an authenticated AgentGateway Client as a stdio MCP server.
@@ -45,43 +58,165 @@ func NewMCPServer(client *Client, version string) *MCPServer {
 	if strings.TrimSpace(version) == "" {
 		version = "0.1.5"
 	}
-	return &MCPServer{client: client, version: version}
+	return &MCPServer{
+		client:          client,
+		version:         version,
+		protocolVersion: mcpProtocolLatest,
+		inflight:        map[string]context.CancelFunc{},
+	}
+}
+
+func canonicalJSONID(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return ""
+	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err == nil {
+		if b, merr := json.Marshal(v); merr == nil {
+			return string(b)
+		}
+	}
+	return trimmed
+}
+
+func negotiateMCPVersion(requested string) string {
+	req := strings.TrimSpace(requested)
+	for _, v := range supportedMCPProtocolVersions {
+		if v == req {
+			return v
+		}
+	}
+	return mcpProtocolLatest
+}
+
+func (s *MCPServer) supportsStructuredContent() bool {
+	s.stateMu.Lock()
+	ver := s.protocolVersion
+	s.stateMu.Unlock()
+	return ver >= "2025-06-18"
 }
 
 // ServeStdio reads newline-delimited JSON-RPC 2.0 MCP requests from r and writes
-// responses to w until EOF or ctx cancellation.
+// responses to w until EOF or ctx cancellation. Each request runs in its own
+// goroutine so long wait_task calls never block ping or cancel_task, and
+// ctx cancellation exits immediately even while stdin is idle.
 func (s *MCPServer) ServeStdio(ctx context.Context, r io.Reader, w io.Writer) error {
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
-	for scanner.Scan() {
-		if ctx.Err() != nil {
+	type scanItem struct {
+		line string
+		err  error
+		eof  bool
+	}
+	lines := make(chan scanItem, 16)
+	go func() {
+		scanner := bufio.NewScanner(r)
+		scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
+		for scanner.Scan() {
+			lines <- scanItem{line: scanner.Text()}
+		}
+		if err := scanner.Err(); err != nil {
+			lines <- scanItem{err: err}
+		} else {
+			lines <- scanItem{eof: true}
+		}
+	}()
+
+	var wg sync.WaitGroup
+	defer wg.Wait()
+
+	for {
+		select {
+		case <-ctx.Done():
+			s.cancelAllInflight()
 			return ctx.Err()
-		}
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		var req jsonRPCRequest
-		if err := json.Unmarshal([]byte(line), &req); err != nil {
-			_ = s.writeResponse(w, jsonRPCResponse{
-				JSONRPC: "2.0",
-				Error:   &jsonRPCError{Code: -32700, Message: "parse error"},
-			})
-			continue
-		}
-		// JSON-RPC notifications (no id) require no response.
-		if len(req.ID) == 0 || string(req.ID) == "null" {
-			continue
-		}
-		resp := s.handleRequest(ctx, req)
-		if err := s.writeResponse(w, resp); err != nil {
-			return err
+		case item := <-lines:
+			if item.err != nil {
+				s.cancelAllInflight()
+				return item.err
+			}
+			if item.eof {
+				return nil
+			}
+			line := strings.TrimSpace(item.line)
+			if line == "" {
+				continue
+			}
+			var req jsonRPCRequest
+			if err := json.Unmarshal([]byte(line), &req); err != nil {
+				_ = s.writeResponse(w, jsonRPCResponse{
+					JSONRPC: "2.0",
+					ID:      json.RawMessage("null"),
+					Error:   &jsonRPCError{Code: -32700, Message: "parse error"},
+				})
+				continue
+			}
+
+			// Handle notifications (no id).
+			idKey := canonicalJSONID(req.ID)
+			if idKey == "" {
+				if req.Method == "notifications/cancelled" {
+					s.handleCancelNotification(req.Params)
+				}
+				continue
+			}
+
+			reqCtx, reqCancel := context.WithCancel(ctx)
+			s.stateMu.Lock()
+			s.inflight[idKey] = reqCancel
+			s.stateMu.Unlock()
+
+			wg.Add(1)
+			go func(r jsonRPCRequest, key string, rCtx context.Context, cancel context.CancelFunc) {
+				defer wg.Done()
+				defer func() {
+					cancel()
+					s.stateMu.Lock()
+					delete(s.inflight, key)
+					s.stateMu.Unlock()
+				}()
+				resp := s.handleRequest(rCtx, r)
+				// Do not write a response if the client explicitly cancelled this request.
+				if rCtx.Err() != nil && ctx.Err() == nil {
+					return
+				}
+				_ = s.writeResponse(w, resp)
+			}(req, idKey, reqCtx, reqCancel)
 		}
 	}
-	return scanner.Err()
+}
+
+func (s *MCPServer) cancelAllInflight() {
+	s.stateMu.Lock()
+	for id, cancel := range s.inflight {
+		cancel()
+		delete(s.inflight, id)
+	}
+	s.stateMu.Unlock()
+}
+
+func (s *MCPServer) handleCancelNotification(params json.RawMessage) {
+	var p struct {
+		RequestID json.RawMessage `json:"requestId"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil {
+		return
+	}
+	key := canonicalJSONID(p.RequestID)
+	if key == "" {
+		return
+	}
+	s.stateMu.Lock()
+	cancel := s.inflight[key]
+	s.stateMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 func (s *MCPServer) writeResponse(w io.Writer, resp jsonRPCResponse) error {
+	if len(resp.ID) == 0 {
+		resp.ID = json.RawMessage("null")
+	}
 	b, err := json.Marshal(resp)
 	if err != nil {
 		return err
@@ -95,11 +230,19 @@ func (s *MCPServer) writeResponse(w io.Writer, resp jsonRPCResponse) error {
 func (s *MCPServer) handleRequest(ctx context.Context, req jsonRPCRequest) jsonRPCResponse {
 	switch req.Method {
 	case "initialize":
+		var p struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		negotiated := negotiateMCPVersion(p.ProtocolVersion)
+		s.stateMu.Lock()
+		s.protocolVersion = negotiated
+		s.stateMu.Unlock()
 		return jsonRPCResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
 			Result: map[string]any{
-				"protocolVersion": mcpProtocolVersion,
+				"protocolVersion": negotiated,
 				"capabilities": map[string]any{
 					"tools": map[string]any{},
 				},
@@ -212,7 +355,15 @@ func (s *MCPServer) handleToolCall(ctx context.Context, req jsonRPCRequest) json
 			}
 		}
 		if err == nil {
-			out, err = s.client.List(ctx, arg)
+			var tasks []host.TaskSnapshot
+			tasks, err = s.client.List(ctx, arg)
+			if err == nil {
+				if tasks == nil {
+					tasks = []host.TaskSnapshot{}
+				}
+				// Wrap array inside an object to conform strictly to MCP structuredContent schema.
+				out = map[string]any{"tasks": tasks}
+			}
 		}
 
 	default:
@@ -237,16 +388,19 @@ func (s *MCPServer) handleToolCall(ctx context.Context, req jsonRPCRequest) json
 	}
 
 	textBytes, _ := json.MarshalIndent(out, "", "  ")
+	res := map[string]any{
+		"isError": false,
+		"content": []map[string]any{
+			{"type": "text", "text": string(textBytes)},
+		},
+	}
+	if s.supportsStructuredContent() {
+		res["structuredContent"] = out
+	}
 	return jsonRPCResponse{
 		JSONRPC: "2.0",
 		ID:      req.ID,
-		Result: map[string]any{
-			"isError": false,
-			"content": []map[string]any{
-				{"type": "text", "text": string(textBytes)},
-			},
-			"structuredContent": out,
-		},
+		Result:  res,
 	}
 }
 

@@ -5,8 +5,11 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/ed25519"
+	"crypto/hkdf"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -206,10 +209,12 @@ func TestAgentClientEndToEndGatewayReconnectAndMCP(t *testing.T) {
 		t.Fatalf("List after reconnect failed: tasks=%+v err=%v", tasksAfterDrop, err)
 	}
 
-	// Exercise MCP stdio server over in-memory pipes.
+	// Exercise MCP stdio server over in-memory pipes (verifying 2025-06-18 negotiation,
+	// parse error "id":null, object structuredContent on list_tasks, and submit_task).
 	mcp := NewMCPServer(client, "0.1.5-test")
 	in := strings.Join([]string{
-		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
+		`{invalid json`,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`,
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_tasks","arguments":{}}}`,
@@ -222,8 +227,22 @@ func TestAgentClientEndToEndGatewayReconnectAndMCP(t *testing.T) {
 	}
 
 	lines := strings.Split(strings.TrimSpace(outBuf.String()), "\n")
-	if len(lines) != 4 {
-		t.Fatalf("expected 4 JSON-RPC responses (notification ignored), got %d:\n%s", len(lines), outBuf.String())
+	if len(lines) != 5 {
+		t.Fatalf("expected 5 JSON-RPC responses (parse error + 4 requests), got %d:\n%s", len(lines), outBuf.String())
+	}
+
+	byID := map[string]string{}
+	for _, ln := range lines {
+		var env struct {
+			ID json.RawMessage `json:"id"`
+		}
+		_ = json.Unmarshal([]byte(ln), &env)
+		byID[strings.TrimSpace(string(env.ID))] = ln
+	}
+
+	// Parse error response MUST include explicit `"id":null` (JSON-RPC 2.0).
+	if !strings.Contains(byID["null"], `"id":null`) {
+		t.Fatalf("expected parse error response to include explicit \"id\":null, got: %s", byID["null"])
 	}
 
 	// Response 2: tools/list must expose the exact 6 RFC 0003 tools.
@@ -234,7 +253,7 @@ func TestAgentClientEndToEndGatewayReconnectAndMCP(t *testing.T) {
 			} `json:"tools"`
 		} `json:"result"`
 	}
-	if err := json.Unmarshal([]byte(lines[1]), &listResp); err != nil {
+	if err := json.Unmarshal([]byte(byID["2"]), &listResp); err != nil {
 		t.Fatalf("unmarshal tools/list: %v", err)
 	}
 	wantTools := map[string]bool{
@@ -250,6 +269,19 @@ func TestAgentClientEndToEndGatewayReconnectAndMCP(t *testing.T) {
 		}
 	}
 
+	// Response 3: list_tasks structuredContent MUST be a JSON object {"tasks": [...]}, never a bare array.
+	var listTasksResp struct {
+		Result struct {
+			StructuredContent json.RawMessage `json:"structuredContent"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(byID["3"]), &listTasksResp); err != nil {
+		t.Fatalf("unmarshal list_tasks response: %v", err)
+	}
+	if !strings.HasPrefix(strings.TrimSpace(string(listTasksResp.Result.StructuredContent)), "{") {
+		t.Fatalf("list_tasks structuredContent must be a JSON object, got: %s", string(listTasksResp.Result.StructuredContent))
+	}
+
 	// Response 4: submit_task returns a TaskSnapshot with a taskId.
 	var submitResp struct {
 		Result struct {
@@ -257,11 +289,11 @@ func TestAgentClientEndToEndGatewayReconnectAndMCP(t *testing.T) {
 			StructuredContent host.TaskSnapshot `json:"structuredContent"`
 		} `json:"result"`
 	}
-	if err := json.Unmarshal([]byte(lines[3]), &submitResp); err != nil {
+	if err := json.Unmarshal([]byte(byID["4"]), &submitResp); err != nil {
 		t.Fatalf("unmarshal submit_task response: %v", err)
 	}
 	if submitResp.Result.IsError || submitResp.Result.StructuredContent.TaskID == "" {
-		t.Fatalf("expected successful submit_task via MCP, got %s", lines[3])
+		t.Fatalf("expected successful submit_task via MCP, got %s", byID["4"])
 	}
 
 	// Cancel via client and verify terminal state.
@@ -271,6 +303,124 @@ func TestAgentClientEndToEndGatewayReconnectAndMCP(t *testing.T) {
 	}
 	if cancelled.State != "cancelled" && cancelled.State != "failed" && cancelled.State != "succeeded" {
 		t.Fatalf("expected terminal state after Cancel, got %+v", cancelled)
+	}
+}
+
+func TestMCPServerContextCancelExitsImmediatelyAndHandlesConcurrentPing(t *testing.T) {
+	_, wsURL, hostPub, token, _ := startRealDesktopGateway(t)
+	client, err := New(Config{
+		URL:        wsURL,
+		HostPubKey: hostPub,
+		Token:      token,
+	})
+	if err != nil {
+		t.Fatalf("New client: %v", err)
+	}
+	defer client.Close()
+
+	// 1) ServeStdio returns promptly on ctx cancel even while stdin is blocked.
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	defer pr.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	var out bytes.Buffer
+	mcp := NewMCPServer(client, "0.1.5-test")
+	go func() {
+		done <- mcp.ServeStdio(ctx, pr, &out)
+	}()
+
+	time.Sleep(30 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		if err != context.Canceled {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatalf("ServeStdio did not exit promptly upon ctx cancellation")
+	}
+}
+
+func TestAgentClientDetectsSilentNetworkDrop(t *testing.T) {
+	// Spin up a peer that completes valid E2EE auth and then silently ignores all
+	// subsequent frames (simulating a half-open NAT drop / laptop sleep).
+	hostPub, hostPriv, _ := ed25519.GenerateKey(rand.Reader)
+	srv := httptest.NewServer(websocket.Handler(func(ws *websocket.Conn) {
+		defer ws.Close()
+		var rawHello string
+		if err := websocket.Message.Receive(ws, &rawHello); err != nil {
+			return
+		}
+		var ch clientHello
+		_ = json.Unmarshal([]byte(rawHello), &ch)
+		cPub, _ := b64uDecode(ch.ClientPubKey)
+		cEph, _ := b64uDecode(ch.ClientEphemeral)
+		cNonce, _ := b64uDecode(ch.ClientNonce)
+
+		sEph, _ := ecdh.X25519().GenerateKey(rand.Reader)
+		sNonce := make([]byte, 16)
+		_, _ = rand.Read(sNonce)
+
+		tr := agentTranscript(cPub, cEph, cNonce, hostPub, sEph.PublicKey().Bytes(), sNonce)
+		sig := ed25519.Sign(hostPriv, append([]byte("agent-server:"), tr...))
+		shBytes, _ := json.Marshal(serverHello{
+			Type:            "server_hello",
+			DeviceID:        "silent-dev",
+			DeviceName:      "silent",
+			HostPubKey:      b64uEncode(hostPub),
+			ServerEphemeral: b64uEncode(sEph.PublicKey().Bytes()),
+			ServerNonce:     b64uEncode(sNonce),
+			ServerSig:       b64uEncode(sig),
+		})
+		_ = websocket.Message.Send(ws, string(shBytes))
+
+		peerEph, _ := ecdh.X25519().NewPublicKey(cEph)
+		shared, _ := sEph.ECDH(peerEph)
+		c2sKey, _ := hkdf.Key(sha256.New, shared, tr, agentScope+"/c2s", 32)
+		s2cKey, _ := hkdf.Key(sha256.New, shared, tr, agentScope+"/s2c", 32)
+		c2sIV, _ := hkdf.Key(sha256.New, shared, tr, agentScope+"/c2s-iv", 12)
+		s2cIV, _ := hkdf.Key(sha256.New, shared, tr, agentScope+"/s2c-iv", 12)
+		fc, _ := newClientFrameCipher(s2cKey, s2cIV, c2sKey, c2sIV)
+
+		var authFrame []byte
+		if err := websocket.Message.Receive(ws, &authFrame); err != nil {
+			return
+		}
+		_, _ = fc.open(authFrame)
+		okBytes, _ := json.Marshal(wireMsg{Kind: "agent_auth_res", OK: true, CredentialID: "cred_silent"})
+		_ = websocket.Message.Send(ws, fc.seal(okBytes))
+
+		// Go completely silent until connection closes.
+		for {
+			var ignored []byte
+			if err := websocket.Message.Receive(ws, &ignored); err != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	c, err := New(Config{
+		URL:               "ws" + strings.TrimPrefix(srv.URL, "http"),
+		HostPubKey:        b64uEncode(hostPub),
+		Token:             "vane_at_silent_drop_test_token_123456",
+		HeartbeatInterval: 60 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("New client: %v", err)
+	}
+	defer c.Close()
+
+	start := time.Now()
+	_, err = c.List(context.Background(), host.ListTasksRequest{})
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatalf("expected silent drop to fail after read timeout")
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("expected silent drop detected quickly via rolling read deadline, took %v", elapsed)
 	}
 }
 

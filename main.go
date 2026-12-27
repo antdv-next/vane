@@ -481,6 +481,7 @@ func main() {
 		case "mcp":
 			os.Exit(runMCP(os.Args[2:]))
 		case "agent":
+			attachParentConsoleIfNeeded()
 			os.Exit(runAgentCLI(os.Args[2:], os.Stdout, os.Stderr))
 		}
 	}

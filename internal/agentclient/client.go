@@ -360,7 +360,9 @@ func (c *Client) dialAndHandshake(ctx context.Context) (*liveConn, error) {
 		}
 		wsCfg.Header.Set("Authorization", "Bearer "+tok)
 	}
-	ws, err := websocket.DialConfig(wsCfg)
+	dialCtx, cancelDial := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancelDial()
+	ws, err := wsCfg.DialContext(dialCtx)
 	if err != nil {
 		return nil, fmt.Errorf("连接 Vane 失败：%w", err)
 	}
@@ -531,10 +533,17 @@ func (c *Client) dialAndHandshake(ctx context.Context) (*liveConn, error) {
 		}
 	}()
 
-	// Reader goroutine dispatches rpc_res & pong frames.
+	// Reader goroutine dispatches rpc_res & pong frames and enforces a rolling
+	// read deadline (3 heartbeat intervals) so silent network drops (half-open
+	// NAT/sleep) close the dead socket and trigger transparent reconnect.
+	readTimeout := 3 * c.cfg.HeartbeatInterval
+	if readTimeout < 150*time.Millisecond {
+		readTimeout = 150 * time.Millisecond
+	}
 	go func() {
 		defer lc.close()
 		for {
+			_ = lc.ws.SetReadDeadline(time.Now().Add(readTimeout))
 			var frame []byte
 			if err := websocket.Message.Receive(lc.ws, &frame); err != nil {
 				return

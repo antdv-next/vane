@@ -23,26 +23,44 @@ func runMCP(args []string) int {
 	}
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	url := fs.String("url", os.Getenv(agentclient.EnvURL), "Vane 远程 WebSocket 地址（ws:// 或 wss://，默认读取 VANE_URL）")
-	hostPub := fs.String("host-pub-key", os.Getenv(agentclient.EnvHostPubKey), "目标主机 Ed25519 公钥 base64url（默认读取 VANE_HOST_PUB_KEY）")
+	// Keep all defaults empty so -h / flag errors NEVER print secret env values.
+	url := fs.String("url", "", "Vane 远程 WebSocket 地址（ws:// 或 wss://，未传则读取 VANE_URL）")
+	hostPub := fs.String("host-pub-key", "", "目标主机 Ed25519 公钥 base64url（未传则读取 VANE_HOST_PUB_KEY）")
 	tokenFile := fs.String("token-file", "", "0600 权限的 Token 文件路径（未传则读取 VANE_TOKEN）")
-	relayToken := fs.String("relay-token", os.Getenv(agentclient.EnvRelayToken), "可选自建 Relay Bearer Token（默认读取 VANE_RELAY_TOKEN）")
+	relayTokenFile := fs.String("relay-token-file", "", "可选自建 Relay Bearer Token 文件路径（0600 权限，未传则读取 VANE_RELAY_TOKEN）")
 	clientName := fs.String("name", "vane-mcp", "客户端标识名称")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "vane mcp 不接受额外位置参数：%s（请将 flag 放在命令最前）\n", strings.Join(fs.Args(), " "))
+		return 2
+	}
 
+	resolvedURL := strings.TrimSpace(*url)
+	if resolvedURL == "" {
+		resolvedURL = strings.TrimSpace(os.Getenv(agentclient.EnvURL))
+	}
+	resolvedHostPub := strings.TrimSpace(*hostPub)
+	if resolvedHostPub == "" {
+		resolvedHostPub = strings.TrimSpace(os.Getenv(agentclient.EnvHostPubKey))
+	}
 	token, err := agentclient.LoadToken(*tokenFile)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
+	relayToken, err := agentclient.LoadRelayToken(*relayTokenFile)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
 	client, err := agentclient.New(agentclient.Config{
-		URL:        *url,
-		HostPubKey: *hostPub,
+		URL:        resolvedURL,
+		HostPubKey: resolvedHostPub,
 		Token:      token,
 		ClientName: *clientName,
-		RelayToken: *relayToken,
+		RelayToken: relayToken,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -83,13 +101,13 @@ func runAgentCLI(args []string, stdout, stderr io.Writer) int {
 
 	fs := flag.NewFlagSet("agent "+sub, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	url := fs.String("url", os.Getenv(agentclient.EnvURL), "Vane 远程 WebSocket 地址")
-	hostPub := fs.String("host-pub-key", os.Getenv(agentclient.EnvHostPubKey), "目标主机 Ed25519 公钥")
+	// Keep defaults empty so -h / parse errors NEVER leak secret env values.
+	url := fs.String("url", "", "Vane 远程 WebSocket 地址（未传则读取 VANE_URL）")
+	hostPub := fs.String("host-pub-key", "", "目标主机 Ed25519 公钥（未传则读取 VANE_HOST_PUB_KEY）")
 	tokenFile := fs.String("token-file", "", "0600 权限的 Token 文件路径（未传则读取 VANE_TOKEN）")
-	relayToken := fs.String("relay-token", os.Getenv(agentclient.EnvRelayToken), "可选自建 Relay Bearer Token")
+	relayTokenFile := fs.String("relay-token-file", "", "可选自建 Relay Bearer Token 文件路径（0600 权限，未传则读取 VANE_RELAY_TOKEN）")
 	asJSON := fs.Bool("json", false, "以 JSON 格式输出结果")
 
-	// Subcommand-specific flags
 	var (
 		idempKey   string
 		agentID    string
@@ -102,6 +120,7 @@ func runAgentCLI(args []string, stdout, stderr io.Writer) int {
 		state      string
 		limit      int
 	)
+	expectedPos := 0
 	switch sub {
 	case "submit":
 		fs.StringVar(&idempKey, "idempotency-key", "", "幂等去重键（留空自动生成）")
@@ -110,14 +129,19 @@ func runAgentCLI(args []string, stdout, stderr io.Writer) int {
 		fs.StringVar(&prompt, "prompt", "", "任务指令（必填）")
 		fs.StringVar(&sourceTask, "source-task", "", "可选：引用同凭证已终态任务续跑")
 		fs.BoolVar(&worktree, "worktree", false, "在独立 git worktree 中执行")
+		expectedPos = 0
 	case "wait":
 		fs.Uint64Var(&afterRev, "after-revision", 0, "等待版本号大于该值")
 		fs.IntVar(&timeoutSec, "timeout", 30, "单次等待秒数（1-60）")
+		expectedPos = 1
 	case "list":
 		fs.StringVar(&state, "state", "", "按状态过滤")
 		fs.IntVar(&limit, "limit", 50, "返回条数上限")
-	case "get", "cancel", "respond":
-		// positional args parsed after flags
+		expectedPos = 0
+	case "get", "cancel":
+		expectedPos = 1
+	case "respond":
+		expectedPos = 3
 	default:
 		fmt.Fprintf(stderr, "未知子命令：%s\n\n", sub)
 		printAgentCLIUsage(stderr)
@@ -128,18 +152,35 @@ func runAgentCLI(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	pos := fs.Args()
+	if len(pos) > expectedPos {
+		fmt.Fprintf(stderr, "多余的位置参数：%s（请将 --json 等选项放在位置参数之前）\n", strings.Join(pos[expectedPos:], " "))
+		return 2
+	}
 
+	resolvedURL := strings.TrimSpace(*url)
+	if resolvedURL == "" {
+		resolvedURL = strings.TrimSpace(os.Getenv(agentclient.EnvURL))
+	}
+	resolvedHostPub := strings.TrimSpace(*hostPub)
+	if resolvedHostPub == "" {
+		resolvedHostPub = strings.TrimSpace(os.Getenv(agentclient.EnvHostPubKey))
+	}
 	token, err := agentclient.LoadToken(*tokenFile)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
+	relayToken, err := agentclient.LoadRelayToken(*relayTokenFile)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
 	client, err := agentclient.New(agentclient.Config{
-		URL:        *url,
-		HostPubKey: *hostPub,
+		URL:        resolvedURL,
+		HostPubKey: resolvedHostPub,
 		Token:      token,
 		ClientName: "vane-agent-cli",
-		RelayToken: *relayToken,
+		RelayToken: relayToken,
 	})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -150,9 +191,7 @@ func runAgentCLI(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	var (
-		result any
-	)
+	var result any
 	switch sub {
 	case "submit":
 		if strings.TrimSpace(agentID) == "" || strings.TrimSpace(prompt) == "" {
@@ -220,7 +259,23 @@ func printAgentCLIHuman(w io.Writer, result any) {
 		if len(v.PendingRequests) > 0 {
 			fmt.Fprintf(w, "Pending permissions (%d):\n", len(v.PendingRequests))
 			for _, p := range v.PendingRequests {
-				fmt.Fprintf(w, "  - [%s] %s (%s)\n", p.RequestID, p.ToolCallTitle, p.Command)
+				fmt.Fprintf(w, "  - [%s] %s", p.RequestID, p.ToolCallTitle)
+				if p.ToolCallKind != "" {
+					fmt.Fprintf(w, " (%s)", p.ToolCallKind)
+				}
+				fmt.Fprintln(w)
+				if p.Command != "" {
+					fmt.Fprintf(w, "      command:  %s\n", p.Command)
+				}
+				if p.FilePath != "" {
+					fmt.Fprintf(w, "      filePath: %s\n", p.FilePath)
+				}
+				if p.Detail != "" {
+					fmt.Fprintf(w, "      detail:   %s\n", p.Detail)
+				}
+				if p.DetailTruncated {
+					fmt.Fprintln(w, "      [警告] 详情已截断（detailTruncated=true）：外部调用方仅允许选 reject_once，如需批准请在本机桌面端查看完整内容")
+				}
 				for _, opt := range p.Options {
 					fmt.Fprintf(w, "      optionId=%s kind=%s name=%s\n", opt.OptionID, opt.Kind, opt.Name)
 				}
@@ -252,9 +307,9 @@ func printAgentCLIHuman(w io.Writer, result any) {
 
 func printAgentCLIUsage(w io.Writer) {
 	fmt.Fprintln(w, `用法：
-  vane mcp   [--url ...] [--host-pub-key ...] [--token-file ...]
+  vane mcp   [--url ...] [--host-pub-key ...] [--token-file ...] [--relay-token-file ...]
   vane agent <submit|get|wait|cancel|respond|list> [flags] [args]
 
-凭证仅支持通过环境变量 VANE_TOKEN 或 --token-file（0600 权限）提供。
+凭证仅支持通过环境变量 VANE_TOKEN / VANE_RELAY_TOKEN 或 0600 权限文件提供（禁止明文 --token / --relay-token 参数）。
 凭证签发与权限策略仅限在 Vane 桌面端「设置 → Agent 接入」界面管理。`)
 }

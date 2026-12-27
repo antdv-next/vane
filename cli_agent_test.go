@@ -31,6 +31,40 @@ func TestAgentCLIRejectsPlaintextTokenAndNoLocalMinting(t *testing.T) {
 			t.Fatalf("expected desktop-only message for %v, got: %s", forbidden, errBuf.String())
 		}
 	}
+
+	// Reject plaintext --relay-token flag and never print VANE_RELAY_TOKEN on -h or bogus flags.
+	t.Setenv(agentclient.EnvRelayToken, "SUPER_SECRET_RELAY_TOKEN_DO_NOT_PRINT")
+	out.Reset()
+	errBuf.Reset()
+	if code := runAgentCLI([]string{"list", "--relay-token", "leak"}, &out, &errBuf); code == 0 {
+		t.Fatalf("expected --relay-token rejected")
+	}
+	out.Reset()
+	errBuf.Reset()
+	_ = runAgentCLI([]string{"list", "-h"}, &out, &errBuf)
+	if strings.Contains(out.String()+errBuf.String(), "SUPER_SECRET_RELAY_TOKEN_DO_NOT_PRINT") {
+		t.Fatalf("help output leaked VANE_RELAY_TOKEN!")
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := runAgentCLI([]string{"get", "task-1", "--json"}, &out, &errBuf); code == 0 {
+		t.Fatalf("expected trailing flag after positional arg rejected")
+	}
+
+	// Human output displays filePath, detail, and detailTruncated warning.
+	out.Reset()
+	printAgentCLIHuman(&out, host.TaskSnapshot{
+		TaskID: "task-1", State: "waiting_permission", AgentID: "claude-code",
+		PendingRequests: []host.TaskPendingPermission{{
+			RequestID: "req-1", ToolCallTitle: "Edit", ToolCallKind: "edit",
+			FilePath: "/repo/a.go", Detail: `{"path":"/repo/a.go"}`, DetailTruncated: true,
+			Options: []host.TaskPermissionOption{{OptionID: "r1", Kind: "reject_once", Name: "拒绝"}},
+		}},
+	})
+	rendered := out.String()
+	if !strings.Contains(rendered, "/repo/a.go") || !strings.Contains(rendered, "detailTruncated=true") {
+		t.Fatalf("expected human output to include filePath and detailTruncated warning, got:\n%s", rendered)
+	}
 }
 
 func TestAgentCLIListJSONEndToEnd(t *testing.T) {
