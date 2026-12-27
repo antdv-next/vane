@@ -1406,6 +1406,8 @@ func transferPortableMeta(m Meta) Meta {
 	out.BotName = ""
 	out.Ephemeral = false
 	out.BtwParentID = ""
+	out.TaskID = ""
+	out.TaskCredentialID = ""
 	out.ScheduleJobID = ""
 	out.ScheduleJobName = ""
 	out.Status = ""

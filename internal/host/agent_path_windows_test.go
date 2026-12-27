@@ -3,6 +3,7 @@
 package host
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -27,6 +28,7 @@ func TestWindowsJunctionCannotEscapeAllowRootsOrReachDataDir(t *testing.T) {
 	if out, err := exec.Command("cmd", "/c", "mklink", "/J", escapeJunction, outsideDir).CombinedOutput(); err != nil {
 		t.Fatalf("mklink /J escape failed: %v (%s)", err, string(out))
 	}
+	t.Cleanup(func() { _ = os.Remove(escapeJunction) })
 	if _, err := h.AgentAccess().ValidateCwd(escapeJunction); err == nil {
 		t.Fatalf("expected Windows junction escaping AllowRoots to be rejected")
 	}
@@ -35,6 +37,7 @@ func TestWindowsJunctionCannotEscapeAllowRootsOrReachDataDir(t *testing.T) {
 	if out, err := exec.Command("cmd", "/c", "mklink", "/J", dataDirJunction, dataDir).CombinedOutput(); err != nil {
 		t.Fatalf("mklink /J dataDir failed: %v (%s)", err, string(out))
 	}
+	t.Cleanup(func() { _ = os.Remove(dataDirJunction) })
 	if _, err := h.AgentAccess().ValidateCwd(dataDirJunction); err == nil {
 		t.Fatalf("expected Windows junction targeting DataDir to be rejected")
 	}
