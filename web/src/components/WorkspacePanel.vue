@@ -511,7 +511,7 @@ const viewportWidth = ref(typeof window !== "undefined" ? window.innerWidth : 12
 const availableMainWidth = computed(() => Math.max(320, viewportWidth.value - (store.sidebarCollapsed ? 0 : 272)));
 const maxWorkspaceWidth = computed(() => {
   const avail = availableMainWidth.value;
-  const minChat = avail >= 800 ? 520 : Math.max(280, Math.floor(avail * 0.45));
+  const minChat = Math.min(520, Math.max(280, Math.floor(avail * 0.45)));
   return Math.max(240, avail - minChat);
 });
 const expandedWidth = computed(() =>

@@ -1,16 +1,13 @@
 <script setup lang="ts">
-import { MenuUnfoldOutlined } from "@antdv-next/icons";
 import { Icon } from "@iconify/vue";
 import { Tooltip, message } from "antdv-next";
 import { computed, watch } from "vue";
 import { effortTierOf, resolveModelLabel, resolveThoughtLabel } from "../modelOptions";
-import { hasTrafficLights, isMac, openBotChat, openBotPanel, openBots, probeModels, store } from "../store";
+import { openBotChat, openBotPanel, openBots, probeModels, store } from "../store";
 import type { Bot } from "../types";
 import BotAvatar from "./BotAvatar.vue";
 import BotPlayground from "./BotPlayground.vue";
-import OverviewActivityPill from "./OverviewActivityPill.vue";
 import ProviderIcon from "./ProviderIcon.vue";
-import WindowControls from "./WindowControls.vue";
 
 const bots = computed(() => store.settings?.bots ?? []);
 
@@ -59,33 +56,6 @@ async function chatWith(botId: string) {
 
 <template>
   <div class="flex-1 min-w-0 flex flex-col h-full min-h-0">
-    <header class="flex-none h-titlebar flex items-center justify-between px-3 bg-transparent drag">
-      <div class="flex items-center gap-2 no-drag" :class="{ 'pl-[66px]': hasTrafficLights && store.sidebarCollapsed }">
-        <Tooltip v-if="store.sidebarCollapsed" :title="`展开侧栏 (${isMac ? '⌘' : 'Ctrl'} B)`" :mouse-enter-delay="0.4">
-          <button class="icon-btn text-[14px]" @click="store.sidebarCollapsed = false">
-            <MenuUnfoldOutlined />
-          </button>
-        </Tooltip>
-      </div>
-      <div class="flex items-center gap-[2px] no-drag">
-        <OverviewActivityPill />
-        <Tooltip :title="`工作区面板 (${isMac ? '⌘' : 'Ctrl'} J)`" :mouse-enter-delay="0.4">
-          <button
-            class="icon-btn text-[14px]"
-            :class="{ 'text-ink': store.workspaceOpen }"
-            aria-label="切换工作区面板"
-            @click="store.workspaceOpen = !store.workspaceOpen"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" class="w-[15px] h-[15px] block">
-              <rect width="18" height="18" x="3" y="3" rx="2" />
-              <path d="M15 3v18" />
-            </svg>
-          </button>
-        </Tooltip>
-        <WindowControls />
-      </div>
-    </header>
-
     <div class="flex-1 min-h-0 flex px-4 sm:px-6 pb-12">
       <div class="m-auto max-h-full min-h-0 max-w-[520px] w-full flex flex-col items-center gap-5 animate-xc-bubble-in">
         <!-- Interactive Hero: varied Bot mascots rain down, pile up, and can be dragged / thrown -->

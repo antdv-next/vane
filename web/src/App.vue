@@ -41,7 +41,6 @@ import {
 import { antdThemeFor } from "./theme";
 import { editorDisplayMode, isDetachedEditorWindow, useNativeEditorWindow } from "./workspaceEditor";
 import { initChatTabsSync } from "./chatTabs";
-import { chatTabsDemoMode, initChatTabsDemo } from "./chatTabsDemo";
 
 const BotsDialog = defineSkeletonAsyncComponent(() => import("./components/BotsDialog.vue"), "modal");
 const BotWelcome = defineSkeletonAsyncComponent(() => import("./components/BotWelcome.vue"), "view");
@@ -249,10 +248,6 @@ onMounted(() => {
   window.addEventListener("pointerdown", closeCtxMenu);
   window.addEventListener("blur", closeCtxMenu);
   splashTimer = setTimeout(() => { splashShown.value = true; }, 180);
-  if (chatTabsDemoMode) {
-    initChatTabsDemo();
-    return;
-  }
   void init();
 });
 onBeforeUnmount(() => {
@@ -419,18 +414,6 @@ onBeforeUnmount(() => {
               <EditHostModal v-if="editHostModalMounted" />
 
               <RemotePairToast />
-              <div
-                v-if="chatTabsDemoMode && store.ready"
-                class="fixed left-3 bottom-[54px] z-30 flex items-center gap-2 h-7 pl-2.5 pr-1 rounded-full bg-surface-strong glass border border-solid border-line-strong shadow-card text-[11px] text-ink-2 select-none no-drag"
-              >
-                <span class="w-1.5 h-1.5 rounded-full bg-ok" />
-                <span>会话 Tab 演示数据</span>
-                <button
-                  type="button"
-                  class="h-5 px-1.5 rounded-full border-0 bg-hover text-ink-2 text-[10.5px] cursor-pointer hover:text-ink"
-                  @click="store.settings && (store.settings.theme = isDark ? 'light' : 'dark')"
-                >{{ isDark ? "浅色" : "深色" }}</button>
-              </div>
             </template>
 
             <div

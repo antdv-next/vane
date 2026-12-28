@@ -2,7 +2,7 @@
 import { MoreOutlined } from "@antdv-next/icons";
 import { Icon } from "@iconify/vue";
 import { Dropdown, Tooltip } from "antdv-next";
-import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   activateChatTab,
   activeChatMenu,
@@ -15,18 +15,15 @@ import {
   moveChatTab,
   startTabRename,
   tabRename,
-  type ChatHeaderMenu,
 } from "../chatTabs";
 import {
-  globalPendingCount,
-  globalRunningCount,
   hasTrafficLights,
   isMac,
   newConversation,
   store,
-  toggleOverviewPanel,
 } from "../store";
 import type { Meta } from "../types";
+import OverviewActivityPill from "./OverviewActivityPill.vue";
 import WindowControls from "./WindowControls.vue";
 
 const stripEl = ref<HTMLElement | null>(null);
@@ -40,7 +37,6 @@ interface OpenTabView {
   running: boolean;
   pending: number;
   botId?: string;
-  status: string;
 }
 
 const tabs = computed<OpenTabView[]>(() => {
@@ -55,7 +51,6 @@ const tabs = computed<OpenTabView[]>(() => {
       running: store.lives[id]?.status === "running",
       pending: m.pending ?? 0,
       botId: m.botId,
-      status: store.lives[id]?.status || m.status || "idle",
     });
   }
   return views;
@@ -135,47 +130,6 @@ onBeforeUnmount(() => {
   window.removeEventListener("keydown", onWindowKeyDown);
 });
 
-const OVERVIEW_MENU_KEY = "__overview";
-
-const moreMenu = computed(() => {
-  const base = activeChatMenu.value;
-  if (!base) return null;
-  const running = globalRunningCount.value;
-  const pending = globalPendingCount.value;
-  const badge = running > 0 || pending > 0
-    ? h("span", { class: "inline-flex items-center gap-2 text-[11px] font-mono text-ink-2" }, [
-        running > 0
-          ? h("span", { class: "inline-flex items-center gap-1" }, [
-              h("span", { class: "w-1.5 h-1.5 rounded-full bg-ok" }),
-              h("span", String(running)),
-            ])
-          : null,
-        pending > 0
-          ? h("span", { class: "inline-flex items-center gap-1 text-warn" }, [
-              h("span", { class: "w-1.5 h-1.5 rounded-full bg-warn" }),
-              h("span", String(pending)),
-            ])
-          : null,
-      ])
-    : h("span", { class: "text-[11px]", style: { color: "var(--text-3)" } }, "无运行任务");
-  const overviewLabel = h("div", { class: "flex items-center justify-between gap-6" }, [
-    h("span", "运行总览"),
-    badge,
-  ]);
-  return {
-    ...base,
-    items: [
-      { key: OVERVIEW_MENU_KEY, label: overviewLabel },
-      { type: "divider" as const },
-      ...(base.items ?? []),
-    ],
-    onClick: (info: Parameters<NonNullable<ChatHeaderMenu["onClick"]>>[0]) => {
-      if (String(info.key) === OVERVIEW_MENU_KEY) toggleOverviewPanel();
-      else base.onClick?.(info);
-    },
-  };
-});
-
 function onWheel(e: WheelEvent) {
   const strip = stripEl.value;
   if (!strip || strip.scrollWidth <= strip.clientWidth) return;
@@ -186,6 +140,7 @@ function onWheel(e: WheelEvent) {
 }
 
 function onTabKeydown(e: KeyboardEvent, index: number) {
+  if (e.target !== e.currentTarget) return;
   const strip = stripEl.value;
   if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
     e.preventDefault();
@@ -246,20 +201,17 @@ watch(
     aria-label="已打开的会话"
   >
     <Tooltip
-      :title="`${store.sidebarCollapsed ? '展开侧栏' : '收起侧栏'} (${isMac ? '⌘' : 'Ctrl'} B)`"
+      v-if="store.sidebarCollapsed"
+      :title="`展开侧栏 (${isMac ? '⌘' : 'Ctrl'} B)`"
       :mouse-enter-delay="0.4"
     >
       <button
         type="button"
         class="icon-btn text-[14px] w-7 h-7 flex-none no-drag"
-        :aria-label="store.sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
-        @click="store.sidebarCollapsed = !store.sidebarCollapsed"
+        aria-label="展开侧栏"
+        @click="store.sidebarCollapsed = false"
       >
-        <Icon
-          :icon="store.sidebarCollapsed ? 'lucide:panel-left-open' : 'lucide:panel-left-close'"
-          :width="15"
-          :height="15"
-        />
+        <Icon icon="lucide:panel-left-open" :width="15" :height="15" />
       </button>
     </Tooltip>
 
@@ -276,7 +228,7 @@ watch(
           :data-tab-id="tab.id"
           :tabindex="tab.active ? 0 : -1"
           :aria-selected="tab.active"
-          draggable="true"
+          :draggable="tabRename.id !== tab.id"
           class="xc-chat-tab group/ctab no-drag flex-none w-[184px] h-[32px] pl-2.5 pr-1.5 rounded-[9px] border border-solid inline-flex items-center gap-1.5 text-[12px] cursor-pointer transition-colors duration-130 outline-none"
           :class="[
             tab.active
@@ -290,7 +242,7 @@ watch(
           @keydown="onTabKeydown($event, idx)"
           @auxclick.middle.prevent.stop="closeChatTab(tab.id)"
           @contextmenu="onTabContextMenu(tab.id, $event)"
-          @dragstart="draggingId = tab.id"
+          @dragstart="tabRename.id === tab.id ? $event.preventDefault() : (draggingId = tab.id)"
           @dragend="draggingId = null; dragOverId = null"
           @dragover.prevent="dragOverId = tab.id"
           @dragleave="dragOverId === tab.id && (dragOverId = null)"
@@ -353,7 +305,8 @@ watch(
     </div>
 
     <div class="flex-none flex items-center gap-0.5 pl-1.5 border-0 border-l border-solid border-line no-drag">
-      <Dropdown :menu="moreMenu" :trigger="['click']" placement="bottomRight" v-if="moreMenu">
+      <OverviewActivityPill />
+      <Dropdown v-if="activeChatMenu" :menu="activeChatMenu" :trigger="['click']" placement="bottomRight">
         <button
           type="button"
           class="icon-btn text-[14px] w-7 h-7"
