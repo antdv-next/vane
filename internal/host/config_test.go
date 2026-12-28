@@ -388,3 +388,24 @@ func TestTerminalSettingsPersistAndNormalize(t *testing.T) {
 		t.Fatalf("defaultShell() = %q, want /custom/my-shell", sh)
 	}
 }
+
+func TestConnectKeepsUnboundCwdUnbound(t *testing.T) {
+	h, _, _ := newFakeSidecarHost(t, false, func(h *Host, method string, params map[string]any) any {
+		if method == "open" {
+			return map[string]any{"acpSessionId": "acp-unbound", "resumed": false}
+		}
+		return map[string]any{}
+	})
+	id := "unbound"
+	h.store.create(Meta{ID: id, AgentID: "codex", AgentName: "Codex", Cwd: ""})
+	if _, err := h.connect(context.Background(), id); err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	stored, ok := h.store.meta(id)
+	if !ok {
+		t.Fatal("conversation missing after connect")
+	}
+	if stored.Cwd != "" {
+		t.Fatalf("connect persisted scratch fallback into Meta.Cwd: %q", stored.Cwd)
+	}
+}

@@ -1246,7 +1246,10 @@ func (h *Host) open(ctx context.Context, m Meta) (LiveState, string, error) {
 	if err != nil {
 		return LiveState{}, "", err
 	}
-	if sessionCwd != m.Cwd {
+	// The scratch directory is only a spawn location for unbound chats; it
+	// must never become the conversation's persisted cwd (that would turn
+	// scratch into a workspace and the default for new chats).
+	if sessionCwd != m.Cwd && sessionCwd != h.scratchDir() {
 		// Heal a cwd persisted in a non-absolute form (a drive-relative
 		// "D:dev\work" from an older build, say): agents reject it.
 		h.store.update(m.ID, func(mm *Meta) { mm.Cwd = sessionCwd })
