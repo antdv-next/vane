@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { computed, createRenderer, nextTick, ssrContextKey, type Component } from "vue";
-import { answerText } from "./transcript";
+import { answerText, emptyTranscript } from "./transcript";
 import type { AgentInfo, Bootstrap, ChatModelPref, ConfigOption, Conversation, HostEvent, LiveState, Meta, Push, Settings, SpaceDetail, SpaceResumeResult } from "./types";
 
 const mocks = vi.hoisted(() => ({
@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
     setConfig: vi.fn(), setMode: vi.fn(), saveSettings: vi.fn(), probeModels: vi.fn(), refreshModels: vi.fn(),
     deleteSpaceSession: vi.fn(), archiveSpaceSession: vi.fn(),
     btwOpen: vi.fn(), btwClose: vi.fn(),
+    steer: vi.fn(), interrupt: vi.fn(), cancel: vi.fn(),
   },
 }));
 vi.mock("./api", () => ({
@@ -850,6 +851,56 @@ describe("project directories", () => {
     await mod.addProjectDir("   ");
     expect(mocks.api.saveSettings).not.toHaveBeenCalled();
   });
+
+  it("filters out internal scratch directory from defaults, selection, and project additions", async () => {
+    const scratch = "/Users/carl/Library/Application Support/Vane/scratch";
+    mod.store.boot = {
+      version: "0.1.5",
+      platform: "darwin",
+      mode: "desktop",
+      home: "/Users/carl",
+      scratchDir: scratch,
+      settings: settings(),
+      agents: [],
+      conversations: [],
+      nodeVersion: "22.0.0",
+    };
+    mod.store.settings = { ...settings(), recentDirs: [scratch, "/repo/real"] };
+    mod.store.activeId = null;
+    mod.store.currentCwd = "";
+    mod.store.cwdInitialized = false;
+
+    expect(mod.isInternalScratchDir(scratch)).toBe(true);
+    expect(mod.isInternalScratchDir(`${scratch}/`)).toBe(true);
+    expect(mod.isInternalScratchDir("/repo/real")).toBe(false);
+    expect(mod.defaultRecentDir()).toBe("/repo/real");
+    expect(mod.activeWorkspaceCwd.value).toBe("/repo/real");
+
+    await mod.addProjectDir(scratch);
+    expect(mocks.api.saveSettings).not.toHaveBeenCalled();
+
+    // Selecting a conversation that somehow still carries scratch resets currentCwd to "".
+    mod.store.metas.c1 = { ...meta("c1"), cwd: scratch };
+    mod.store.transcripts.c1 = emptyTranscript();
+    await mod.select("c1");
+    expect(mod.store.currentCwd).toBe("");
+
+    // Reloading bootstrap clears a stale scratch currentCwd (e.g. from pre-fix localStorage).
+    mod.store.currentCwd = scratch;
+    mocks.api.bootstrap.mockResolvedValueOnce({
+      version: "0.1.5",
+      platform: "darwin",
+      mode: "desktop",
+      home: "/Users/carl",
+      scratchDir: scratch,
+      settings: { ...settings(), recentDirs: ["/repo/real"] },
+      agents: [],
+      conversations: [],
+      nodeVersion: "22.0.0",
+    });
+    await mod.init();
+    expect(mod.store.currentCwd).toBe("");
+  });
 });
 
 describe("global notifications and pending permissions", () => {
@@ -1068,5 +1119,58 @@ describe("btw ephemeral side chats", () => {
     expect(mod.store.btwThreads.chat).toBeUndefined();
     expect(mod.store.metas["btw-1"]).toBeUndefined();
     expect(mod.store.transcripts["btw-1"]).toBeUndefined();
+  });
+
+  it("exposes pendingSteer on turn_boundary and avoids draining frontend queue over host-scheduled steer", async () => {
+    mod.store.metas.chat = meta("chat");
+    mod.store.lives.chat = live("running");
+    mod.enqueueMessage("chat", [{ type: "text", text: "steer guidance" }]);
+    mod.enqueueMessage("chat", [{ type: "text", text: "queued second" }]);
+    const [first, second] = mod.store.queues.chat;
+
+    mocks.api.steer.mockResolvedValueOnce({ mode: "turn_boundary", injected: false, pendingCount: 1 });
+    await mod.steerQueued("chat", first.id);
+
+    expect(mocks.api.steer).toHaveBeenCalledWith("chat", first.blocks, first.id);
+    expect(mod.store.queues.chat.map((q) => q.id)).toEqual([second.id]);
+    expect(mod.store.lives.chat.pendingSteer).toEqual(first.blocks);
+
+    // Host finishTurn transitions running -> ready while dispatching pendingSteer:
+    // frontend must NOT race by draining `second` yet.
+    mocks.listener({ kind: "live", conversationId: "chat", live: live("ready") });
+    await Promise.resolve();
+    expect(mocks.api.send).not.toHaveBeenCalled();
+    expect(mod.store.queues.chat.map((q) => q.id)).toEqual([second.id]);
+
+    // Once the steered turn runs and settles without pendingSteer, `second` drains normally.
+    mocks.listener({ kind: "live", conversationId: "chat", live: live("running") });
+    mocks.listener({ kind: "live", conversationId: "chat", live: live("ready") });
+    await Promise.resolve();
+    expect(mocks.api.send).toHaveBeenCalledWith("chat", second.blocks, second.id);
+  });
+
+  it("distinguishes interruptQueued and interruptPendingSteer via api.interrupt", async () => {
+    mod.store.metas.chat = meta("chat");
+    mod.store.lives.chat = live("running");
+    mod.enqueueMessage("chat", [{ type: "text", text: "urgent fix" }]);
+    const [item] = mod.store.queues.chat;
+
+    // Failed interrupt restores the item to the front of the queue.
+    mocks.api.interrupt.mockRejectedValueOnce(new Error("busy"));
+    await expect(mod.interruptQueued("chat", item.id)).rejects.toThrow("busy");
+    expect(mod.store.queues.chat.map((q) => q.id)).toEqual([item.id]);
+
+    // Successful interrupt dispatches via api.interrupt and removes from queue.
+    mocks.api.interrupt.mockResolvedValueOnce(undefined);
+    await mod.interruptQueued("chat", item.id);
+    expect(mocks.api.interrupt).toHaveBeenLastCalledWith("chat", item.blocks, item.id);
+    expect(mod.store.queues.chat).toEqual([]);
+
+    // Promoting an active turn-boundary pendingSteer also calls api.interrupt.
+    const steerBlocks = [{ type: "text" as const, text: "promote guidance" }];
+    mod.store.lives.chat = { ...live("running"), pendingSteer: steerBlocks };
+    mocks.api.interrupt.mockResolvedValueOnce(undefined);
+    await mod.interruptPendingSteer("chat");
+    expect(mocks.api.interrupt).toHaveBeenLastCalledWith("chat", steerBlocks, "");
   });
 });

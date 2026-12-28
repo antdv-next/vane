@@ -896,15 +896,39 @@ export const activeSpaceNumberedBots = computed(() =>
     (activeSpaceTranscript.value?.items ?? []).filter((it) => it.kind === "bot_run"),
   ),
 );
+export function isInternalScratchDir(dir?: string | null): boolean {
+  const raw = (dir ?? "").trim();
+  const scratch = (store.boot?.scratchDir ?? "").trim();
+  if (!raw || !scratch) return false;
+  const a = normalizeProjectDir(raw);
+  const b = normalizeProjectDir(scratch);
+  if (!a || !b) return false;
+  if (store.boot?.platform === "windows" || store.boot?.platform === "darwin") {
+    return a.toLowerCase() === b.toLowerCase();
+  }
+  return a === b;
+}
+
+export function defaultRecentDir(): string {
+  for (const d of store.settings?.recentDirs ?? []) {
+    const trimmed = d.trim();
+    if (trimmed && !isInternalScratchDir(trimmed)) return trimmed;
+  }
+  return "";
+}
+
 export const activeWorkspaceCwd = computed(() => {
   if (store.navMode === "space") {
     const sp = activeSpace.value;
     if (!sp) return "";
     return sp.cwd || activeSpaceSession.value?.workspaceDir || sp.workspaceDir || sp.dir || "";
   }
-  if (activeMeta.value) return activeMeta.value.cwd || "";
-  if (store.cwdInitialized) return store.currentCwd || "";
-  return store.currentCwd || store.settings?.recentDirs?.[0] || "";
+  if (activeMeta.value) {
+    const cwd = activeMeta.value.cwd || "";
+    return isInternalScratchDir(cwd) ? "" : cwd;
+  }
+  if (store.cwdInitialized) return isInternalScratchDir(store.currentCwd) ? "" : store.currentCwd || "";
+  return (!isInternalScratchDir(store.currentCwd) && store.currentCwd) || defaultRecentDir();
 });
 export const activeLive = computed(() => (store.activeId ? store.lives[store.activeId] ?? idleLive() : idleLive()));
 export const activeTranscript = computed(() => (store.activeId ? store.transcripts[store.activeId] ?? null : null));
@@ -1092,6 +1116,7 @@ function onPush(p: Push) {
     case "live": {
       chatStream(p.conversationId).liveVersion++;
       const prev = store.lives[p.conversationId]?.status;
+      const hadHostSteer = Boolean(store.lives[p.conversationId]?.pendingSteer?.length);
       store.lives[p.conversationId] = p.live;
       if (store.metas[p.conversationId]?.ephemeral) return;
       syncConversationPendingPermissions(p.conversationId, p.live.pendingRequests);
@@ -1111,7 +1136,9 @@ function onPush(p: Push) {
         }
         const shouldSteer = steerPending.delete(p.conversationId);
         const wasManualStop = manualStop.delete(p.conversationId);
-        if (shouldSteer || !wasManualStop) {
+        // When the host already had a pendingSteer/interrupt queued, finishTurn
+        // dispatches it directly; let that turn finish before draining frontend queues.
+        if (!hadHostSteer && (shouldSteer || !wasManualStop)) {
           void drainQueue(p.conversationId);
         }
       }
@@ -1373,6 +1400,7 @@ async function reload(fetchBoot: () => Promise<Bootstrap> = api.bootstrap) {
   const boot = await fetchBoot();
   if (generation !== hostGeneration || request !== reloadGeneration) return;
   store.boot = boot;
+  if (isInternalScratchDir(store.currentCwd)) store.currentCwd = "";
   notePushCursor(boot.pushSeq, boot.pushEpoch);
   if (settingsVersion === settingsAtStart) store.settings = boot.settings;
   store.agents = boot.agents ?? [];
@@ -1507,6 +1535,7 @@ export async function initEditorWindow() {
     const boot = await api.bootstrap();
     if (generation !== hostGeneration) return;
     store.boot = boot;
+    if (isInternalScratchDir(store.currentCwd)) store.currentCwd = "";
     store.settings = boot.settings;
     store.ready = true;
     const pending = await api.editorTakePending();
@@ -1747,7 +1776,8 @@ function prewarmDefaultModels() {
   const available = store.agents.filter((a) => a.available && !a.disabled);
   const agentId = available.find((a) => a.id === preferred)?.id ?? available[0]?.id ?? store.agents[0]?.id ?? "";
   if (!agentId) return;
-  const cwd = store.cwdInitialized ? store.currentCwd : store.currentCwd || store.settings?.recentDirs?.[0] || "";
+  const current = isInternalScratchDir(store.currentCwd) ? "" : store.currentCwd;
+  const cwd = store.cwdInitialized ? current : current || defaultRecentDir();
   prewarmModels(agentId, cwd);
 }
 
@@ -1887,7 +1917,8 @@ export async function select(id: string | null) {
       lastChatId = m.id;
       localStorage.setItem("x-chat.activeChat", m.id);
       if (store.navMode !== "chat") store.navMode = "chat";
-      store.currentCwd = m.worktreeRepo || m.cwd || "";
+      const nextCwd = m.worktreeRepo || m.cwd || "";
+      store.currentCwd = isInternalScratchDir(nextCwd) ? "" : nextCwd;
     }
   }
 }
@@ -1904,7 +1935,7 @@ export function newConversationInDir(dir: string, agentId?: string) {
   store.navMode = "chat";
   lastChatId = null;
   localStorage.removeItem("x-chat.activeChat");
-  store.currentCwd = dir;
+  store.currentCwd = isInternalScratchDir(dir) ? "" : dir;
   if (agentId) store.preferredAgentId = agentId;
   closeSidebarOnMobile();
   void select(null);
@@ -2165,11 +2196,15 @@ export async function steerQueued(id: string, queueId: string) {
   if (store.lives[id]?.status === "running" && typeof api.steer === "function") {
     store.queues[id] = [...list];
     try {
-      await api.steer(id, target.blocks, target.id);
+      const res = await api.steer(id, target.blocks, target.id);
+      const cur = store.lives[id];
+      if (res?.mode === "turn_boundary" && cur && !cur.pendingSteer?.length) {
+        store.lives[id] = { ...cur, pendingSteer: [...target.blocks] };
+      }
       return;
-    } catch {
+    } catch (e) {
       store.queues[id] = [target, ...(store.queues[id] ?? [])];
-      return;
+      throw e;
     }
   }
   store.queues[id] = [target, ...list];
@@ -2189,6 +2224,17 @@ export async function interruptQueued(id: string, queueId: string) {
   const idx = list.findIndex((item) => item.id === queueId);
   if (idx === -1) return;
   const [target] = list.splice(idx, 1);
+  if (store.lives[id]?.status === "running" && typeof api.interrupt === "function") {
+    store.queues[id] = [...list];
+    manualStop.delete(id);
+    try {
+      await api.interrupt(id, target.blocks, target.id);
+      return;
+    } catch (e) {
+      store.queues[id] = [target, ...(store.queues[id] ?? [])];
+      throw e;
+    }
+  }
   store.queues[id] = [target, ...list];
   if (store.lives[id]?.status === "running") {
     steerPending.add(id);
@@ -2196,6 +2242,16 @@ export async function interruptQueued(id: string, queueId: string) {
     await api.cancel(id);
   } else {
     await drainQueue(id);
+  }
+}
+
+/** Promotes a turn-boundary pending steer to an immediate cancel-and-send interrupt. */
+export async function interruptPendingSteer(id: string) {
+  const blocks = store.lives[id]?.pendingSteer;
+  if (!blocks?.length) return;
+  if (store.lives[id]?.status === "running" && typeof api.interrupt === "function") {
+    manualStop.delete(id);
+    await api.interrupt(id, blocks, "");
   }
 }
 
@@ -3176,7 +3232,7 @@ function queueProjectWrite(run: () => Promise<void>): Promise<void> {
 
 export function addProjectDir(dir: string): Promise<void> {
   const clean = normalizeProjectDir(dir);
-  if (!clean) return Promise.resolve();
+  if (!clean || isInternalScratchDir(clean)) return Promise.resolve();
   return queueProjectWrite(async () => {
     if (!store.settings) return;
     const rest = (store.settings.recentDirs ?? []).map(normalizeProjectDir).filter((d) => d && d !== clean);

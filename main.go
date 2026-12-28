@@ -509,37 +509,70 @@ func windowBackgroundColor(h *host.Host) string {
 	}
 }
 
-// desktopDataDirs returns the real data and cache directories, except during
-// `mygo generate`: that run only writes bindings and must not create an empty
-// data skeleton that would make the next launch skip legacy migration.
-func desktopDataDirs() (data, cache string, cleanup func()) {
-	if os.Getenv("MYGO_GENERATE") == "" {
-		data, cache = dataDirs()
-		return data, cache, func() {}
-	}
-	root, err := os.MkdirTemp("", "vane-generate-")
+// isDevDesktop reports whether the desktop app is running in development mode
+// without an explicit X_CHAT_DATA override or MYGO_GENERATE run. Dev builds use
+// an isolated data/cache directory ("Vane-dev") so a production Vane instance
+// and `pnpm dev` can run side-by-side without contending on vane.lock.
+func isDevDesktop() bool {
+	return mygo.IsDev() && os.Getenv("X_CHAT_DATA") == "" && os.Getenv("MYGO_GENERATE") == ""
+}
+
+func devDataDirs() (data, cache string) {
+	cfg, err := os.UserConfigDir()
 	if err != nil {
-		log.Printf("Vane: 创建 generate 临时目录失败: %v", err)
-		data, cache = dataDirs()
+		cfg = os.TempDir()
+	}
+	c, err := os.UserCacheDir()
+	if err != nil {
+		c = os.TempDir()
+	}
+	return filepath.Join(cfg, "Vane-dev"), filepath.Join(c, "Vane-dev")
+}
+
+// desktopDataDirs returns the data and cache directories for desktop runs:
+//   - `mygo generate` gets an isolated temp directory so binding generation
+//     never creates a skeleton in the user's data directory.
+//   - Dev builds (`pnpm dev` / `go run .`) without X_CHAT_DATA use Vane-dev so
+//     they can run alongside the installed production Vane app.
+//   - Production builds (or explicit X_CHAT_DATA / MYGO_ENV=production) use dataDirs().
+func desktopDataDirs() (data, cache string, cleanup func()) {
+	if os.Getenv("MYGO_GENERATE") != "" {
+		root, err := os.MkdirTemp("", "vane-generate-")
+		if err != nil {
+			log.Printf("Vane: 创建 generate 临时目录失败: %v", err)
+			data, cache = dataDirs()
+			return data, cache, func() {}
+		}
+		return filepath.Join(root, "data"), filepath.Join(root, "cache"), func() { _ = os.RemoveAll(root) }
+	}
+	if isDevDesktop() {
+		data, cache = devDataDirs()
 		return data, cache, func() {}
 	}
-	return filepath.Join(root, "data"), filepath.Join(root, "cache"), func() { _ = os.RemoveAll(root) }
+	data, cache = dataDirs()
+	return data, cache, func() {}
 }
 
 func desktop() {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return // another x-chat has the window (and the data directory)
 	}
+	devBuild := mygo.IsDev()
+	devIsolated := isDevDesktop()
 	data, cache, cleanupData := desktopDataDirs()
 	defer cleanupData()
-	if err := migrateLegacyData(data, cache); err != nil {
-		log.Printf("Vane: %v", err)
-		mygo.App.WhenReady(func() {
-			mygo.Dialog.Error("Vane 无法启动", err.Error())
-			mygo.App.Quit()
-		})
-		_ = mygo.App.Run()
-		return
+	if devIsolated {
+		log.Printf("Vane (Dev): 使用独立开发数据目录 data=%s cache=%s（可通过 X_CHAT_DATA 或 MYGO_ENV=production 覆盖）", data, cache)
+	} else {
+		if err := migrateLegacyData(data, cache); err != nil {
+			log.Printf("Vane: %v", err)
+			mygo.App.WhenReady(func() {
+				mygo.Dialog.Error("Vane 无法启动", err.Error())
+				mygo.App.Quit()
+			})
+			_ = mygo.App.Run()
+			return
+		}
 	}
 	releaseDataLock, locked, lockErr := acquireDataLock(data)
 	if lockErr != nil || !locked {
@@ -638,8 +671,12 @@ func desktop() {
 				editorWin.Focus()
 				return
 			}
+			editorTitle := "代码编辑器 · Vane"
+			if devBuild {
+				editorTitle = "代码编辑器 · Vane (Dev)"
+			}
 			opts := mygo.WindowOptions{
-				Title:             "代码编辑器 · Vane",
+				Title:             editorTitle,
 				URL:               "/?window=editor",
 				Width:             920,
 				Height:            680,
@@ -693,8 +730,12 @@ func desktop() {
 				mygo.App.Focus()
 				return
 			}
+			mainTitle := "Vane"
+			if devBuild {
+				mainTitle = "Vane (Dev)"
+			}
 			opts := mygo.WindowOptions{
-				Title:         "Vane",
+				Title:         mainTitle,
 				URL:           "/",
 				Width:         1200,
 				Height:        800,
@@ -861,14 +902,22 @@ func desktop() {
 		}
 		_ = focusMainWindow()
 		_, trayPNG, _ := getCurrentIcons()
+		trayID := "vane"
+		trayTitle := "Vane"
+		quitLabel := "退出 Vane"
+		if devBuild {
+			trayID = "vane-dev"
+			trayTitle = "Vane (Dev)"
+			quitLabel = "退出 Vane (Dev)"
+		}
 		if t, err := mygo.NewTray(mygo.TrayOptions{
-			ID:      "vane",
+			ID:      trayID,
 			Icon:    trayPNG,
-			ToolTip: "Vane",
+			ToolTip: trayTitle,
 			Menu: mygo.NewMenu([]*mygo.MenuItem{
 				{Label: "显示主窗口", Click: func(*mygo.MenuItem, *mygo.Window) { _ = focusMainWindow() }},
 				mygo.Separator(),
-				{Label: "退出 Vane", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
+				{Label: quitLabel, Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 			}),
 		}); err != nil {
 			log.Printf("vane: 创建系统托盘失败: %v", err)

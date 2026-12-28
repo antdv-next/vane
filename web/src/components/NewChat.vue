@@ -4,6 +4,8 @@ import { Checkbox, Input, Modal, Popover, Select, Switch, Tooltip, message } fro
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import {
   chatModelWarning,
+  defaultRecentDir,
+  isInternalScratchDir,
   resolveChatModel,
   listWorktrees,
   prewarmModels,
@@ -103,9 +105,10 @@ onMounted(() => {
   if (store.preferredAgentId) store.preferredAgentId = "";
   const available = store.agents.filter((a) => a.available && !a.disabled);
   selected.value = available.find((a) => a.id === preferred)?.id ?? available[0]?.id ?? store.agents[0]?.id ?? "";
+  const currentCwd = isInternalScratchDir(store.currentCwd) ? "" : store.currentCwd;
   cwd.value = store.cwdInitialized
-    ? store.currentCwd
-    : store.currentCwd || store.settings?.recentDirs?.[0] || "";
+    ? currentCwd
+    : currentCwd || defaultRecentDir();
 });
 
 async function loadExistingWorktrees() {

@@ -20,6 +20,8 @@ import {
   connect,
   enqueueMessage,
   forkConversation,
+  interruptPendingSteer,
+  interruptQueued,
   isArchived,
   newConversationInDir,
   openBotChat,
@@ -131,6 +133,22 @@ function onEnqueue(blocks: Block[]) {
 async function onSteer(queueId: string) {
   try {
     await steerQueued(meta.value.id, queueId);
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  }
+}
+
+async function onInterruptQueued(queueId: string) {
+  try {
+    await interruptQueued(meta.value.id, queueId);
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  }
+}
+
+async function onInterruptPendingSteer() {
+  try {
+    await interruptPendingSteer(meta.value.id);
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e));
   }
@@ -896,6 +914,8 @@ async function changeDir(path: string) {
             @pick-mode="onPickMode"
             @respond-permission="onRespondPermission"
             @steer-queued="onSteer"
+            @interrupt-queued="onInterruptQueued"
+            @interrupt-pending-steer="onInterruptPendingSteer"
             @edit-queued="(qid) => popQueuedToDraft(meta.id, qid)"
             @remove-queued="(qid) => removeQueued(meta.id, qid)"
             @jump-turn="jumpToTurn"

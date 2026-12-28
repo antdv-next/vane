@@ -208,6 +208,7 @@ export interface Bootstrap {
   mode: string;
   hostname?: string;
   home: string;
+  scratchDir?: string;
   pushSeq?: number;
   pushEpoch?: string;
   settings: Settings;
@@ -388,6 +389,7 @@ export interface LiveState {
   resumed: boolean;
   turnStartedAt?: number;
   pendingRequests?: Record<string, unknown>[];
+  pendingSteer?: Record<string, unknown>[];
 }
 
 /** Meta describes a conversation in the sidebar. */
@@ -1797,7 +1799,11 @@ export const Host = {
    * from forking the parent conversation instead of a token-costly summary.
    */
   btwOpen: bind<[string], Meta>("Host.BtwOpen", (parentID: string) => [parentID]),
-  /** Cancel stops the running turn. */
+  /**
+   * Cancel stops the running turn. For external Agent gateway task conversations,
+   * local desktop cancel routes through TaskStore so the task atomically moves to
+   * cancelled and frees its concurrency slot (RFC 0003).
+   */
   cancel: bind<[string], void>("Host.Cancel", (id: string) => [id]),
   /**
    * CancelAgentInstall stops a running install or upgrade; the ongoing call then
@@ -2083,7 +2089,11 @@ export const Host = {
    * clients reconnecting over Remote WS, HTTP, or desktop transports.
    */
   replayPushes: bind<[number, string], PushReplayResult>("Host.ReplayPushes", (afterSeq: number, pushEpoch: string) => [afterSeq, pushEpoch]),
-  /** Respond answers a permission request; an empty optionID dismisses it. */
+  /**
+   * Respond answers a permission request; an empty optionID dismisses it.
+   * Shares Host-level per-requestId first-writer-wins locking with external
+   * AgentGateway.RespondPermission so only one response reaches sidecar.
+   */
   respond: bind<[string, string, string], void>("Host.Respond", (id: string, requestID: string, optionID: string) => [id, requestID, optionID]),
   /**
    * RespondSpace answers a permission request raised by a specific bot inside one

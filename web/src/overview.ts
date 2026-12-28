@@ -131,7 +131,13 @@ export function extractTurnActivities(transcript: Transcript | undefined): {
   }
   if (calls.length === 0) {
     const lastSeg = turn.segments[turn.segments.length - 1];
-    const activeToolTitle = !turn.end && lastSeg?.kind === "thought" ? "思考中…" : "";
+    const activeToolTitle = !turn.end
+      ? lastSeg?.kind === "thought"
+        ? "思考中…"
+        : lastSeg?.kind === "text"
+          ? "输出回复中…"
+          : ""
+      : "";
     return { subagents: [], activeCommands: [], activeToolTitle };
   }
 
@@ -202,6 +208,7 @@ export function extractTurnActivities(transcript: Transcript | undefined): {
   if (!activeToolTitle && !turn.end) {
     const lastSeg = turn.segments[turn.segments.length - 1];
     if (lastSeg?.kind === "thought") activeToolTitle = "思考中…";
+    else if (lastSeg?.kind === "text") activeToolTitle = "输出回复中…";
   }
 
   return { subagents, activeCommands, activeToolTitle };

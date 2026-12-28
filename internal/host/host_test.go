@@ -834,3 +834,176 @@ func TestPrependRecentDirNormalizesDedupsAndCaps(t *testing.T) {
 		t.Fatalf("prependRecentDir order = %v", capped[:2])
 	}
 }
+
+func TestConnectUnboundAndMissingCwdDoNotPersistScratch(t *testing.T) {
+	var openedCwds []string
+	var mu sync.Mutex
+	h, _, _ := newFakeSidecarHost(t, false, func(h *Host, method string, params map[string]any) any {
+		if method == "open" {
+			cwd, _ := params["cwd"].(string)
+			mu.Lock()
+			openedCwds = append(openedCwds, cwd)
+			mu.Unlock()
+			return map[string]any{"acpSessionId": "acp-1", "resumed": false, "configOptions": []any{}}
+		}
+		return map[string]any{}
+	})
+
+	// 1. Unbound conversation spawns in scratchDir without persisting scratch into Meta.Cwd or RecentDirs.
+	unbound, err := h.create("codex", "")
+	if err != nil {
+		t.Fatalf("create unbound: %v", err)
+	}
+	if _, err := h.connect(context.Background(), unbound.ID); err != nil {
+		t.Fatalf("connect unbound: %v", err)
+	}
+	gotUnbound, ok := h.store.meta(unbound.ID)
+	if !ok {
+		t.Fatal("unbound conversation missing")
+	}
+	if gotUnbound.Cwd != "" {
+		t.Fatalf("unbound Meta.Cwd = %q, want empty", gotUnbound.Cwd)
+	}
+	if len(h.getSettings().RecentDirs) != 0 {
+		t.Fatalf("RecentDirs polluted by unbound connect: %v", h.getSettings().RecentDirs)
+	}
+
+	// 2. Missing bound directory falls back to scratchDir at connect time without overwriting Meta.Cwd.
+	missingDir := filepath.Join(t.TempDir(), "does-not-exist")
+	h.store.create(Meta{ID: "missing-cwd", AgentID: "codex", AgentName: "Codex", Cwd: missingDir})
+	if _, err := h.connect(context.Background(), "missing-cwd"); err != nil {
+		t.Fatalf("connect missing cwd: %v", err)
+	}
+	gotMissing, ok := h.store.meta("missing-cwd")
+	if !ok {
+		t.Fatal("missing-cwd conversation missing")
+	}
+	if gotMissing.Cwd != missingDir {
+		t.Fatalf("missing Meta.Cwd overwritten: got %q, want %q", gotMissing.Cwd, missingDir)
+	}
+
+	// 3. Non-canonical existing directory is still healed to its canonical path.
+	realDir := t.TempDir()
+	nonCanonical := realDir + string(filepath.Separator) + "."
+	h.store.create(Meta{ID: "heal-cwd", AgentID: "codex", AgentName: "Codex", Cwd: nonCanonical})
+	if _, err := h.connect(context.Background(), "heal-cwd"); err != nil {
+		t.Fatalf("connect non-canonical cwd: %v", err)
+	}
+	gotHealed, ok := h.store.meta("heal-cwd")
+	if !ok {
+		t.Fatal("heal-cwd conversation missing")
+	}
+	wantHealed := filepath.Clean(realDir)
+	if gotHealed.Cwd != wantHealed {
+		t.Fatalf("non-canonical Meta.Cwd = %q, want %q", gotHealed.Cwd, wantHealed)
+	}
+
+	wantScratch := h.scratchDir()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(openedCwds) != 3 || openedCwds[0] != wantScratch || openedCwds[1] != wantScratch || openedCwds[2] != wantHealed {
+		t.Fatalf("sidecar open cwds = %v, want [%q, %q, %q]", openedCwds, wantScratch, wantScratch, wantHealed)
+	}
+}
+
+func TestScratchDirNeverPersistedOrRememberedAndHealedOnLoad(t *testing.T) {
+	dir := t.TempDir()
+	scratch := filepath.Join(dir, "scratch")
+	if err := os.MkdirAll(scratch, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	realProject := t.TempDir()
+
+	// Seed pre-existing polluted settings.json and index.json (from an older build).
+	pollutedSettings := defaultSettings()
+	pollutedSettings.RecentDirs = []string{scratch, realProject}
+	pollutedSettings.PinnedProjects = []string{scratch, realProject}
+	pollutedSettings.HiddenProjects = []string{scratch}
+	pollutedSettings.ProjectOrder = []string{scratch, realProject}
+	if err := saveSettings(dir, pollutedSettings); err != nil {
+		t.Fatalf("saveSettings: %v", err)
+	}
+	indexJSON, err := json.Marshal([]Meta{
+		{ID: "polluted-chat", Title: "Unbound", AgentID: "codex", AgentName: "Codex", Cwd: scratch, CreatedAt: 1, UpdatedAt: 1},
+		{ID: "bound-chat", Title: "Bound", AgentID: "codex", AgentName: "Codex", Cwd: realProject, CreatedAt: 2, UpdatedAt: 2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "index.json"), indexJSON, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h, err := New(Options{DataDir: dir, CacheDir: t.TempDir(), Push: func(Push) {}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(h.Close)
+
+	// Loaded settings and persisted settings.json must strip scratch.
+	wantProject := normalizeRecentDir(realProject)
+	if got := h.getSettings().RecentDirs; !slices.Equal(got, []string{wantProject}) {
+		t.Fatalf("loaded RecentDirs = %v, want [%q]", got, wantProject)
+	}
+	if got := h.getSettings().PinnedProjects; !slices.Equal(got, []string{wantProject}) {
+		t.Fatalf("loaded PinnedProjects = %v, want [%q]", got, wantProject)
+	}
+	if got := h.getSettings().HiddenProjects; len(got) != 0 {
+		t.Fatalf("loaded HiddenProjects = %v, want empty", got)
+	}
+	if got := h.getSettings().ProjectOrder; !slices.Equal(got, []string{wantProject}) {
+		t.Fatalf("loaded ProjectOrder = %v, want [%q]", got, wantProject)
+	}
+	rawSettings, err := os.ReadFile(filepath.Join(dir, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawSettings), scratch) {
+		t.Fatalf("healed settings.json still contains scratch path: %s", string(rawSettings))
+	}
+
+	// Loaded index.json must heal polluted scratch Meta.Cwd back to unbound "".
+	healedMeta, ok := h.store.meta("polluted-chat")
+	if !ok || healedMeta.Cwd != "" {
+		t.Fatalf("polluted-chat Meta.Cwd = %q (ok=%v), want empty", healedMeta.Cwd, ok)
+	}
+	boundMeta, ok := h.store.meta("bound-chat")
+	if !ok || boundMeta.Cwd != realProject {
+		t.Fatalf("bound-chat Meta.Cwd = %q (ok=%v), want %q", boundMeta.Cwd, ok, realProject)
+	}
+
+	// Bootstrap exposes scratchDir for frontend filtering.
+	api := NewAPI(h)
+	boot := api.Bootstrap()
+	if boot.ScratchDir != internalScratchDir(dir) {
+		t.Fatalf("Bootstrap.ScratchDir = %q, want %q", boot.ScratchDir, internalScratchDir(dir))
+	}
+
+	// Explicit create / rememberDir / rememberRecentDir / SaveSettings must all reject scratch pollution.
+	h.presets = []preset{{ID: "codex", Name: "Codex", Command: "codex", Probe: "codex"}}
+	created, err := h.create("codex", scratch)
+	if err != nil {
+		t.Fatalf("create with scratch cwd: %v", err)
+	}
+	if created.Cwd != "" {
+		t.Fatalf("create with scratch cwd persisted %q, want empty", created.Cwd)
+	}
+	h.rememberDir(scratch, "codex")
+	h.rememberRecentDir(scratch)
+	if got := h.getSettings().RecentDirs; !slices.Equal(got, []string{wantProject}) {
+		t.Fatalf("RecentDirs after remember(scratch) = %v, want [%q]", got, wantProject)
+	}
+
+	s := h.getSettings()
+	s.RecentDirs = []string{scratch + string(filepath.Separator), realProject}
+	s.PinnedProjects = []string{scratch}
+	s.HiddenProjects = []string{scratch}
+	s.ProjectOrder = []string{scratch, realProject}
+	saved, err := api.SaveSettings(s)
+	if err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+	if !slices.Equal(saved.RecentDirs, []string{wantProject}) || len(saved.PinnedProjects) != 0 || len(saved.HiddenProjects) != 0 || !slices.Equal(saved.ProjectOrder, []string{wantProject}) {
+		t.Fatalf("SaveSettings retained scratch: recent=%v pinned=%v hidden=%v order=%v", saved.RecentDirs, saved.PinnedProjects, saved.HiddenProjects, saved.ProjectOrder)
+	}
+}

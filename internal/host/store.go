@@ -84,6 +84,10 @@ func openStoreWithJournal(dir string, journal *txJournal) (*store, error) {
 				if m != nil && m.ID != "" {
 					m.Status = "idle"
 					m.Pending = 0
+					if m.Cwd != "" && !m.Worktree && m.TaskID == "" && isInternalScratchDir(dir, m.Cwd) {
+						m.Cwd = ""
+						healed = true
+					}
 					if !m.TitleLocked && sanitizeSessionTitle(m.Title, m.BotID != "") == "" && m.Title != "" {
 						if p := cleanTitle(stripDisplayContext(m.Preview), 120); p != "" {
 							m.Title = p
@@ -226,6 +230,9 @@ func (s *store) reloadFromDisk() (conversationReloadResult, error) {
 		cp := *m
 		cp.Status = "idle"
 		cp.Pending = 0
+		if cp.Cwd != "" && !cp.Worktree && cp.TaskID == "" && isInternalScratchDir(s.dir, cp.Cwd) {
+			cp.Cwd = ""
+		}
 		diskMetas[cp.ID] = &cp
 	}
 
@@ -1083,7 +1090,7 @@ func defaultSettings() Settings {
 	}
 }
 
-func normalizeLoadedSettings(s Settings) Settings {
+func normalizeLoadedSettings(dir string, s Settings) Settings {
 	if s.Agents == nil {
 		s.Agents = map[string]AgentOverride{}
 	}
@@ -1106,18 +1113,32 @@ func normalizeLoadedSettings(s Settings) Settings {
 	if s.ProjectSort != "manual" {
 		s.ProjectSort = "recent"
 	}
-	s.ProjectOrder = normalizeProjectOrder(s.ProjectOrder)
+	s.RecentDirs = filterOutScratchDirs(dir, normalizeRecentDirs(s.RecentDirs))
+	s.PinnedProjects = filterOutScratchDirs(dir, normalizeRecentDirs(s.PinnedProjects))
+	s.HiddenProjects = filterOutScratchDirs(dir, normalizeRecentDirs(s.HiddenProjects))
+	s.ProjectOrder = filterOutScratchDirs(dir, normalizeProjectOrder(s.ProjectOrder))
 	s.SendKey = normalizeSendKey(s.SendKey)
 	s.Terminal = normalizeTerminalSettings(s.Terminal)
 	return s
 }
 
-func loadSettings(dir string) Settings {
+func loadSettingsWithHealed(dir string) (Settings, bool) {
 	s := defaultSettings()
-	if b, err := os.ReadFile(filepath.Join(dir, "settings.json")); err == nil {
-		_ = json.Unmarshal(b, &s)
+	b, err := os.ReadFile(filepath.Join(dir, "settings.json"))
+	if err != nil {
+		return normalizeLoadedSettings(dir, s), false
 	}
-	return normalizeLoadedSettings(s)
+	_ = json.Unmarshal(b, &s)
+	hadScratch := containsScratchDir(dir, s.RecentDirs) ||
+		containsScratchDir(dir, s.PinnedProjects) ||
+		containsScratchDir(dir, s.HiddenProjects) ||
+		containsScratchDir(dir, s.ProjectOrder)
+	return normalizeLoadedSettings(dir, s), hadScratch
+}
+
+func loadSettings(dir string) Settings {
+	s, _ := loadSettingsWithHealed(dir)
+	return s
 }
 
 // readSettingsFile strictly parses settings.json for an explicit refresh. A
@@ -1134,7 +1155,7 @@ func readSettingsFile(dir string) (Settings, bool, error) {
 	if err := json.Unmarshal(b, &s); err != nil {
 		return Settings{}, false, fmt.Errorf("解析 settings.json 失败：%w", err)
 	}
-	return normalizeLoadedSettings(s), true, nil
+	return normalizeLoadedSettings(dir, s), true, nil
 }
 
 func normalizeLogoColor(raw string) string {

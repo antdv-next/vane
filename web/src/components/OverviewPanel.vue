@@ -7,7 +7,6 @@ import { api, inApp } from "../api";
 import {
   extractToolCommand,
   extractTurnActivities,
-  formatDurationMs,
   formatElapsedSec,
   formatMemoryKB,
   matchSharedAdapterProcessSession,
@@ -336,10 +335,32 @@ const chatRows = computed<ChatRuntimeRow[]>(() => {
     const rank = (s: string) => (s === "running" ? 0 : s === "connecting" ? 1 : s === "error" ? 2 : 3);
     const diff = rank(a.status) - rank(b.status);
     if (diff !== 0) return diff;
-    return (b.meta.updatedAt ?? 0) - (a.meta.updatedAt ?? 0);
+    if (a.status === "running" || a.status === "connecting") {
+      const ta = a.turnStartedAt ?? a.meta.createdAt ?? 0;
+      const tb = b.turnStartedAt ?? b.meta.createdAt ?? 0;
+      if (tb !== ta) return tb - ta;
+      return a.meta.id.localeCompare(b.meta.id);
+    }
+    const ud = (b.meta.updatedAt ?? 0) - (a.meta.updatedAt ?? 0);
+    return ud !== 0 ? ud : a.meta.id.localeCompare(b.meta.id);
   });
   return out;
 });
+
+function rowActivityText(row: ChatRuntimeRow): string {
+  if (row.activeToolTitle) return row.activeToolTitle;
+  if (row.status === "connecting") return "建立连接中…";
+  if (row.status === "running") return "处理中…";
+  return "";
+}
+
+function visibleRowCommands(row: ChatRuntimeRow): CommandActivity[] {
+  const title = rowActivityText(row);
+  return row.activeCommands.filter((cmd) => {
+    const label = (cmd.command || cmd.title).trim();
+    return Boolean(label) && label !== title;
+  });
+}
 
 interface SpaceWorkerRow {
   member: SpaceMemberLive;
@@ -813,7 +834,7 @@ function statusText(status: string): string {
 
 function elapsedSince(startedAt?: number): string {
   if (!startedAt) return "";
-  return formatDurationMs(Math.max(0, nowTick.value - startedAt));
+  return formatElapsedSec(Math.max(0, Math.floor((nowTick.value - startedAt) / 1000)));
 }
 
 const totalActiveAgents = computed(
@@ -839,7 +860,7 @@ const lastCapturedLabel = computed(() => {
       <div class="flex items-center gap-1.5 min-w-0">
         <span
           v-if="lastCapturedLabel"
-          class="hidden sm:inline text-[10.5px] font-mono text-ink-3 truncate"
+          class="hidden sm:inline text-[10.5px] font-mono tabular-nums text-ink-3 truncate"
           title="每 2 秒按需刷新进程与端口快照"
         >
           {{ lastCapturedLabel }}
@@ -902,7 +923,7 @@ const lastCapturedLabel = computed(() => {
     </div>
 
     <!-- Scrollable Body -->
-    <div class="flex-1 min-h-0 overflow-y-auto px-3 py-2.5 flex flex-col gap-3.5">
+    <div class="flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable] px-3 py-2.5 flex flex-col gap-3.5">
       <div
         v-if="fetchError"
         class="rounded-[9px] px-2.5 py-2 bg-err-soft text-err text-[11.5px] flex items-center gap-2"
@@ -1162,11 +1183,11 @@ const lastCapturedLabel = computed(() => {
             <div class="flex items-center gap-1 flex-none">
               <span
                 v-if="row.status === 'running' && row.turnStartedAt"
-                class="text-[10.5px] font-mono text-ink-3"
+                class="text-[10.5px] font-mono tabular-nums min-w-[44px] text-right text-ink-3"
               >
                 {{ elapsedSince(row.turnStartedAt) }}
               </span>
-              <span v-else class="text-[10.5px] text-ink-3">{{ statusText(row.status) }}</span>
+              <span v-else class="text-[10.5px] min-w-[44px] text-right text-ink-3">{{ statusText(row.status) }}</span>
               <Tooltip title="打开调用轨迹" :mouse-enter-delay="0.35">
                 <button
                   type="button"
@@ -1194,16 +1215,16 @@ const lastCapturedLabel = computed(() => {
           </div>
 
           <div
-            v-if="row.activeToolTitle"
-            class="text-[11px] text-ink-2 truncate pl-3 flex items-center gap-1.5"
+            v-if="rowActivityText(row)"
+            class="h-[18px] leading-[18px] text-[11px] text-ink-2 truncate pl-3 flex items-center gap-1.5"
           >
             <Icon icon="lucide:zap" :width="11" :height="11" class="flex-none text-ok opacity-80" />
-            <span class="truncate">{{ row.activeToolTitle }}</span>
+            <span class="truncate">{{ rowActivityText(row) }}</span>
           </div>
 
           <!-- Active Execute Commands -->
           <div
-            v-for="cmd in row.activeCommands"
+            v-for="cmd in visibleRowCommands(row)"
             :key="cmd.toolCallId"
             class="text-[10.5px] font-mono text-ink-2 bg-surface-2 rounded-[6px] px-2 py-1 truncate flex items-center gap-1.5"
           >
@@ -1244,9 +1265,9 @@ const lastCapturedLabel = computed(() => {
                   </span>
                 </button>
 
-                <div class="flex items-center gap-1.5 flex-none text-[10px] font-mono text-ink-3">
+                <div class="flex items-center gap-1.5 flex-none text-[10px] font-mono tabular-nums text-ink-3">
                   <span v-if="sub.childCount > 0">{{ sub.childCount }} 步</span>
-                  <span v-if="sub.startedAt && (sub.status === 'in_progress' || sub.status === 'pending')">
+                  <span v-if="sub.startedAt && (sub.status === 'in_progress' || sub.status === 'pending')" class="min-w-[36px] text-right">
                     {{ elapsedSince(sub.startedAt) }}
                   </span>
                 </div>

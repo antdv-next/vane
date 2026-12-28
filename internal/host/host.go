@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -364,6 +365,10 @@ func New(opts Options) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
+	settings, settingsHealed := loadSettingsWithHealed(opts.DataDir)
+	if settingsHealed {
+		_ = saveSettings(opts.DataDir, settings)
+	}
 	h := &Host{
 		opts:              opts,
 		journal:           journal,
@@ -373,7 +378,7 @@ func New(opts Options) (*Host, error) {
 		pushLog:           newPushLog(defaultPushReplayCapacity),
 		store:             st,
 		spaces:            spSt,
-		settings:          loadSettings(opts.DataDir),
+		settings:          settings,
 		lives:             map[string]*live{},
 		spaceRuntimes:     map[string]*spaceRuntime{},
 		spaceWakeDebounce: defaultSpaceWakeDebounce,
@@ -421,17 +426,22 @@ func (h *Host) AgentGateway() *AgentGateway { return h.agentGateway }
 func (h *Host) TaskStore() *TaskStore { return h.taskStore }
 
 func (h *Host) resolveConnectCwd(m Meta) (string, error) {
+	cwd, _, err := h.resolveConnectCwdDetail(m)
+	return cwd, err
+}
+
+func (h *Host) resolveConnectCwdDetail(m Meta) (cwd string, fallback bool, err error) {
 	sessionCwd, err := canonicalDir(m.Cwd)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if sessionCwd == "" || !isDir(sessionCwd) {
 		if m.TaskID != "" {
-			return "", fmt.Errorf("外部任务工作目录不存在或不可访问：%s", m.Cwd)
+			return "", false, fmt.Errorf("外部任务工作目录不存在或不可访问：%s", m.Cwd)
 		}
-		return h.scratchDir(), nil
+		return h.scratchDir(), true, nil
 	}
-	return sessionCwd, nil
+	return sessionCwd, false, nil
 }
 
 // guardExternalTaskConversation blocks non-gateway mutation APIs on conversations
@@ -987,6 +997,76 @@ func (h *Host) emit(id string, events ...Event) {
 	}
 }
 
+func internalScratchDir(dataDir string) string {
+	dataDir = strings.TrimSpace(dataDir)
+	if dataDir == "" {
+		return ""
+	}
+	dir := filepath.Join(dataDir, "scratch")
+	if canon, err := canonicalDir(dir); err == nil && canon != "" {
+		return canon
+	}
+	return filepath.Clean(dir)
+}
+
+func isInternalScratchDir(dataDir, dir string) bool {
+	scratch := internalScratchDir(dataDir)
+	if scratch == "" {
+		return false
+	}
+	normScratch := normalizeRecentDir(scratch)
+	if normScratch == "" {
+		return false
+	}
+	same := func(candidate string) bool {
+		norm := normalizeRecentDir(candidate)
+		if norm == "" {
+			return false
+		}
+		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+			return strings.EqualFold(norm, normScratch)
+		}
+		return norm == normScratch
+	}
+	if same(dir) {
+		return true
+	}
+	if canon, err := canonicalDir(dir); err == nil && canon != "" && same(canon) {
+		return true
+	}
+	return false
+}
+
+func containsScratchDir(dataDir string, dirs []string) bool {
+	if len(dirs) == 0 || strings.TrimSpace(dataDir) == "" {
+		return false
+	}
+	for _, d := range dirs {
+		if isInternalScratchDir(dataDir, d) {
+			return true
+		}
+	}
+	return false
+}
+
+func filterOutScratchDirs(dataDir string, dirs []string) []string {
+	if len(dirs) == 0 || strings.TrimSpace(dataDir) == "" {
+		return dirs
+	}
+	out := make([]string, 0, len(dirs))
+	for _, d := range dirs {
+		if isInternalScratchDir(dataDir, d) {
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+func (h *Host) isScratchDir(dir string) bool {
+	return isInternalScratchDir(h.opts.DataDir, dir)
+}
+
 func (h *Host) scratchDir() string {
 	if h.opts.DataDir != "" {
 		dir := filepath.Join(h.opts.DataDir, "scratch")
@@ -1012,6 +1092,9 @@ func (h *Host) createOpts(agentID, cwd string, remember bool, mutate func(*Meta)
 	cwd, err := canonicalDir(cwd)
 	if err != nil {
 		return Meta{}, err
+	}
+	if h.isScratchDir(cwd) {
+		cwd = ""
 	}
 	if cwd != "" {
 		if st, err := os.Stat(cwd); err != nil || !st.IsDir() {
@@ -1045,7 +1128,7 @@ func (h *Host) applyChatModelDefault(m *Meta) {
 func (h *Host) rememberDir(dir, agentID string) {
 	h.settingsMu.Lock()
 	s := h.settings
-	if dir != "" {
+	if dir != "" && !h.isScratchDir(dir) {
 		s.RecentDirs = prependRecentDir(s.RecentDirs, dir)
 	}
 	s.DefaultAgent = agentID
@@ -1057,7 +1140,7 @@ func (h *Host) rememberDir(dir, agentID string) {
 
 func (h *Host) rememberRecentDir(dir string) {
 	dir = strings.TrimSpace(dir)
-	if dir == "" {
+	if dir == "" || h.isScratchDir(dir) {
 		return
 	}
 	h.settingsMu.Lock()
@@ -1242,13 +1325,14 @@ func (h *Host) open(ctx context.Context, m Meta) (LiveState, string, error) {
 		Modes         *Modes        `json:"modes"`
 		ConfigOptions []any         `json:"configOptions"`
 	}
-	sessionCwd, err := h.resolveConnectCwd(m)
+	sessionCwd, usedFallback, err := h.resolveConnectCwdDetail(m)
 	if err != nil {
 		return LiveState{}, "", err
 	}
-	if sessionCwd != m.Cwd {
+	if !usedFallback && m.Cwd != "" && sessionCwd != m.Cwd && !h.isScratchDir(sessionCwd) {
 		// Heal a cwd persisted in a non-absolute form (a drive-relative
 		// "D:dev\work" from an older build, say): agents reject it.
+		// Never persist a scratch fallback into Meta.Cwd.
 		h.store.update(m.ID, func(mm *Meta) { mm.Cwd = sessionCwd })
 	}
 	params := map[string]any{
@@ -1823,8 +1907,11 @@ func (h *Host) finishTurn(id string, e Event) {
 		l.pending = map[string]bool{}
 		l.pendingReqs = nil
 		l.state.PendingRequests = nil
-		if l.pendingSteer != nil && (stopReason != "cancelled" || l.pendingSteer.forceAfterCancel) {
-			nextSteer = l.pendingSteer
+		l.state.PendingSteer = nil
+		if l.pendingSteer != nil {
+			if stopReason != "cancelled" || l.pendingSteer.forceAfterCancel {
+				nextSteer = l.pendingSteer
+			}
 			l.pendingSteer = nil
 		}
 	}
@@ -1850,6 +1937,33 @@ func (h *Host) finishTurn(id string, e Event) {
 			_ = h.sendWithKey(context.Background(), id, st.blocks, st.idempotencyKey)
 		}(nextSteer)
 	}
+}
+
+func summarizeSteerBlocks(blocks []Block) string {
+	var parts []string
+	imgCount := 0
+	fileCount := 0
+	for _, b := range blocks {
+		switch b["type"] {
+		case "text":
+			if t, ok := b["text"].(string); ok {
+				if s := oneLine(t, 120); s != "" {
+					parts = append(parts, s)
+				}
+			}
+		case "image":
+			imgCount++
+		case "resource_link":
+			fileCount++
+		}
+	}
+	if imgCount > 0 {
+		parts = append(parts, fmt.Sprintf("[图片×%d]", imgCount))
+	}
+	if fileCount > 0 {
+		parts = append(parts, fmt.Sprintf("[附件×%d]", fileCount))
+	}
+	return oneLine(strings.Join(parts, " "), 140)
 }
 
 // steer delivers new guidance to a running conversation at the earliest in-turn
@@ -1929,6 +2043,7 @@ func (h *Host) steer(ctx context.Context, id string, blocks []Block, idempotency
 				idempotencyKey: idempotencyKey,
 			}
 		}
+		l.state.PendingSteer = append([]Block(nil), l.pendingSteer.blocks...)
 	}
 	h.liveMu.Unlock()
 	if !stillRunning {
@@ -1937,10 +2052,15 @@ func (h *Host) steer(ctx context.Context, id string, blocks []Block, idempotency
 		}
 		return SteerResult{Mode: "immediate"}, nil
 	}
+	h.pushLive(id)
+	noticeText := "已提交中途引导，将在当前回合边界自动注入，不中断正在进行的工作"
+	if preview := summarizeSteerBlocks(blocks); preview != "" {
+		noticeText = fmt.Sprintf("已提交中途引导（将在当前回合结束后注入）：%s", preview)
+	}
 	h.emit(id, Event{
 		"type":  "notice",
 		"level": "info",
-		"text":  "已提交中途引导，将在当前回合边界自动注入，不中断正在进行的工作",
+		"text":  noticeText,
 		"t":     now(),
 	})
 	return SteerResult{Mode: "turn_boundary", Injected: false, PendingCount: max(1, scRes.PendingCount)}, nil
@@ -1966,16 +2086,22 @@ func (h *Host) interrupt(ctx context.Context, id string, blocks []Block, idempot
 	l := h.lives[id]
 	isRunning := l != nil && l.state.Status == "running"
 	if isRunning {
+		key := idempotencyKey
+		if key == "" && l.pendingSteer != nil {
+			key = l.pendingSteer.idempotencyKey
+		}
 		l.pendingSteer = &pendingConversationSteer{
 			blocks:           append([]Block(nil), blocks...),
-			idempotencyKey:   idempotencyKey,
+			idempotencyKey:   key,
 			forceAfterCancel: true,
 		}
+		l.state.PendingSteer = append([]Block(nil), blocks...)
 	}
 	h.liveMu.Unlock()
 	if !isRunning {
 		return h.sendWithKey(ctx, id, blocks, idempotencyKey)
 	}
+	h.pushLive(id)
 	if sc := h.aliveSidecar(); sc != nil {
 		return sc.call(ctx, "cancel", map[string]any{"key": id}, nil)
 	}

@@ -97,6 +97,8 @@ const emit = defineEmits<{
   "pick-mode": [modeId: string];
   "respond-permission": [requestId: string, optionId: string];
   "steer-queued": [queueId: string];
+  "interrupt-queued": [queueId: string];
+  "interrupt-pending-steer": [];
   "edit-queued": [queueId: string];
   "remove-queued": [queueId: string];
   "jump-turn": [turnId: string];
@@ -1051,12 +1053,14 @@ function onKeydown(e: KeyboardEvent): void | false {
 // Unified interactive deck above Composer: permission / skills / queue / files
 const permList = computed(() => props.pendingPerms ?? []);
 const queueList = computed(() => props.queuedMessages ?? []);
+const pendingSteerBlocks = computed(() => props.live.pendingSteer ?? []);
+const hasQueueCard = computed(() => pendingSteerBlocks.value.length > 0 || queueList.value.length > 0);
 const submittingPermId = ref<string | null>(null);
 
 const availableDeckCards = computed<DeckKind[]>(() => {
   const list: DeckKind[] = [];
   if (permList.value.length > 0) list.push("permission");
-  if (queueList.value.length > 0) list.push("queue");
+  if (hasQueueCard.value) list.push("queue");
   if (attached.value.length > 0) list.push("files");
   return list;
 });
@@ -1084,6 +1088,13 @@ watch(
 
 watch(
   () => queueList.value.length,
+  (len, prev) => {
+    if (len > (prev ?? 0) && activeDeck.value !== "permission") activeDeck.value = "queue";
+  },
+);
+
+watch(
+  () => pendingSteerBlocks.value.length,
   (len, prev) => {
     if (len > (prev ?? 0) && activeDeck.value !== "permission") activeDeck.value = "queue";
   },
@@ -1329,10 +1340,23 @@ defineExpose({ addFiles });
           <span class="flex-1 min-w-0 text-left text-ink-2 truncate">{{ currentPerm.title }}</span>
           <span class="text-[11px] text-ink-3 flex-none px-[6px] py-[1px] rounded-[5px] bg-hover transition-colors duration-140 group-hover/peek:text-ink group-hover/peek:bg-active">切换</span>
         </template>
-        <template v-else-if="kind === 'queue'">
-          <span class="w-[6px] h-[6px] rounded-full flex-none bg-ink-solid opacity-70" />
-          <span class="fw-560 text-ink flex-none">待发消息 ({{ queueList.length }})</span>
-          <span class="flex-1 min-w-0 text-left text-ink-2 truncate">{{ queuePreview(queueList[0].blocks) }}</span>
+        <template v-else-if="kind === 'queue' && hasQueueCard">
+          <span
+            class="w-[6px] h-[6px] rounded-full flex-none"
+            :class="pendingSteerBlocks.length ? 'bg-ok animate-pulse' : 'bg-ink-solid opacity-70'"
+          />
+          <span class="fw-560 text-ink flex-none">
+            {{
+              pendingSteerBlocks.length && queueList.length
+                ? `引导中 · 待发 (${queueList.length})`
+                : pendingSteerBlocks.length
+                  ? "中途引导中"
+                  : `待发消息 (${queueList.length})`
+            }}
+          </span>
+          <span class="flex-1 min-w-0 text-left text-ink-2 truncate">
+            {{ pendingSteerBlocks.length ? queuePreview(pendingSteerBlocks) : queuePreview(queueList[0].blocks) }}
+          </span>
           <span class="text-[11px] text-ink-3 flex-none px-[6px] py-[1px] rounded-[5px] bg-hover transition-colors duration-140 group-hover/peek:text-ink group-hover/peek:bg-active">切换</span>
         </template>
         <template v-else-if="kind === 'files'">
@@ -1404,18 +1428,52 @@ defineExpose({ addFiles });
         </div>
       </div>
 
-      <!-- Active Front Card: Queued Messages -->
-      <div v-else-if="effectiveDeck === 'queue' && queueList.length" class="px-3 py-2">
-        <div class="w-full flex flex-col gap-1 max-h-[116px] overflow-y-auto">
+      <!-- Active Front Card: Queued Messages & Pending Mid-turn Steer -->
+      <div v-else-if="effectiveDeck === 'queue' && hasQueueCard" class="px-3 py-2">
+        <div class="w-full flex flex-col gap-1 max-h-[132px] overflow-y-auto">
+          <div
+            v-if="pendingSteerBlocks.length"
+            class="flex items-center gap-2 min-h-[26px] py-[2px] pl-[6px] pr-1 rounded-[7px] bg-[color-mix(in_srgb,var(--ok)_9%,transparent)] border border-solid border-[color-mix(in_srgb,var(--ok)_24%,transparent)]"
+          >
+            <span class="inline-flex items-center gap-1 h-[17px] px-1.5 rounded-[5px] bg-[color-mix(in_srgb,var(--ok)_16%,transparent)] text-ok text-[10px] fw-560 flex-none">
+              <span class="w-[5px] h-[5px] rounded-full bg-ok animate-pulse" />
+              <span>引导中</span>
+            </span>
+            <span class="flex-1 min-w-0 text-[12px] text-ink truncate" :title="queuePreview(pendingSteerBlocks)">
+              {{ queuePreview(pendingSteerBlocks) }}
+            </span>
+            <div class="inline-flex items-center gap-[2px] flex-none">
+              <Tooltip title="不等待回合结束，立即打断当前输出并发送" :mouse-enter-delay="0.25">
+                <button
+                  type="button"
+                  class="w-[22px] h-[22px] border-0 p-0 rounded-[6px] bg-transparent text-ink-2 inline-grid place-items-center cursor-pointer transition-colors duration-140 hover:bg-warn-soft hover:text-warn [&>svg]:w-[12.5px] [&>svg]:h-[12.5px]"
+                  aria-label="立即打断并发送"
+                  @click.stop="emit('interrupt-pending-steer')"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" />
+                  </svg>
+                </button>
+              </Tooltip>
+            </div>
+          </div>
           <div v-for="(item, qi) in queueList" :key="item.id" class="flex items-center gap-2 min-h-[26px] py-[2px] pl-[6px] pr-1 rounded-[7px] transition-colors duration-140 ease-xc hover:bg-hover">
             <span class="w-[17px] h-[17px] rounded-[5px] bg-hover border border-solid border-line text-ink-3 text-[10.5px] inline-grid place-items-center flex-none font-mono">{{ qi + 1 }}</span>
             <span class="flex-1 min-w-0 text-[12px] text-ink truncate" :title="queuePreview(item.blocks)">{{ queuePreview(item.blocks) }}</span>
             <div class="inline-flex items-center gap-[2px] flex-none">
-              <Tooltip title="立即打断当前输出并发送" :mouse-enter-delay="0.25">
-                <button type="button" class="w-[22px] h-[22px] border-0 p-0 rounded-[6px] bg-transparent text-ink-2 inline-grid place-items-center cursor-pointer transition-colors duration-140 hover:bg-ink-solid hover:text-ink-inv [&>svg]:w-[12.5px] [&>svg]:h-[12.5px]" aria-label="立即发送" @click.stop="emit('steer-queued', item.id)">
+              <Tooltip title="中途引导：不打断当前输出，在回合边界自动注入" :mouse-enter-delay="0.25">
+                <button type="button" class="w-[22px] h-[22px] border-0 p-0 rounded-[6px] bg-transparent text-ink-2 inline-grid place-items-center cursor-pointer transition-colors duration-140 hover:bg-ink-solid hover:text-ink-inv [&>svg]:w-[12.5px] [&>svg]:h-[12.5px]" aria-label="中途引导" @click.stop="emit('steer-queued', item.id)">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="9 10 4 15 9 20" />
-                    <path d="M20 4v7a4 4 0 0 1-4 4H4" />
+                    <path d="M5 3h14" />
+                    <path d="m18 13-6-6-6 6" />
+                    <path d="M12 7v14" />
+                  </svg>
+                </button>
+              </Tooltip>
+              <Tooltip title="立即打断当前输出并发送" :mouse-enter-delay="0.25">
+                <button type="button" class="w-[22px] h-[22px] border-0 p-0 rounded-[6px] bg-transparent text-ink-2 inline-grid place-items-center cursor-pointer transition-colors duration-140 hover:bg-warn-soft hover:text-warn [&>svg]:w-[12.5px] [&>svg]:h-[12.5px]" aria-label="立即打断并发送" @click.stop="emit('interrupt-queued', item.id)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" />
                   </svg>
                 </button>
               </Tooltip>

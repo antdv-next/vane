@@ -882,6 +882,7 @@ export interface LiveState {
   resumed: boolean;
   turnStartedAt?: number;
   pendingRequests?: HostEvent[];
+  pendingSteer?: Block[];
 }
 
 export interface PendingPermission {
@@ -1017,6 +1018,7 @@ export interface Bootstrap {
   mode: "desktop" | "web";
   hostname?: string;
   home: string;
+  scratchDir?: string;
   pushSeq?: number;
   pushEpoch?: string;
   settings: Settings;

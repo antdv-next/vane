@@ -4,7 +4,7 @@ import { Button, Input, Spin } from "antdv-next";
 import { computed, ref, watch } from "vue";
 import { api, inApp } from "../api";
 import { breadcrumbs, COMPUTER_LABEL, hasSwitchableRoots, joinPath, rootLabel } from "../dirPaths";
-import { store } from "../store";
+import { defaultRecentDir, store } from "../store";
 import type { DirCrumb } from "../dirPaths";
 import type { DirListing } from "../types";
 
@@ -36,7 +36,7 @@ async function go(path: string) {
 watch(
   () => props.active,
   (active) => {
-    if (active) void go(props.path || store.settings?.recentDirs?.[0] || "~");
+    if (active) void go(props.path || defaultRecentDir() || "~");
   },
   { immediate: true },
 );

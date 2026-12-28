@@ -97,6 +97,22 @@ describe("overview helpers", () => {
     expect(acts.activeToolTitle).toBe("Run dev server");
   });
 
+  it("reports streaming text status during an active turn so overview cards keep stable height", () => {
+    const tr: Transcript = {
+      version: 1,
+      turns: [
+        {
+          id: "t1",
+          user: null,
+          startedAt: 1000,
+          end: null,
+          segments: [{ kind: "text", id: "s1", text: "Streaming answer..." }],
+        },
+      ],
+    };
+    expect(extractTurnActivities(tr).activeToolTitle).toBe("输出回复中…");
+  });
+
   it("formats memory and elapsed seconds", () => {
     expect(formatMemoryKB(512)).toBe("512 KB");
     expect(formatMemoryKB(25600)).toBe("25.0 MB");

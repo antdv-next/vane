@@ -934,6 +934,7 @@ type LiveState struct {
 	Resumed         bool          `json:"resumed"`
 	TurnStartedAt   int64         `json:"turnStartedAt,omitempty"`
 	PendingRequests []Event       `json:"pendingRequests,omitempty"`
+	PendingSteer    []Block       `json:"pendingSteer,omitempty"`
 }
 
 // PendingPermission is a snapshot of an unresolved permission_request across
@@ -1175,6 +1176,7 @@ type Bootstrap struct {
 	Mode               string              `json:"mode"` // desktop | web
 	Hostname           string              `json:"hostname,omitempty"`
 	Home               string              `json:"home"`
+	ScratchDir         string              `json:"scratchDir,omitempty"`
 	PushSeq            uint64              `json:"pushSeq,omitempty"`
 	PushEpoch          string              `json:"pushEpoch,omitempty"`
 	Settings           Settings            `json:"settings"`

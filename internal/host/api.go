@@ -77,6 +77,7 @@ func (a *API) Bootstrap() Bootstrap {
 		Mode:               h.opts.Mode,
 		Hostname:           hostname,
 		Home:               home,
+		ScratchDir:         internalScratchDir(h.opts.DataDir),
 		PushSeq:            pushSeq,
 		PushEpoch:          pushEpoch,
 		Settings:           h.getSettings(),
@@ -732,10 +733,10 @@ func (a *API) SaveSettings(s Settings) (Settings, error) {
 	if s.Agents == nil {
 		s.Agents = map[string]AgentOverride{}
 	}
-	s.RecentDirs = normalizeRecentDirs(s.RecentDirs)
-	s.PinnedProjects = normalizeRecentDirs(s.PinnedProjects)
-	s.HiddenProjects = normalizeRecentDirs(s.HiddenProjects)
-	s.ProjectOrder = normalizeProjectOrder(s.ProjectOrder)
+	s.RecentDirs = filterOutScratchDirs(h.opts.DataDir, normalizeRecentDirs(s.RecentDirs))
+	s.PinnedProjects = filterOutScratchDirs(h.opts.DataDir, normalizeRecentDirs(s.PinnedProjects))
+	s.HiddenProjects = filterOutScratchDirs(h.opts.DataDir, normalizeRecentDirs(s.HiddenProjects))
+	s.ProjectOrder = filterOutScratchDirs(h.opts.DataDir, normalizeProjectOrder(s.ProjectOrder))
 	s.SendKey = normalizeSendKey(s.SendKey)
 	s.LogoColor = normalizeLogoColor(s.LogoColor)
 	if s.ProjectSort != "manual" {

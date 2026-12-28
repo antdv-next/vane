@@ -144,6 +144,23 @@ function isSwitchNotice(text: string): boolean {
   return text.startsWith("模型已切换") || text.startsWith("已切换供应商");
 }
 
+function parseSteerNotice(text: string): { hint: string; content: string } | null {
+  const prefix = "已提交中途引导（将在当前回合结束后注入）：";
+  if (text.startsWith(prefix)) {
+    return {
+      hint: "将在当前回合结束后注入",
+      content: text.slice(prefix.length).trim(),
+    };
+  }
+  if (text.startsWith("已提交中途引导")) {
+    return {
+      hint: "将在当前回合边界自动注入",
+      content: "",
+    };
+  }
+  return null;
+}
+
 function parseSwitchNotice(seg: { text: string; agentId?: string; agentName?: string }): ParsedSwitchNotice | null {
   const text = seg.text;
   const fallbackId = seg.agentId || props.agentId || "";
@@ -532,6 +549,22 @@ const actionItems = computed<ActionItemType[]>(() => {
                 <div class="flex-1 min-w-[16px] h-[1px] bg-gradient-to-r from-transparent via-[var(--border)] to-[var(--border)] opacity-75" />
                 <component :is="renderNoticeDividerBody(block)" />
                 <div class="flex-1 min-w-[16px] h-[1px] bg-gradient-to-l from-transparent via-[var(--border)] to-[var(--border)] opacity-75" />
+              </div>
+              <div
+                v-else-if="block.kind === 'notice' && parseSteerNotice(block.text)"
+                class="my-2 rounded-[10px] border border-solid border-line bg-hover px-3 py-2 flex flex-col gap-1 animate-xc-bubble-in"
+              >
+                <div class="flex items-center gap-1.5 text-[11px] leading-[16px]">
+                  <span class="w-[6px] h-[6px] rounded-full bg-ok flex-none" />
+                  <span class="fw-580 text-ink-2">中途引导</span>
+                  <span class="text-ink-3">· {{ parseSteerNotice(block.text)!.hint }}</span>
+                </div>
+                <div
+                  v-if="parseSteerNotice(block.text)!.content"
+                  class="text-[12.5px] leading-[1.5] text-ink whitespace-pre-wrap break-words selectable"
+                >
+                  {{ parseSteerNotice(block.text)!.content }}
+                </div>
               </div>
               <div
                 v-else-if="block.kind === 'notice'"

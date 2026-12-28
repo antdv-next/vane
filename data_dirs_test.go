@@ -362,6 +362,49 @@ func TestDesktopDataDirsIsolatesGenerate(t *testing.T) {
 	}
 }
 
+func TestDesktopDataDirsIsolatesDevFromProd(t *testing.T) {
+	t.Setenv("MYGO_GENERATE", "")
+	t.Setenv("X_CHAT_DATA", "")
+	t.Setenv("MYGO_ENV", "")
+
+	prodData, prodCache := dataDirs()
+	devData, devCache, cleanup := desktopDataDirs()
+	defer cleanup()
+	if !isDevDesktop() {
+		t.Fatal("expected isDevDesktop() to be true in dev test environment")
+	}
+	if devData == prodData || devCache == prodCache {
+		t.Fatalf("dev desktop dirs must be isolated from prod: dev=(%q, %q) prod=(%q, %q)", devData, devCache, prodData, prodCache)
+	}
+	if filepath.Base(devData) != "Vane-dev" || filepath.Base(devCache) != "Vane-dev" {
+		t.Fatalf("expected Vane-dev dirs, got (%q, %q)", devData, devCache)
+	}
+
+	// MYGO_ENV=production falls back to production dirs.
+	t.Setenv("MYGO_ENV", "production")
+	if isDevDesktop() {
+		t.Fatal("expected isDevDesktop() to be false when MYGO_ENV=production")
+	}
+	gotProdData, gotProdCache, cleanupProd := desktopDataDirs()
+	defer cleanupProd()
+	if gotProdData != prodData || gotProdCache != prodCache {
+		t.Fatalf("production desktop dirs = (%q, %q), want (%q, %q)", gotProdData, gotProdCache, prodData, prodCache)
+	}
+
+	// Explicit X_CHAT_DATA always overrides dev isolation.
+	custom := t.TempDir()
+	t.Setenv("MYGO_ENV", "")
+	t.Setenv("X_CHAT_DATA", custom)
+	if isDevDesktop() {
+		t.Fatal("expected isDevDesktop() to be false when X_CHAT_DATA is set")
+	}
+	gotCustomData, gotCustomCache, cleanupCustom := desktopDataDirs()
+	defer cleanupCustom()
+	if gotCustomData != custom || gotCustomCache != filepath.Join(custom, "cache") {
+		t.Fatalf("custom desktop dirs = (%q, %q), want (%q, %q)", gotCustomData, gotCustomCache, custom, filepath.Join(custom, "cache"))
+	}
+}
+
 func TestMigrateLegacyDirFallsBackToCopyOnPermissionDenied(t *testing.T) {
 	root := t.TempDir()
 	legacy := filepath.Join(root, "x-chat")
