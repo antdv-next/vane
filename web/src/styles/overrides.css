@@ -1011,14 +1011,6 @@
   background: var(--ok-soft);
   color: var(--ok);
 }
-.st-badge-spin {
-  animation: st-badge-rotate 1.1s linear infinite;
-}
-@keyframes st-badge-rotate {
-  to {
-    transform: rotate(360deg);
-  }
-}
 .xc-convs.is-selecting .antd-conversations-item {
   user-select: none;
 }

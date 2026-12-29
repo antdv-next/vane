@@ -1449,7 +1449,7 @@ function statusBadgeFor(m: Meta) {
   const outcome = store.turnOutcome[m.id];
   const badge = (key: string, mod: string, title: string, icon: string, extraClass?: string) =>
     h("span", { key, class: ["st-badge", mod], title, "aria-label": title }, [
-      lucideIcon(icon as `lucide:${string}`, 11, extraClass),
+      lucideIcon(icon as `lucide:${string}`, icon === "lucide:loader" ? 10.5 : 11, extraClass),
     ]);
 
   // Key each status variant so Vue unmounts the old badge rather than patching
@@ -1457,8 +1457,8 @@ function statusBadgeFor(m: Meta) {
   if ((m.pending ?? 0) > 0) {
     return badge("need", "is-need", "需要你的确认", "lucide:shield-alert");
   }
-  if (status === "connecting") {
-    return badge("connecting", "is-run", "连接中", "lucide:loader-2", "st-badge-spin");
+  if (store.lives[m.id]?.status === "connecting") {
+    return badge("connecting", "is-run", "连接中", "lucide:loader", "animate-spin");
   }
   if (status === "running") {
     const call = activeToolCall(store.transcripts[m.id]);
