@@ -35,6 +35,7 @@ vi.mock("../store", async () => {
     globalNotifCount: computed(() => 0), globalPendingCount: computed(() => 0),
     notificationsOpen: computed(() => false), toggleNotifPanel: vi.fn(),
     archiveSpace: vi.fn(), archiveSpaceSession: vi.fn(), deleteSpace: vi.fn(), deleteSpaceSession: vi.fn(),
+    renameSpaceSession: vi.fn(async () => {}),
     newConversation: vi.fn(), newConversationInDir: vi.fn(), newSpaceSession: vi.fn(), openBotChat: vi.fn(),
     openBots: vi.fn(), openBotPanel: vi.fn(), openSpaceDialog: vi.fn(), pin: vi.fn(), pinSpace: vi.fn(), remove: vi.fn(),
     pinProjectDir: vi.fn(), hideProjectDir: vi.fn(), setProjectSort: vi.fn(), reorderProjectDirs: vi.fn(),
@@ -65,7 +66,7 @@ vi.mock("./SpaceAvatarStack.vue", () => ({ default: {} }));
 
 import {
   archiveSpaceSession, hideProjectDir, newConversation, openBotChat, openBots, openSpaceDialog, pinProjectDir, remove,
-  reorderProjectDirs, select, selectSpaceSession, setArchived, setNavMode, setProjectSort, store,
+  renameSpaceSession, reorderProjectDirs, select, selectSpaceSession, setArchived, setNavMode, setProjectSort, store,
 } from "../store";
 import AppSidebar from "./AppSidebar.vue";
 
@@ -135,7 +136,16 @@ type Sidebar = {
   visibleArchivedViewSessions: (sp: Space) => SpaceSession[];
   visibleSpaces: Space[];
   spaceSessionStatusKind: (s: SpaceSession) => string;
-  spaceSessionStatusDot: (s: SpaceSession) => { dot: string; label: string } | null;
+  spaceSessionActiveAvatars: (sp: Space, s: SpaceSession) => { botId: string; name: string; avatar?: unknown }[];
+  renderSpaceSessionRow: (sp: Space, s: SpaceSession) => any;
+  onSpaceSessionContextMenu: (sp: Space, s: SpaceSession, e: MouseEvent) => void;
+  onSpaceSessionMenuAction: (action: "rename" | "archive" | "delete") => void;
+  ssMenu: { open: boolean; spaceId: string | null; sessionId: string | null };
+  spaceSessionToDelete: { spaceId: string; sessionId: string; name: string } | null;
+  spaceSessionToArchive: { spaceId: string; sessionId: string; name: string } | null;
+  spaceSessionToRename: { spaceId: string; sessionId: string; name: string } | null;
+  sessionRenameDraft: string;
+  confirmRenameSpaceSession: () => Promise<void>;
   archivedSpaceBadgeCount: number;
   onRestoreSpaceSession: (spaceId: string, sessionId: string) => void;
   toggleSpaceShowAll: (id: string) => void;
@@ -406,31 +416,64 @@ describe("sidebar polish", () => {
     expect(filled.children[0].children[0].props.icon).toBe("lucide:folder-open");
   });
 
-  it("assigns distinct keys to status badge variants so Vue unmounts pills on transition", () => {
+  it("assigns distinct keys to status badge variants and maps running tools to icons", () => {
     const vm = mountSidebar();
-    const statusOf = (m: Meta) => {
+    const rowChildren = (m: Meta) => {
       const vnode = vm.renderConvRow({ key: m.id, label: m.title, "data-meta": m } as unknown as ConversationItemType);
-      return vnode.children.find((c: any) => typeof c?.props?.class === "string" && c.props.class.startsWith("st-pill"));
+      return vnode.children as any[];
     };
+    const statusOf = (m: Meta) => {
+      const wrap = rowChildren(m).find((c: any) => c?.props?.class === "conv-badge-wrap");
+      return wrap?.children?.[0];
+    };
+    const iconOf = (badge: any) => badge?.children?.[0]?.props?.icon;
 
     const m = meta("s1", { title: "Chat", preview: "Reply" });
     store.metas[m.id] = m;
 
     const need = statusOf({ ...m, pending: 1 });
+    expect(iconOf(need)).toBe("lucide:shield-alert");
+
+    store.lives[m.id] = { status: "connecting" } as any;
+    const connecting = statusOf(m);
+    expect(connecting?.key).toBe("connecting");
+    expect(iconOf(connecting)).toBe("lucide:loader-2");
+
     store.lives[m.id] = { status: "running" } as any;
+    const runIdle = statusOf(m);
+    expect(runIdle?.key).toBe("run-idle");
+    expect(iconOf(runIdle)).toBe("lucide:sparkles");
+
+    store.transcripts[m.id] = {
+      version: 1,
+      turns: [{
+        id: "t1", user: null, startedAt: 1, end: null,
+        segments: [{
+          kind: "tools", id: "seg1",
+          calls: [{ toolCallId: "c1", status: "in_progress", kind: "execute", title: "ls" }],
+        }],
+      }],
+    } as any;
     const run = statusOf(m);
+    expect(iconOf(run)).toBe("lucide:terminal");
+
     store.lives[m.id] = { status: "error" } as any;
     const err = statusOf(m);
+    expect(iconOf(err)).toBe("lucide:circle-alert");
+
     store.lives[m.id] = { status: "ready" } as any;
     store.turnOutcome[m.id] = "unseen";
     const unseen = statusOf(m);
+    expect(iconOf(unseen)).toBe("lucide:check");
+
     store.turnOutcome[m.id] = "done";
     const done = statusOf(m);
-
-    const keys = [need, run, err, unseen].map((n) => n?.key);
-    expect(keys).toEqual(["need", "run", "err", "unseen"]);
-    expect(new Set(keys).size).toBe(4);
     expect(done).toBeUndefined();
+    expect(rowChildren(m).some((c: any) => typeof c?.props?.class === "string" && c.props.class.includes("conv-time"))).toBe(true);
+
+    const keys = [need, connecting, run, err, unseen].map((n) => n?.key);
+    expect(keys).toEqual(["need", "connecting", "run", "err", "unseen"]);
+    expect(new Set(keys).size).toBe(5);
   });
 });
 
@@ -847,28 +890,35 @@ describe("Space archive view", () => {
   });
 });
 
-describe("Space session status dots", () => {
+describe("Space session status and actions", () => {
   const session: SpaceSession = { id: "s1", name: "Topic", createdAt: 0, updatedAt: 1 };
+  const space = (extra: Partial<Space> = {}): Space => ({
+    id: "sp1", name: "Space", memberBotIds: [], createdAt: 0, updatedAt: 0, status: "idle", sessions: [session], ...extra,
+  });
   const member = (extra: Partial<SpaceMemberLive> = {}): SpaceMemberLive => ({
     botId: "bot", botName: "Bot", agentId: "agent", agentName: "Agent", isLead: true, status: "idle", ...extra,
   });
+  const findAll = (node: any, cls: string): any[] => {
+    if (!node || typeof node !== "object") return [];
+    const own = node.props?.class;
+    const classes = Array.isArray(own) ? own.join(" ") : String(own ?? "");
+    const here = classes.split(/\s+/).includes(cls) ? [node] : [];
+    const kids = Array.isArray(node.children) ? node.children : [];
+    return [...here, ...kids.flatMap((k: any) => findAll(k, cls))];
+  };
 
-  it("marks pending, running, error, and unseen sessions, and hides idle ones", () => {
+  it("classifies need, run, err, unseen, and done for space sessions", () => {
     const vm = mountSidebar();
     expect(vm.spaceSessionStatusKind(session)).toBe("done");
-    expect(vm.spaceSessionStatusDot(session)).toBeNull();
 
     store.spaceMembers.s1 = [member({ status: "running" })];
     expect(vm.spaceSessionStatusKind(session)).toBe("run");
-    expect(vm.spaceSessionStatusDot(session)?.dot).toContain("bg-ok");
 
     store.spaceMembers.s1 = [member({ status: "running", pending: 1 })];
     expect(vm.spaceSessionStatusKind(session)).toBe("need");
-    expect(vm.spaceSessionStatusDot(session)?.dot).toContain("bg-warn");
 
     store.spaceMembers.s1 = [member({ status: "error" })];
     expect(vm.spaceSessionStatusKind(session)).toBe("err");
-    expect(vm.spaceSessionStatusDot(session)?.dot).toContain("bg-err");
 
     store.spaceMembers.s1 = [];
     store.spaceOutcome.s1 = "unseen";
@@ -878,15 +928,93 @@ describe("Space session status dots", () => {
     expect(vm.spaceSessionStatusKind(session)).toBe("done");
   });
 
-  it("centers sidebar session status dots without invalid UnoCSS calc or transform clobbering", async () => {
+  it("stacks running and connecting bots by botId and falls back to time when idle", () => {
+    store.settings!.bots = [
+      { id: "lead", avatar: "lead-bot-avatar" },
+      { id: "b2", avatar: "b2-avatar" },
+    ] as unknown as Bot[];
+    store.spaceMembers.s1 = [
+      member({ botId: "lead", botName: "Lead", isLead: true, status: "running" }),
+      member({ botId: "b2", botName: "Worker", isLead: false, status: "connecting" }),
+      member({ botId: "b2", botName: "Worker", isLead: false, status: "running" }),
+      member({ botId: "idle-bot", botName: "Idle", isLead: false, status: "idle" }),
+    ];
+    const sp = space({ leaderAvatar: "leader-custom-avatar" });
+    const vm = mountSidebar();
+
+    const avatars = vm.spaceSessionActiveAvatars(sp, session);
+    expect(avatars.map((a) => a.botId)).toEqual(["lead", "b2"]);
+    expect(avatars[0].avatar).toBe("leader-custom-avatar");
+    expect(avatars[1].avatar).toBe("b2-avatar");
+
+    const row = vm.renderSpaceSessionRow(sp, session);
+    expect(findAll(row, "ss-avatars")).toHaveLength(1);
+    expect(findAll(row, "ss-avatar-item")).toHaveLength(2);
+    expect(findAll(row, "ss-time")).toHaveLength(0);
+    expect(findAll(row, "ss-preview")).toHaveLength(0);
+    expect(findAll(row, "ss-more-slot")).toHaveLength(1);
+
+    store.spaceMembers.s1 = [member({ status: "idle" })];
+    const idleRow = vm.renderSpaceSessionRow(sp, session);
+    expect(findAll(idleRow, "ss-avatars")).toHaveLength(0);
+    expect(findAll(idleRow, "ss-time")).toHaveLength(1);
+  });
+
+  it("opens the context menu and routes rename, archive, and delete actions", () => {
+    const sp = space();
+    store.spaces.sp1 = sp;
+    const vm = mountSidebar();
+    const evt = { preventDefault: vi.fn(), stopPropagation: vi.fn(), clientX: 120, clientY: 80 } as unknown as MouseEvent;
+
+    vm.onSpaceSessionContextMenu(sp, session, evt);
+    expect(evt.preventDefault).toHaveBeenCalled();
+    expect(vm.ssMenu.open).toBe(true);
+    expect(vm.ssMenu.sessionId).toBe("s1");
+    expect(String(vm.renderSpaceSessionRow(sp, session).props.class)).toContain("is-menu-open");
+
+    vm.onSpaceSessionMenuAction("delete");
+    expect(vm.ssMenu.open).toBe(false);
+    expect(vm.spaceSessionToDelete).toEqual({ spaceId: "sp1", sessionId: "s1", name: "Topic" });
+
+    vm.ssMenu.open = true;
+    vm.onSpaceSessionMenuAction("archive");
+    expect(vm.spaceSessionToArchive).toEqual({ spaceId: "sp1", sessionId: "s1", name: "Topic" });
+
+    vm.ssMenu.open = true;
+    vm.onSpaceSessionMenuAction("rename");
+    expect(vm.ssMenu.open).toBe(false);
+    expect(vm.spaceSessionToRename).toEqual({ spaceId: "sp1", sessionId: "s1", name: "Topic" });
+    expect(vm.sessionRenameDraft).toBe("Topic");
+  });
+
+  it("renames the space session with a trimmed draft and skips blank names", async () => {
+    const sp = space();
+    store.spaces.sp1 = sp;
+    const vm = mountSidebar();
+    vm.onSpaceSessionContextMenu(sp, session, { preventDefault() {}, stopPropagation() {}, clientX: 0, clientY: 0 } as unknown as MouseEvent);
+    vm.onSpaceSessionMenuAction("rename");
+
+    vm.sessionRenameDraft = "   新会话名   ";
+    await vm.confirmRenameSpaceSession();
+    expect(renameSpaceSession).toHaveBeenCalledWith("sp1", "s1", "新会话名");
+    expect(vm.spaceSessionToRename).toBeNull();
+
+    vi.mocked(renameSpaceSession).mockClear();
+    vm.spaceSessionToRename = { spaceId: "sp1", sessionId: "s1", name: "Topic" };
+    vm.sessionRenameDraft = "   ";
+    await vm.confirmRenameSpaceSession();
+    expect(renameSpaceSession).not.toHaveBeenCalled();
+  });
+
+  it("hides status pills and badges on hover while keeping the 26px slot geometry", async () => {
     const { readFileSync } = await import("node:fs");
     const { resolve } = await import("node:path");
     const sidebarSource = readFileSync(resolve(import.meta.dirname, "AppSidebar.vue"), "utf8");
-    const baseCss = readFileSync(resolve(import.meta.dirname, "../styles/base.css"), "utf8");
+    const overridesCss = readFileSync(resolve(import.meta.dirname, "../styles/overrides.css"), "utf8");
     expect(sidebarSource).not.toContain("top-[50%_-_3px]");
-    expect(sidebarSource.match(/absolute left-\[4px\] inset-y-0 my-auto w-\[6px\] h-\[6px\]/g)?.length).toBe(2);
-    expect(baseCss).toMatch(/@keyframes xc-pulse\s*\{[\s\S]*?scale:\s*0\.8;/);
-    expect(baseCss).not.toMatch(/@keyframes xc-pulse\s*\{[\s\S]*?transform:\s*scale\(/);
+    expect(sidebarSource).not.toContain("st-pill");
+    expect(overridesCss).toContain(".conv-badge-wrap");
+    expect(overridesCss).toMatch(/\.ss-row:hover \.ss-rest/);
   });
 });
 

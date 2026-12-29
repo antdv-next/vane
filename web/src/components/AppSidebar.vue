@@ -13,7 +13,7 @@ import {
 import { Button, Checkbox, Dropdown, Empty, Input, Modal, Tooltip, message } from "antdv-next";
 import { Icon, addCollection, type IconifyJSON } from "@iconify/vue";
 import rawLucide from "virtual:iconify-lucide";
-import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { inApp } from "../api";
 import { activeRemoteHost, remoteState } from "../remote/hosts";
 import {
@@ -40,6 +40,7 @@ import {
   remove,
   removeWorktree,
   rename,
+  renameSpaceSession,
   reorderProjectDirs,
   refreshHost,
   saveSettings,
@@ -59,6 +60,7 @@ import {
   type ProjectSort,
 } from "../store";
 import { stateForLiveStatus } from "../botAvatar";
+import { activeToolCall, toolKindMeta } from "../toolKinds";
 import type { Meta, Space, SpaceSession } from "../types";
 import BotAvatar from "./BotAvatar.vue";
 import CommandMenu, { type CommandMenuItem } from "./CommandMenu.vue";
@@ -174,8 +176,21 @@ const convCtx = ref<{ open: boolean; x: number; y: number; meta: Meta | null }>(
   meta: null,
 });
 
+const ssMenu = reactive({
+  open: false,
+  x: 0,
+  y: 0,
+  spaceId: null as string | null,
+  sessionId: null as string | null,
+});
+
+function closeSpaceSessionMenu() {
+  ssMenu.open = false;
+}
+
 function closeConvCtx() {
   if (convCtx.value.open) convCtx.value.open = false;
+  closeSpaceSessionMenu();
 }
 
 function onListContextMenu(e: MouseEvent) {
@@ -282,7 +297,7 @@ function onConvCtxAction(action: "pin" | "rename" | "archive" | "delete" | "sele
 function onCtxKeydown(e: KeyboardEvent) {
   if (e.key === "Escape") {
     const busy = Boolean(renaming.value || toDelete.value || batchArchiveOpen.value || batchDeleteOpen.value);
-    if (convCtx.value.open) {
+    if (convCtx.value.open || ssMenu.open) {
       closeConvCtx();
     } else if (!busy && selecting.value) {
       exitSelectMode();
@@ -1429,30 +1444,35 @@ async function copyPath(path: string) {
   }
 }
 
-function statusNodeFor(m: Meta) {
+function statusBadgeFor(m: Meta) {
   const status = store.lives[m.id]?.status ?? m.status;
   const outcome = store.turnOutcome[m.id];
-  const dot = () => h("i", { class: "st-dot" });
+  const badge = (key: string, mod: string, title: string, icon: string, extraClass?: string) =>
+    h("span", { key, class: ["st-badge", mod], title, "aria-label": title }, [
+      lucideIcon(icon as `lucide:${string}`, 11, extraClass),
+    ]);
 
-  // Key each status variant so Vue unmounts the old pill rather than patching
-  // the same <span> in place, which leaves stale pill background pixels in
-  // WKWebView when shrinking.
-  // 1. Need you: waiting for user confirmation (highest priority)
+  // Key each status variant so Vue unmounts the old badge rather than patching
+  // the same <span> in place, which leaves stale background pixels in WKWebView.
   if ((m.pending ?? 0) > 0) {
-    return h("span", { key: "need", class: "st-pill need", title: "需要你的确认" }, [dot(), "待确认"]);
+    return badge("need", "is-need", "需要你的确认", "lucide:shield-alert");
   }
-  // 2. Running / connecting
-  if (status === "running" || status === "connecting") {
-    const label = status === "connecting" ? "连接中" : "运行中";
-    return h("span", { key: "run", class: "st-pill run", title: label }, [dot(), label]);
+  if (status === "connecting") {
+    return badge("connecting", "is-run", "连接中", "lucide:loader-2", "st-badge-spin");
   }
-  // 3. Error
+  if (status === "running") {
+    const call = activeToolCall(store.transcripts[m.id]);
+    if (call) {
+      const meta = toolKindMeta(call.kind);
+      return badge("run", "is-run", meta.activeText, meta.icon);
+    }
+    return badge("run-idle", "is-run", "正在生成回复", "lucide:sparkles");
+  }
   if (status === "error" || outcome === "error") {
-    return h("span", { key: "err", class: "st-pill err", title: "执行出错" }, [dot(), "失败"]);
+    return badge("err", "is-err", "执行出错", "lucide:circle-alert");
   }
-  // 4. Newly completed in background (unseen success)
   if (outcome === "unseen") {
-    return h("span", { key: "unseen", class: "st-pill ok", title: "任务已完成" }, [dot(), "已完成"]);
+    return badge("unseen", "is-unseen", "任务已完成", "lucide:check");
   }
   return null;
 }
@@ -1478,17 +1498,26 @@ function renderConvRow(item: ConversationItemType) {
   const isScheduledRun = Boolean(m.scheduleJobId);
   const scheduledName = m.scheduleJobName || "";
 
+  const badge = statusBadgeFor(m);
+  const badgeTitle = badge?.props?.title ? String(badge.props.title) : "";
+
   return h(
     "div",
     {
-      class: ["conv", "conv-line", { "is-unread": store.turnOutcome[m.id] === "unseen", "is-disabled": disabled }],
+      class: ["conv", "conv-line", { "is-unread": store.turnOutcome[m.id] === "unseen", "is-disabled": disabled, "has-badge": Boolean(badge) }],
       "data-conv-id": m.id,
       "data-selected": checked ? "true" : void 0,
       "data-disabled": disabled ? "true" : void 0,
       "aria-disabled": disabled ? "true" : void 0,
       title: disabled
         ? "所属 Bot 已删除，无法打开或恢复"
-        : [isScheduledRun ? (scheduledName ? `定时任务 · ${scheduledName}` : "定时任务") : "", m.botName, m.agentName, dir, ago(m.updatedAt)]
+        : [
+              isScheduledRun ? (scheduledName ? `定时任务 · ${scheduledName}` : "定时任务") : "",
+              m.botName,
+              m.agentName,
+              dir,
+              badgeTitle || ago(m.updatedAt),
+            ]
             .filter(Boolean)
             .join(" · "),
     },
@@ -1530,8 +1559,7 @@ function renderConvRow(item: ConversationItemType) {
           )
         : null,
       h("span", { class: "conv-title" }, m.title || "新对话"),
-      statusNodeFor(m),
-      h("span", { class: "conv-time mono" }, ago(m.updatedAt)),
+      badge ? h("span", { class: "conv-badge-wrap" }, [badge]) : h("span", { class: "conv-time mono" }, ago(m.updatedAt)),
     ],
   );
 }
@@ -2297,16 +2325,21 @@ function spaceSessionStatusKind(s: SpaceSession): ConvStatusKind {
   return "done";
 }
 
-const SPACE_SESSION_STATUS_DOT: Record<ConvStatusKind, { dot: string; label: string } | null> = {
-  need: { dot: "bg-warn animate-xc-pulse", label: "有成员等待确认" },
-  run: { dot: "bg-ok animate-xc-pulse", label: "运行中" },
-  err: { dot: "bg-err", label: "执行出错" },
-  unseen: { dot: "bg-ok", label: "有新回复" },
-  done: null,
-};
-
-function spaceSessionStatusDot(s: SpaceSession) {
-  return SPACE_SESSION_STATUS_DOT[spaceSessionStatusKind(s)];
+function spaceSessionActiveAvatars(sp: Space, s: SpaceSession) {
+  const seen = new Set<string>();
+  const out: { botId: string; name: string; avatar?: string }[] = [];
+  for (const m of store.spaceMembers[s.id] ?? []) {
+    if (m.status !== "running" && m.status !== "connecting") continue;
+    if (seen.has(m.botId)) continue;
+    seen.add(m.botId);
+    const memberAvatar = botById(m.botId)?.avatar;
+    out.push({
+      botId: m.botId,
+      name: m.botName || m.botId,
+      avatar: m.isLead ? sp.leaderAvatar || memberAvatar : memberAvatar,
+    });
+  }
+  return out;
 }
 
 function rawActiveSpaceSessions(sp: Space) {
@@ -2416,8 +2449,210 @@ async function confirmDeleteSpaceSession() {
   }
 }
 
-// ------------------------------------------------------ Command menu (⌘K)
+const SS_MENU_W = 152;
+const SS_MENU_H = 152;
 
+function openSpaceSessionMenuAt(sp: Space, s: SpaceSession, x: number, y: number) {
+  ssMenu.spaceId = sp.id;
+  ssMenu.sessionId = s.id;
+  ssMenu.x = Math.max(8, Math.min(x, window.innerWidth - SS_MENU_W - 8));
+  ssMenu.y = Math.max(8, Math.min(y, window.innerHeight - SS_MENU_H - 8));
+  ssMenu.open = true;
+}
+
+function toggleSpaceSessionMenuFromButton(sp: Space, s: SpaceSession, e: MouseEvent) {
+  if (ssMenu.open && ssMenu.sessionId === s.id) {
+    closeSpaceSessionMenu();
+    return;
+  }
+  const rect = (e.currentTarget as HTMLElement | null)?.getBoundingClientRect();
+  if (!rect) return;
+  openSpaceSessionMenuAt(sp, s, rect.right - SS_MENU_W, rect.bottom + 4);
+}
+
+function onSpaceSessionContextMenu(sp: Space, s: SpaceSession, e: MouseEvent) {
+  if (e.shiftKey) return;
+  e.preventDefault();
+  e.stopPropagation();
+  openSpaceSessionMenuAt(sp, s, e.clientX, e.clientY);
+}
+
+function ssMenuTarget(): { sp: Space; s: SpaceSession } | null {
+  const sp = ssMenu.spaceId ? store.spaces[ssMenu.spaceId] : null;
+  const s = sp?.sessions?.find((item) => item.id === ssMenu.sessionId);
+  return sp && s ? { sp, s } : null;
+}
+
+const spaceSessionToRename = ref<{ spaceId: string; sessionId: string; name: string } | null>(null);
+const sessionRenameDraft = ref("");
+const sessionRenameInput = ref<{ focus: () => void } | null>(null);
+
+function startRenameSpaceSession(sp: Space, s: SpaceSession) {
+  spaceSessionToRename.value = { spaceId: sp.id, sessionId: s.id, name: s.name };
+  sessionRenameDraft.value = s.name;
+  void nextTick(() => sessionRenameInput.value?.focus());
+}
+
+async function confirmRenameSpaceSession() {
+  const target = spaceSessionToRename.value;
+  spaceSessionToRename.value = null;
+  const name = sessionRenameDraft.value.trim();
+  if (!target || !name || name === target.name) return;
+  try {
+    await renameSpaceSession(target.spaceId, target.sessionId, name);
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  }
+}
+
+function onSpaceSessionMenuAction(action: "rename" | "archive" | "delete") {
+  const target = ssMenuTarget();
+  closeSpaceSessionMenu();
+  if (!target) return;
+  const { sp, s } = target;
+  if (action === "rename") {
+    startRenameSpaceSession(sp, s);
+  } else if (action === "archive") {
+    if (s.archived) onRestoreSpaceSession(sp.id, s.id);
+    else spaceSessionToArchive.value = { spaceId: sp.id, sessionId: s.id, name: s.name };
+  } else if (action === "delete") {
+    spaceSessionToDelete.value = { spaceId: sp.id, sessionId: s.id, name: s.name };
+  }
+}
+
+function renderSpaceSessionRow(sp: Space, s: SpaceSession) {
+  const active = store.activeSpaceId === sp.id && store.activeSpaceSessionId === s.id;
+  const menuOpenHere = ssMenu.open && ssMenu.sessionId === s.id;
+  const avatars = spaceSessionActiveAvatars(sp, s);
+  const kind = spaceSessionStatusKind(s);
+  const titleTip = s.preview ? `${s.name} — ${s.preview}` : s.name;
+
+  const rightRest: ReturnType<typeof h>[] = [];
+  if (!s.archived && s.boardSummary && s.boardSummary.pendingDecisions > 0) {
+    rightRest.push(
+      h("span", { key: "bd-pending", class: "px-1 h-[15px] rounded-[4px] bg-warn-soft text-warn text-[9.5px] font-mono fw-600 inline-flex items-center flex-none", title: `任务板有 ${s.boardSummary.pendingDecisions} 项待审批` }, `审${s.boardSummary.pendingDecisions}`),
+    );
+  } else if (!s.archived && s.boardSummary && s.boardSummary.openIssues > 0) {
+    rightRest.push(
+      h("span", { key: "bd-issues", class: "px-1 h-[15px] rounded-[4px] bg-err-soft text-err text-[9.5px] font-mono fw-600 inline-flex items-center flex-none", title: `任务板有 ${s.boardSummary.openIssues} 项待复核问题` }, `核${s.boardSummary.openIssues}`),
+    );
+  }
+
+  if (avatars.length > 0) {
+    const shown = avatars.slice(0, 3);
+    rightRest.push(
+      h(
+        "div",
+        {
+          key: "avatars",
+          class: "ss-avatars",
+          title: kind === "need" ? "有成员等待确认" : `${avatars.map((a) => a.name).join("、")} 正在协作`,
+        },
+        [
+          ...shown.map((a, i) =>
+            h("span", { key: a.botId, class: "ss-avatar-item" }, [
+              h(BotAvatar, { avatar: a.avatar, name: a.name, size: 18, halo: false, interactive: false, animated: false }),
+            ]),
+          ),
+          avatars.length > shown.length ? h("span", { key: "more", class: "ss-avatar-more" }, `+${avatars.length - shown.length}`) : null,
+          kind === "need" ? h("span", { key: "need", class: "ss-need-dot" }) : null,
+        ],
+      ),
+    );
+  } else if (kind === "need") {
+    rightRest.push(
+      h("span", { key: "need-badge", class: "st-badge is-need", title: "有成员等待确认" }, [lucideIcon("lucide:shield-alert", 11)]),
+    );
+  } else {
+    rightRest.push(h("span", { key: "time", class: "ss-time font-mono" }, ago(s.updatedAt)));
+  }
+
+  return h(
+    "div",
+    {
+      key: s.id,
+      role: "button",
+      tabindex: 0,
+      class: [
+        "ss-row",
+        "group/ss",
+        "relative",
+        "w-full",
+        "border-0",
+        "pl-[14px]",
+        "pr-2",
+        "h-[26px]",
+        "rounded-[8px]",
+        "flex",
+        "items-center",
+        "gap-1.5",
+        "text-left",
+        "cursor-pointer",
+        "transition-colors",
+        "duration-130",
+        active
+          ? "bg-surface text-ink shadow-card border border-solid border-line"
+          : s.archived
+            ? "bg-transparent text-ink-3 hover:bg-hover hover:text-ink border border-solid border-transparent opacity-80 hover:opacity-100"
+            : "bg-transparent text-ink-2 hover:bg-hover hover:text-ink border border-solid border-transparent",
+        { "is-menu-open": menuOpenHere },
+      ],
+      title: titleTip,
+      onClick: (e: MouseEvent) => {
+        e.stopPropagation();
+        onSelectSpaceSession(sp.id, s.id);
+      },
+      onKeydown: (e: KeyboardEvent) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          onSelectSpaceSession(sp.id, s.id);
+        }
+      },
+      onContextmenu: (e: MouseEvent) => onSpaceSessionContextMenu(sp, s, e),
+    },
+    [
+      h(Icon, {
+        icon: s.archived ? "lucide:archive" : "lucide:hash",
+        width: 11.5,
+        height: 11.5,
+        class: `flex-none ${active ? "text-ink-2" : "text-ink-3/75"}`,
+      }),
+      h(
+        "span",
+        { class: ["ss-title", "flex-1", "min-w-0", "truncate", "text-[12px]", active ? "text-ink fw-560" : ""] },
+        s.name,
+      ),
+      h("span", { class: "ss-rest" }, rightRest),
+      h(
+        "span",
+        { class: ["ss-more-slot", { "is-open": menuOpenHere }] },
+        [
+          h(
+            "button",
+            {
+              type: "button",
+              class: "ss-more-btn",
+              "aria-label": "会话操作",
+              title: "会话操作",
+              onClick: (e: MouseEvent) => {
+                e.stopPropagation();
+                toggleSpaceSessionMenuFromButton(sp, s, e);
+              },
+            },
+            [lucideIcon("lucide:ellipsis", 13)],
+          ),
+        ],
+      ),
+    ],
+  );
+}
+
+const SpaceSessionRowItem = Object.assign(
+  (props: { sp: Space; session: SpaceSession }) => renderSpaceSessionRow(props.sp, props.session),
+  { props: ["sp", "session"] },
+);
+
+// ------------------------------------------------------ Command menu (⌘K)
 const COMMAND_TABS = [
   { value: "all", label: "全部" },
   { value: "session", label: "会话" },
@@ -3271,62 +3506,12 @@ watch(
               <div class="xc-collapse-inner pt-[2px] pb-[2px] flex flex-col gap-[1px]">
                 <template v-if="showArchivedSpaces">
                   <template v-if="archivedViewSessions(sp).length > 0">
-                    <div
+                    <SpaceSessionRowItem
                       v-for="s in visibleArchivedViewSessions(sp)"
                       :key="s.id"
-                      role="button"
-                      tabindex="0"
-                      class="group/ss ss-row has-actions relative w-full border-0 pl-[14px] pr-2 h-[26px] rounded-[8px] flex items-center gap-1.5 text-left cursor-pointer transition-[color,background-color,border-color,opacity] duration-130 opacity-75 hover:opacity-100"
-                      :class="
-                        store.activeSpaceId === sp.id && store.activeSpaceSessionId === s.id
-                          ? 'bg-surface text-ink shadow-card border border-solid border-line opacity-100'
-                          : 'bg-transparent text-ink-3 hover:bg-hover hover:text-ink border border-solid border-transparent'
-                      "
-                      :title="s.preview ? `${s.name} — ${s.preview}` : s.name"
-                      @click.stop="onSelectSpaceSession(sp.id, s.id)"
-                    >
-                      <span
-                        v-if="spaceSessionStatusDot(s)"
-                        class="absolute left-[4px] inset-y-0 my-auto w-[6px] h-[6px] rounded-full pointer-events-none"
-                        :class="spaceSessionStatusDot(s)?.dot"
-                        :title="spaceSessionStatusDot(s)?.label"
-                      />
-                      <Icon
-                        :icon="s.archived ? 'lucide:archive' : 'lucide:hash'"
-                        :width="11"
-                        :height="11"
-                        class="flex-none text-ink-3/70"
-                      />
-                      <span class="ss-title flex-1 min-w-0 truncate text-[12px]">{{ s.name }}</span>
-                      <span v-if="s.preview" class="ss-preview flex-none max-w-[44%] truncate text-[10px] text-ink-3">
-                        {{ s.preview }}
-                      </span>
-                      <span class="font-mono text-[10px] text-ink-3 flex-none">
-                        {{ ago(s.updatedAt) }}
-                      </span>
-                      <div class="absolute right-0 top-1/2 -translate-y-1/2 flex items-center gap-[1px] opacity-0 pointer-events-none group-hover/ss:opacity-100 group-hover/ss:pointer-events-auto transition-opacity">
-                        <Tooltip v-if="s.archived" title="恢复会话" :mouse-enter-delay="0.3">
-                          <button
-                            type="button"
-                            class="w-[20px] h-[20px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors hover:bg-active hover:text-ink"
-                            aria-label="恢复会话"
-                            @click.stop="onRestoreSpaceSession(sp.id, s.id)"
-                          >
-                            <Icon icon="lucide:archive-restore" :width="11.5" :height="11.5" />
-                          </button>
-                        </Tooltip>
-                        <Tooltip title="删除会话" :mouse-enter-delay="0.3">
-                          <button
-                            type="button"
-                            class="w-[20px] h-[20px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors hover:bg-err-soft hover:text-err"
-                            aria-label="删除会话"
-                            @click.stop="spaceSessionToDelete = { spaceId: sp.id, sessionId: s.id, name: s.name }"
-                          >
-                            <Icon icon="lucide:trash-2" :width="11.5" :height="11.5" />
-                          </button>
-                        </Tooltip>
-                      </div>
-                    </div>
+                      :sp="sp"
+                      :session="s"
+                    />
                     <button
                       v-if="archivedViewSessions(sp).length > GROUP_PREVIEW_LIMIT"
                       type="button"
@@ -3345,84 +3530,12 @@ watch(
 
                 <template v-else>
                   <template v-if="activeSpaceSessions(sp).length > 0">
-                    <div
+                    <SpaceSessionRowItem
                       v-for="s in visibleActiveSpaceSessions(sp)"
                       :key="s.id"
-                      role="button"
-                      tabindex="0"
-                      class="group/ss ss-row has-actions relative w-full border-0 pl-[14px] pr-2 h-[26px] rounded-[8px] flex items-center gap-1.5 text-left cursor-pointer transition-colors duration-130"
-                      :class="
-                        store.activeSpaceId === sp.id && store.activeSpaceSessionId === s.id
-                          ? 'bg-surface text-ink shadow-card border border-solid border-line'
-                          : 'bg-transparent text-ink-2 hover:bg-hover hover:text-ink border border-solid border-transparent'
-                      "
-                      :title="s.preview ? `${s.name} — ${s.preview}` : s.name"
-                      @click.stop="onSelectSpaceSession(sp.id, s.id)"
-                    >
-                      <span
-                        v-if="spaceSessionStatusDot(s)"
-                        class="absolute left-[4px] inset-y-0 my-auto w-[6px] h-[6px] rounded-full pointer-events-none"
-                        :class="spaceSessionStatusDot(s)?.dot"
-                        :title="spaceSessionStatusDot(s)?.label"
-                      />
-                      <Icon
-                        icon="lucide:hash"
-                        :width="12"
-                        :height="12"
-                        class="flex-none"
-                        :class="store.activeSpaceId === sp.id && store.activeSpaceSessionId === s.id ? 'text-ink-2' : 'text-ink-3/75'"
-                      />
-                      <span
-                        class="ss-title flex-1 min-w-0 truncate text-[12.5px]"
-                        :class="store.activeSpaceId === sp.id && store.activeSpaceSessionId === s.id ? 'text-ink fw-580' : 'text-ink-2'"
-                      >
-                        {{ s.name }}
-                      </span>
-                      <span
-                        v-if="s.boardSummary && s.boardSummary.pendingDecisions > 0"
-                        class="px-1 h-[15px] rounded-[4px] bg-warn-soft text-warn text-[9.5px] font-mono fw-600 inline-flex items-center flex-none"
-                        :title="`任务板有 ${s.boardSummary.pendingDecisions} 项待审批`"
-                      >
-                        审{{ s.boardSummary.pendingDecisions }}
-                      </span>
-                      <span
-                        v-else-if="s.boardSummary && s.boardSummary.openIssues > 0"
-                        class="px-1 h-[15px] rounded-[4px] bg-err-soft text-err text-[9.5px] font-mono fw-600 inline-flex items-center flex-none"
-                        :title="`任务板有 ${s.boardSummary.openIssues} 项待复核问题`"
-                      >
-                        核{{ s.boardSummary.openIssues }}
-                      </span>
-                      <span v-if="s.preview" class="ss-preview flex-none max-w-[44%] truncate text-[10.5px] text-ink-3">
-                        {{ s.preview }}
-                      </span>
-                      <span class="font-mono text-[10px] text-ink-3 flex-none">
-                        {{ ago(s.updatedAt) }}
-                      </span>
-                      <div
-                        class="absolute right-0 top-1/2 -translate-y-1/2 flex items-center gap-[1px] opacity-0 pointer-events-none group-hover/ss:opacity-100 group-hover/ss:pointer-events-auto transition-opacity"
-                      >
-                        <Tooltip title="归档会话" :mouse-enter-delay="0.3">
-                          <button
-                            type="button"
-                            class="w-[20px] h-[20px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors hover:bg-active hover:text-ink"
-                            aria-label="归档会话"
-                            @click.stop="spaceSessionToArchive = { spaceId: sp.id, sessionId: s.id, name: s.name }"
-                          >
-                            <Icon icon="lucide:archive" :width="11.5" :height="11.5" />
-                          </button>
-                        </Tooltip>
-                        <Tooltip title="删除会话" :mouse-enter-delay="0.3">
-                          <button
-                            type="button"
-                            class="w-[20px] h-[20px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors hover:bg-err-soft hover:text-err"
-                            aria-label="删除会话"
-                            @click.stop="spaceSessionToDelete = { spaceId: sp.id, sessionId: s.id, name: s.name }"
-                          >
-                            <Icon icon="lucide:trash-2" :width="11.5" :height="11.5" />
-                          </button>
-                        </Tooltip>
-                      </div>
-                    </div>
+                      :sp="sp"
+                      :session="s"
+                    />
                     <button
                       v-if="activeSpaceSessions(sp).length > GROUP_PREVIEW_LIMIT"
                       type="button"
@@ -3759,6 +3872,19 @@ watch(
     </Modal>
 
     <Modal
+      :open="Boolean(spaceSessionToRename)"
+      title="重命名会话"
+      :width="380"
+      centered
+      ok-text="保存"
+      cancel-text="取消"
+      @ok="confirmRenameSpaceSession"
+      @cancel="spaceSessionToRename = null"
+    >
+      <Input ref="sessionRenameInput" v-model:value="sessionRenameDraft" :maxlength="80" @press-enter="confirmRenameSpaceSession" />
+    </Modal>
+
+    <Modal
       :open="Boolean(spaceSessionToArchive)"
       title="归档这个会话？"
       :width="380"
@@ -3835,6 +3961,42 @@ watch(
         >
           <DeleteOutlined class="text-[13px] text-err" />
           <span>删除对话</span>
+        </button>
+      </div>
+    </Teleport>
+
+    <Teleport to="body">
+      <div
+        v-if="ssMenu.open"
+        class="ss-ctx-menu fixed z-[2100] min-w-[146px] p-[5px] rounded-[11px] bg-modal border border-solid border-line-strong shadow-pop flex flex-col gap-[2px] select-none"
+        :style="{ left: `${ssMenu.x}px`, top: `${ssMenu.y}px` }"
+        @pointerdown.stop
+        @contextmenu.prevent
+      >
+        <button
+          type="button"
+          class="w-full border-0 bg-transparent text-ink text-[12.5px] text-left px-[10px] py-[6px] rounded-[7px] cursor-pointer inline-flex items-center gap-2 transition-colors duration-120 hover:bg-hover"
+          @click="onSpaceSessionMenuAction('rename')"
+        >
+          <EditOutlined class="text-[13px] text-ink-3" />
+          <span>重命名</span>
+        </button>
+        <button
+          type="button"
+          class="w-full border-0 bg-transparent text-ink text-[12.5px] text-left px-[10px] py-[6px] rounded-[7px] cursor-pointer inline-flex items-center gap-2 transition-colors duration-120 hover:bg-hover"
+          @click="onSpaceSessionMenuAction('archive')"
+        >
+          <Icon :icon="ssMenuTarget()?.s.archived ? 'lucide:archive-arrow-up' : 'lucide:archive'" :width="13" :height="13" class="text-ink-3" />
+          <span>{{ ssMenuTarget()?.s.archived ? '恢复会话' : '归档会话' }}</span>
+        </button>
+        <div class="h-[1px] bg-line my-[3px] mx-[6px]" />
+        <button
+          type="button"
+          class="w-full border-0 bg-transparent text-err text-[12.5px] text-left px-[10px] py-[6px] rounded-[7px] cursor-pointer inline-flex items-center gap-2 transition-colors duration-120 hover:bg-err-soft"
+          @click="onSpaceSessionMenuAction('delete')"
+        >
+          <DeleteOutlined class="text-[13px] text-err" />
+          <span>删除会话</span>
         </button>
       </div>
     </Teleport>
