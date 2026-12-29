@@ -15,7 +15,7 @@ export const TOOL_KIND_META: Record<string, ToolKindMeta> = {
   search: { label: "搜索", activeText: "正在搜索内容", icon: "lucide:search" },
   execute: { label: "执行", activeText: "正在执行命令", icon: "lucide:terminal" },
   think: { label: "分析", activeText: "正在深入分析", icon: "lucide:lightbulb" },
-  fetch: { label: "抓取", activeText: "正在获取资料", icon: "lucide:globe" },
+  fetch: { label: "抓取", activeText: "正在获取资料", icon: "lucide:search" },
   switch_mode: { label: "切换模式", activeText: "正在切换模式", icon: "lucide:git-branch" },
 };
 

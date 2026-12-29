@@ -1029,10 +1029,55 @@ main.is-ws-animating > .xc-stage > * {
   align-items: center;
   justify-content: center;
 }
-.st-badge.is-run {
-  background: var(--surface-2);
-  border: 1px solid var(--border-strong);
+.st-badge.is-ring {
+  position: relative;
+  width: 20px;
+  height: 20px;
   color: var(--ink);
+}
+.st-badge .st-ring {
+  position: absolute;
+  inset: 0;
+  display: block;
+  animation: st-ring-rotate 0.9s linear infinite;
+}
+.st-badge .st-ring-track {
+  fill: none;
+  stroke: color-mix(in srgb, var(--ink) 13%, transparent);
+  stroke-width: 1.5;
+}
+.st-badge .st-ring-arc {
+  fill: none;
+  stroke: color-mix(in srgb, var(--ink) 82%, transparent);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-dasharray: 13.5 38.34;
+}
+.st-badge .st-ring-icon {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+  animation: st-icon-enter 0.24s var(--ease) both;
+}
+@keyframes st-ring-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes st-icon-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.62);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0);
+  }
 }
 .st-badge.is-need {
   background: var(--warn-soft);

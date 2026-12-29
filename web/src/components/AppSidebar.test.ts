@@ -427,6 +427,7 @@ describe("sidebar polish", () => {
       return wrap?.children?.[0];
     };
     const iconOf = (badge: any) => badge?.children?.[0]?.props?.icon;
+    const ringIconOf = (badge: any) => badge?.children?.[1]?.children?.[0]?.props?.icon;
 
     const m = meta("s1", { title: "Chat", preview: "Reply" });
     store.metas[m.id] = m;
@@ -436,14 +437,17 @@ describe("sidebar polish", () => {
 
     store.lives[m.id] = { status: "connecting" } as any;
     const connecting = statusOf(m);
-    expect(connecting?.key).toBe("connecting");
-    expect(iconOf(connecting)).toBe("lucide:loader");
-    expect(connecting?.children?.[0]?.props?.class).toBe("animate-spin");
+    expect(connecting?.key).toBe("live");
+    expect(connecting?.props?.class).toBe("st-badge is-ring");
+    expect(connecting?.children?.[0]?.props?.class).toBe("st-ring");
+    expect(connecting?.children?.[1]).toBeNull();
 
     store.lives[m.id] = { status: "running" } as any;
     const runIdle = statusOf(m);
-    expect(runIdle?.key).toBe("run-idle");
-    expect(iconOf(runIdle)).toBe("lucide:sparkles");
+    expect(runIdle?.key).toBe("live");
+    expect(runIdle?.props?.class).toBe("st-badge is-ring");
+    expect(runIdle?.children?.[1]).toBeNull();
+    expect(runIdle?.props?.title).toBe("正在生成回复");
 
     store.transcripts[m.id] = {
       version: 1,
@@ -456,7 +460,37 @@ describe("sidebar polish", () => {
       }],
     } as any;
     const run = statusOf(m);
-    expect(iconOf(run)).toBe("lucide:terminal");
+    expect(run?.key).toBe("live");
+    expect(ringIconOf(run)).toBe("lucide:terminal");
+    expect(run?.children?.[1]?.key).toBe("lucide:terminal");
+
+    store.transcripts[m.id].turns[0].segments[0] = {
+      kind: "tools", id: "seg2",
+      calls: [{ toolCallId: "c2", status: "in_progress", kind: "execute", title: "pytest", rawInput: { command: "python3 -m pytest -q" } }],
+    } as any;
+    const pyRun = statusOf(m);
+    expect(pyRun?.key).toBe("live");
+    expect(ringIconOf(pyRun)).toBe("lucide:terminal");
+    expect(pyRun?.children?.[1]?.key).toBe("lucide:terminal");
+    expect(pyRun?.props?.title).toBe("正在执行命令");
+
+    store.transcripts[m.id].turns[0].segments[0] = {
+      kind: "tools", id: "seg3",
+      calls: [{ toolCallId: "c3", status: "in_progress", kind: "edit", title: "App.vue" }],
+    } as any;
+    expect(ringIconOf(statusOf(m))).toBe("lucide:file-pen-line");
+
+    store.transcripts[m.id].turns[0].segments[0] = {
+      kind: "tools", id: "seg4",
+      calls: [{ toolCallId: "c4", status: "in_progress", kind: "think", title: "思考" }],
+    } as any;
+    expect(statusOf(m)?.children?.[1]).toBeNull();
+
+    store.transcripts[m.id].turns[0].segments[0] = {
+      kind: "tools", id: "seg5",
+      calls: [{ toolCallId: "c5", status: "in_progress", kind: "other", title: "mcp tool" }],
+    } as any;
+    expect(statusOf(m)?.children?.[1]).toBeNull();
 
     store.lives[m.id] = { status: "error" } as any;
     const err = statusOf(m);
@@ -475,9 +509,10 @@ describe("sidebar polish", () => {
     delete store.lives[m.id];
     expect(statusOf({ ...m, status: "connecting" })).toBeUndefined();
 
-    const keys = [need, connecting, run, err, unseen].map((n) => n?.key);
-    expect(keys).toEqual(["need", "connecting", "run", "err", "unseen"]);
-    expect(new Set(keys).size).toBe(5);
+    expect(connecting?.key).toBe(run?.key);
+    const keys = [need, err, unseen].map((n) => n?.key);
+    expect(keys).toEqual(["need", "err", "unseen"]);
+    expect(new Set(keys).size).toBe(3);
   });
 });
 

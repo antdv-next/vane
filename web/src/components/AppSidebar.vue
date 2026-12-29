@@ -13,7 +13,7 @@ import {
 import { Button, Checkbox, Dropdown, Empty, Input, Modal, Tooltip, message } from "antdv-next";
 import { Icon, addCollection, type IconifyJSON } from "@iconify/vue";
 import rawLucide from "virtual:iconify-lucide";
-import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, type VNode } from "vue";
 import { inApp } from "../api";
 import { activeRemoteHost, remoteState } from "../remote/hosts";
 import {
@@ -60,7 +60,7 @@ import {
   type ProjectSort,
 } from "../store";
 import { stateForLiveStatus } from "../botAvatar";
-import { activeToolCall, toolKindMeta } from "../toolKinds";
+import { TOOL_KIND_META, activeToolCall, toolKindMeta } from "../toolKinds";
 import type { Meta, Space, SpaceSession } from "../types";
 import BotAvatar from "./BotAvatar.vue";
 import CommandMenu, { type CommandMenuItem } from "./CommandMenu.vue";
@@ -1447,26 +1447,38 @@ async function copyPath(path: string) {
 function statusBadgeFor(m: Meta) {
   const status = store.lives[m.id]?.status ?? m.status;
   const outcome = store.turnOutcome[m.id];
-  const badge = (key: string, mod: string, title: string, icon: string, extraClass?: string) =>
-    h("span", { key, class: ["st-badge", mod], title, "aria-label": title }, [
-      lucideIcon(icon as `lucide:${string}`, icon === "lucide:loader" ? 10.5 : 11, extraClass),
+  const badge = (key: string, mod: string, title: string, icon: string) =>
+    h("span", { key, class: ["st-badge", mod], title, "aria-label": title }, [lucideIcon(icon as `lucide:${string}`, 11)]);
+
+  // Live badge shares one outer key across connecting/running so the loading
+  // ring keeps spinning uninterrupted while only the inner tool icon swaps.
+  const liveRing = (title: string, innerKey: string, inner: VNode | null) =>
+    h("span", { key: "live", class: "st-badge is-ring", title, "aria-label": title }, [
+      h("svg", { class: "st-ring", viewBox: "0 0 20 20", width: 20, height: 20, "aria-hidden": "true" }, [
+        h("circle", { class: "st-ring-track", cx: 10, cy: 10, r: 8.25 }),
+        h("circle", { class: "st-ring-arc", cx: 10, cy: 10, r: 8.25 }),
+      ]),
+      inner ? h("span", { key: innerKey, class: "st-ring-icon" }, [inner]) : null,
     ]);
 
-  // Key each status variant so Vue unmounts the old badge rather than patching
+  // Key non-live variants so Vue unmounts the old badge rather than patching
   // the same <span> in place, which leaves stale background pixels in WKWebView.
   if ((m.pending ?? 0) > 0) {
     return badge("need", "is-need", "需要你的确认", "lucide:shield-alert");
   }
   if (store.lives[m.id]?.status === "connecting") {
-    return badge("connecting", "is-run", "连接中", "lucide:loader", "animate-spin");
+    return liveRing("连接中", "connecting", null);
   }
   if (status === "running") {
     const call = activeToolCall(store.transcripts[m.id]);
     if (call) {
       const meta = toolKindMeta(call.kind);
-      return badge("run", "is-run", meta.activeText, meta.icon);
+      const icon = call.kind && TOOL_KIND_META[call.kind] && call.kind !== "think"
+        ? lucideIcon(meta.icon as `lucide:${string}`, 9)
+        : null;
+      return liveRing(meta.activeText, meta.icon, icon);
     }
-    return badge("run-idle", "is-run", "正在生成回复", "lucide:sparkles");
+    return liveRing("正在生成回复", "thinking", null);
   }
   if (status === "error" || outcome === "error") {
     return badge("err", "is-err", "执行出错", "lucide:circle-alert");
