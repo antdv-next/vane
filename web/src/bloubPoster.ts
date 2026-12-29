@@ -3,15 +3,26 @@ import type { Theme } from "@meowsora/bloub-vue";
 import { playbackForActivity, type AvatarActivity, type BotAvatarSpec } from "./botAvatar";
 
 const cache = new Map<string, Promise<string>>();
-let chain: Promise<void> = Promise.resolve();
+const MAX_CONCURRENT_POSTERS = 6;
+let activePosters = 0;
+const pendingJobs: Array<() => Promise<void>> = [];
+
+function pump(): void {
+  while (activePosters < MAX_CONCURRENT_POSTERS && pendingJobs.length) {
+    const job = pendingJobs.shift()!;
+    activePosters++;
+    job().finally(() => {
+      activePosters--;
+      pump();
+    });
+  }
+}
 
 function enqueue<T>(job: () => Promise<T>): Promise<T> {
-  const run = chain.then(job, job);
-  chain = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
+  return new Promise<T>((resolve, reject) => {
+    pendingJobs.push(() => job().then((value) => resolve(value), (error: unknown) => reject(error)));
+    pump();
+  });
 }
 
 /**

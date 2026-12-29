@@ -37,7 +37,6 @@ interface Body {
   src: string;
   text: string;
   img: HTMLImageElement | null;
-  pendingImg: HTMLImageElement | null;
   ready: boolean;
   label: string;
   botId?: string;
@@ -46,6 +45,7 @@ interface Body {
   posterSize?: number;
   spriteToken: number;
   dragged: boolean;
+  waiting: boolean;
 }
 
 interface PointerSample {
@@ -79,6 +79,8 @@ const WALL_RESTITUTION = 0.45;
 const MAX_THROW = 1800;
 const SLEEP_FRAMES = 45;
 const SLEEP_SPEED = 60;
+const INITIAL_POSTER_BUDGET_MS = 2500;
+const IMAGE_CACHE_LIMIT = 256;
 
 let ctx: CanvasRenderingContext2D | null = null;
 let width = 0;
@@ -93,6 +95,9 @@ let restFrames = 0;
 let destroyed = false;
 let resizeObserver: ResizeObserver | null = null;
 let paletteText = "";
+let dropStarted = false;
+let dropGeneration = 0;
+const imageCache = new Map<string, Promise<HTMLImageElement | null>>();
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -129,88 +134,110 @@ function sampleAvatarValue(index: number): string {
   });
 }
 
-function upgradeBloubSprite(body: Body) {
+function loadImage(src: string): Promise<HTMLImageElement | null> {
+  const hit = imageCache.get(src);
+  if (hit) return hit;
+  const task = new Promise<HTMLImageElement | null>((resolve) => {
+    const img = new Image();
+    img.decoding = "async";
+    img.onload = () => {
+      if (typeof img.decode === "function") img.decode().then(() => resolve(img), () => resolve(img));
+      else resolve(img);
+    };
+    img.onerror = () => {
+      if (imageCache.get(src) === task) imageCache.delete(src);
+      resolve(null);
+    };
+    img.src = src;
+  });
+  if (imageCache.size >= IMAGE_CACHE_LIMIT) {
+    const oldest = imageCache.keys().next().value;
+    if (oldest !== undefined) imageCache.delete(oldest);
+  }
+  imageCache.set(src, task);
+  return task;
+}
+
+function redraw(): void {
+  if (raf || restFrames < SLEEP_FRAMES || drag) wake();
+  else draw();
+}
+
+function markBodyTextFallback(body: Body): void {
+  body.kind = "text";
+  body.text = (body.label || "?").trim().slice(0, 1) || "?";
+  body.img = null;
+  body.ready = true;
+}
+
+function upgradeBloubSprite(body: Body): Promise<void> {
   const spec = body.bloubSpec;
-  if (!spec || body.kind !== "bloub") return;
+  if (!spec || body.kind !== "bloub") return Promise.resolve();
   const token = ++spriteSerial;
   body.spriteToken = token;
   const theme = isDark.value ? "dark" : "light";
-  void captureBloubPoster(spec, {
+  return captureBloubPoster(spec, {
     theme,
     state: body.posterState ?? "idle",
     size: body.posterSize ?? 128,
   })
-    .then((url) => {
-      if (destroyed || body.spriteToken !== token || !bodies.includes(body) || url === body.src) return;
-      swapBodyImage(body, url);
+    .then(async (url) => {
+      if (destroyed || body.spriteToken !== token || !bodies.includes(body)) return;
+      const img = await loadImage(url);
+      if (destroyed || body.spriteToken !== token || !bodies.includes(body) || !img) return;
+      body.src = url;
+      body.img = img;
+      body.ready = true;
+      redraw();
     })
     .catch(() => {});
 }
 
-function attachImage(body: Body): void {
-  body.pendingImg = null;
-  if (!body.src || body.kind === "text") {
+function attachImage(body: Body): Promise<void> {
+  const src = body.src;
+  if (!src || body.kind === "text") {
     body.img = null;
     body.ready = true;
-    return;
+    return Promise.resolve();
   }
-  const img = new Image();
-  img.decoding = "async";
-  img.onload = () => {
-    if (destroyed || body.img !== img || !bodies.includes(body)) return;
-    body.ready = true;
-    if (raf || restFrames < SLEEP_FRAMES || drag) wake();
-    else draw();
-  };
-  img.onerror = () => {
-    if (destroyed || body.img !== img || !bodies.includes(body)) return;
-    body.kind = "text";
-    body.text = (body.label || "?").trim().slice(0, 1) || "?";
-    body.img = null;
-    body.ready = true;
-    draw();
-  };
-  body.img = img;
-  body.ready = false;
-  img.src = body.src;
+  return loadImage(src).then((img) => {
+    if (destroyed || body.src !== src || !bodies.includes(body)) return;
+    if (img) {
+      body.img = img;
+      body.ready = true;
+    } else {
+      markBodyTextFallback(body);
+    }
+    if (dropStarted) redraw();
+  });
 }
 
 /** Preload a replacement sprite while keeping the current frame visible to avoid flicker or physics resets. */
-function swapBodyImage(body: Body, nextSrc: string): void {
+function swapBodyImage(body: Body, nextSrc: string): Promise<void> {
   body.src = nextSrc;
+  body.spriteToken++;
   if (!nextSrc || body.kind === "text") {
-    body.pendingImg = null;
     body.img = null;
     body.ready = true;
-    draw();
-    return;
+    redraw();
+    return Promise.resolve();
   }
-  const img = new Image();
-  img.decoding = "async";
-  body.pendingImg = img;
-  img.onload = () => {
-    if (destroyed || body.pendingImg !== img || !bodies.includes(body)) return;
-    body.pendingImg = null;
-    body.img = img;
-    body.ready = true;
-    draw();
-  };
-  img.onerror = () => {
-    if (destroyed || body.pendingImg !== img || !bodies.includes(body)) return;
-    body.pendingImg = null;
-    body.kind = "text";
-    body.text = (body.label || "?").trim().slice(0, 1) || "?";
-    body.img = null;
-    body.ready = true;
-    draw();
-  };
-  img.src = nextSrc;
+  return loadImage(nextSrc).then((img) => {
+    if (destroyed || body.src !== nextSrc || !bodies.includes(body)) return;
+    if (img) {
+      body.img = img;
+      body.ready = true;
+    } else {
+      markBodyTextFallback(body);
+    }
+    redraw();
+  });
 }
 
 let spriteSerial = 0;
 
 function makeBody(
-  init: Omit<Body, "x" | "y" | "vx" | "vy" | "mass" | "invMass" | "angle" | "spin" | "img" | "pendingImg" | "ready" | "dragged" | "spriteToken">,
+  init: Omit<Body, "x" | "y" | "vx" | "vy" | "mass" | "invMass" | "angle" | "spin" | "img" | "ready" | "dragged" | "spriteToken" | "waiting">,
 ): Body {
   return {
     ...init,
@@ -223,10 +250,10 @@ function makeBody(
     angle: 0,
     spin: 0,
     img: null,
-    pendingImg: null,
     ready: false,
     spriteToken: 0,
     dragged: false,
+    waiting: false,
   };
 }
 
@@ -288,7 +315,11 @@ function fieldFloor(): number {
 }
 
 function resetField(): void {
+  const generation = ++dropGeneration;
+  dropStarted = false;
   drag = null;
+  if (raf) cancelAnimationFrame(raf);
+  raf = 0;
   bodies = buildBodies();
   const rng = makeRandom(0x51ed + bodies.length);
   // Shuffle so already-configured bots don't all cluster in one corner.
@@ -307,9 +338,37 @@ function resetField(): void {
     body.vy = 0;
     body.angle = (rng() - 0.5) * 0.5;
     body.spin = (rng() - 0.5) * 1.2;
-    attachImage(body);
-    upgradeBloubSprite(body);
   });
+  draw();
+
+  // Decode every sprite and render posters before gravity starts, so mascots never
+  // drop as placeholder discs and morph into real avatars mid-air. Posters still
+  // pending past the budget wait offscreen and drop in on their own once ready.
+  const pending = new Set<Body>();
+  const spriteJobs = bodies.map((body) => {
+    pending.add(body);
+    return Promise.all([attachImage(body), upgradeBloubSprite(body)]).then(() => {
+      pending.delete(body);
+      if (body.waiting) {
+        body.waiting = false;
+        draw();
+        wake();
+      }
+    });
+  });
+  const budget = new Promise<void>((resolve) => setTimeout(resolve, INITIAL_POSTER_BUDGET_MS));
+  void Promise.race([Promise.all(spriteJobs), budget]).then(() => {
+    if (destroyed || generation !== dropGeneration) return;
+    for (const body of bodies) {
+      body.ready = true;
+      if (pending.has(body)) body.waiting = true;
+    }
+    startDrop();
+  });
+}
+
+function startDrop(): void {
+  dropStarted = true;
   restFrames = 0;
   accumulator = 0;
   if (prefersReducedMotion()) {
@@ -332,6 +391,7 @@ function prefersReducedMotion(): boolean {
 }
 
 function resolvePair(a: Body, b: Body): void {
+  if (a.waiting || b.waiting) return;
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const minDist = a.r + b.r;
@@ -423,6 +483,7 @@ function settleBounds(dt: number): void {
 function simulate(dt: number): void {
   const floor = fieldFloor();
   for (const body of bodies) {
+    if (body.waiting) continue;
     if (body.dragged && drag && drag.body === body) {
       const tx = clamp(drag.targetX - drag.grabX, body.r, width - body.r);
       const ty = clamp(drag.targetY - drag.grabY, body.r, floor - body.r);
@@ -454,7 +515,7 @@ function simulate(dt: number): void {
 }
 
 function drawBody(body: Body): void {
-  if (!ctx) return;
+  if (!ctx || body.waiting) return;
   ctx.save();
   ctx.translate(body.x, body.y);
   ctx.rotate(body.angle);
@@ -474,14 +535,6 @@ function drawBody(body: Body): void {
       ctx.clip();
     }
     ctx.drawImage(body.img, -body.size / 2, -body.size / 2, body.size, body.size);
-  } else if (body.img && !body.ready) {
-    // A quiet neutral disc while an uploaded HTTP avatar is still downloading.
-    ctx.beginPath();
-    ctx.arc(0, 0, body.r, 0, Math.PI * 2);
-    ctx.globalAlpha = 0.12;
-    ctx.fillStyle = paletteText || "CanvasText";
-    ctx.fill();
-    ctx.globalAlpha = 1;
   }
   ctx.restore();
 }
@@ -498,7 +551,7 @@ function draw(): void {
 }
 
 function wake(): void {
-  if (destroyed || raf) return;
+  if (destroyed || raf || !dropStarted) return;
   restFrames = 0;
   lastFrame = performance.now();
   raf = requestAnimationFrame(frame);
@@ -552,6 +605,7 @@ function pointerPosition(e: PointerEvent): { x: number; y: number } {
 function hitTest(x: number, y: number): Body | null {
   for (let i = bodies.length - 1; i >= 0; i--) {
     const body = bodies[i]!;
+    if (body.waiting) continue;
     const dx = x - body.x;
     const dy = y - body.y;
     const reach = Math.max(body.r * 1.2, body.size * 0.46);
@@ -730,7 +784,7 @@ function resize(): void {
 function refreshThemeSprites(): void {
   if (!ctx || width <= 0 || !bodies.length) return;
   refreshPalette();
-  for (const body of bodies) upgradeBloubSprite(body);
+  for (const body of bodies) void upgradeBloubSprite(body);
   draw();
 }
 
@@ -762,11 +816,6 @@ function onBotsChanged(): void {
     const spec = resolved.kind === "bloub" ? resolved.spec : undefined;
     const nextSrc = spec ? bloubFallbackDataUri(spec, theme) : resolved.kind === "image" ? resolved.src : "";
     const nextText = resolved.kind === "text" ? resolved.text : "";
-    const specChanged =
-      spec?.shape !== body.bloubSpec?.shape ||
-      spec?.color !== body.bloubSpec?.color ||
-      spec?.material !== body.bloubSpec?.material ||
-      spec?.expression !== body.bloubSpec?.expression;
     body.label = bot.name || "Bot";
     body.r = body.size * (nextKind === "image" ? 0.45 : 0.43);
     body.kind = nextKind;
@@ -775,12 +824,15 @@ function onBotsChanged(): void {
     body.posterState = spec ? "happy" : undefined;
     body.posterSize = spec ? 160 : undefined;
     if (nextKind === "text") {
-      swapBodyImage(body, "");
+      void swapBodyImage(body, "");
     } else if (spec) {
-      if (specChanged || !body.img) swapBodyImage(body, nextSrc);
-      upgradeBloubSprite(body);
+      if (!body.img) {
+        body.src = nextSrc;
+        void attachImage(body);
+      }
+      void upgradeBloubSprite(body);
     } else if (nextSrc !== body.src) {
-      swapBodyImage(body, nextSrc);
+      void swapBodyImage(body, nextSrc);
     }
   }
   draw();
