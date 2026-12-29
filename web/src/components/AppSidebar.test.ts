@@ -962,6 +962,54 @@ describe("Space session status and actions", () => {
     const idleRow = vm.renderSpaceSessionRow(sp, session);
     expect(findAll(idleRow, "ss-avatars")).toHaveLength(0);
     expect(findAll(idleRow, "ss-time")).toHaveLength(1);
+
+    store.spaceMembers.s1 = [member({ status: "error" })];
+    const errRow = vm.renderSpaceSessionRow(sp, session);
+    expect(findAll(errRow, "is-err")).toHaveLength(1);
+    expect(findAll(errRow, "ss-time")).toHaveLength(0);
+
+    store.spaceMembers.s1 = [];
+    store.spaceOutcome.s1 = "unseen";
+    const unseenRow = vm.renderSpaceSessionRow(sp, session);
+    expect(findAll(unseenRow, "is-unseen")).toHaveLength(1);
+    expect(findAll(unseenRow, "ss-time")).toHaveLength(0);
+    delete store.spaceOutcome.s1;
+  });
+
+  it("handles keyboard Enter only on the row itself and toggles the ellipsis menu cleanly", () => {
+    const sp = space();
+    store.spaces.sp1 = sp;
+    vi.mocked(selectSpaceSession).mockClear();
+    const vm = mountSidebar();
+    const row = vm.renderSpaceSessionRow(sp, session);
+    const moreBtn = findAll(row, "ss-more-btn")[0];
+    expect(moreBtn).toBeTruthy();
+
+    // Enter originating from the nested ellipsis button must not hijack focus or select the session.
+    const nestedEnter = { key: "Enter", target: moreBtn, currentTarget: row, preventDefault: vi.fn() } as unknown as KeyboardEvent;
+    row.props.onKeydown(nestedEnter);
+    expect(nestedEnter.preventDefault).not.toHaveBeenCalled();
+    expect(selectSpaceSession).not.toHaveBeenCalled();
+
+    // Enter on the row itself selects the session.
+    const selfEnter = { key: "Enter", target: row, currentTarget: row, preventDefault: vi.fn() } as unknown as KeyboardEvent;
+    row.props.onKeydown(selfEnter);
+    expect(selfEnter.preventDefault).toHaveBeenCalled();
+    expect(selectSpaceSession).toHaveBeenCalledWith("sp1", "s1");
+
+    // Ellipsis button stops pointerdown so clicking it while open closes instead of reopening.
+    const pdEvt = { stopPropagation: vi.fn() } as unknown as PointerEvent;
+    moreBtn.props.onPointerdown(pdEvt);
+    expect(pdEvt.stopPropagation).toHaveBeenCalled();
+
+    const btnClick = {
+      stopPropagation: vi.fn(),
+      currentTarget: { getBoundingClientRect: () => ({ right: 200, bottom: 100 }) },
+    } as unknown as MouseEvent;
+    moreBtn.props.onClick(btnClick);
+    expect(vm.ssMenu.open).toBe(true);
+    moreBtn.props.onClick(btnClick);
+    expect(vm.ssMenu.open).toBe(false);
   });
 
   it("opens the context menu and routes rename, archive, and delete actions", () => {
@@ -1019,6 +1067,7 @@ describe("Space session status and actions", () => {
     expect(sidebarSource).not.toContain("st-pill");
     expect(overridesCss).toContain(".conv-badge-wrap");
     expect(overridesCss).toMatch(/\.ss-row:hover \.ss-rest/);
+    expect(overridesCss).toContain(".ss-row:has(.ss-more-btn:focus-visible)");
   });
 });
 

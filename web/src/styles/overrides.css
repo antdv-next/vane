@@ -812,12 +812,14 @@
 }
 .ss-row:hover .ss-rest,
 .ss-row:focus-visible .ss-rest,
+.ss-row:has(.ss-more-btn:focus-visible) .ss-rest,
 .ss-row.is-menu-open .ss-rest {
   opacity: 0;
   pointer-events: none;
 }
 .ss-row:hover .ss-more-slot,
 .ss-row:focus-visible .ss-more-slot,
+.ss-row:has(.ss-more-btn:focus-visible) .ss-more-slot,
 .ss-row.is-menu-open .ss-more-slot {
   opacity: 1;
   pointer-events: auto;

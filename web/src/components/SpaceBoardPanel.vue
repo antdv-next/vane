@@ -264,6 +264,8 @@ watch(
     openRemarkIds.value = new Set();
     openDetailIds.value = new Set();
     showResolvedDecisions.value = false;
+    showResolvedIssues.value = false;
+    taskFilter.value = "all";
     addingTask.value = false;
     addingDecision.value = false;
     addingIssue.value = false;
@@ -403,7 +405,7 @@ async function onAddTask() {
   }
 }
 
-async function onResolveDecision(d: SpaceBoardDecision, status: "approved" | "rejected" | "pending") {
+async function onResolveDecision(d: SpaceBoardDecision, status: "approved" | "rejected" | "pending"): Promise<boolean> {
   const remark = (decisionRemarks.value[d.id] ?? "").trim();
   const resolution =
     status === "pending"
@@ -415,7 +417,7 @@ async function onResolveDecision(d: SpaceBoardDecision, status: "approved" | "re
       ? `重开审批项 ${d.id}（${d.title}）`
       : `${status === "approved" ? "批准" : "驳回"} ${d.id}（${d.title}）${remark ? `：${remark}` : ""}`,
   );
-  if (!ok) return;
+  if (!ok) return false;
   if (status !== "pending") {
     const next = { ...decisionRemarks.value };
     delete next[d.id];
@@ -427,12 +429,14 @@ async function onResolveDecision(d: SpaceBoardDecision, status: "approved" | "re
       recentDecisionIds.value = [...recentDecisionIds.value, d.id];
     }
   }
+  return true;
 }
 
-function onReopenDecision(d: SpaceBoardDecision) {
+async function onReopenDecision(d: SpaceBoardDecision) {
+  const ok = await onResolveDecision(d, "pending");
+  if (!ok) return;
   recentDecisionIds.value = recentDecisionIds.value.filter((id) => id !== d.id);
   activeDecisionId.value = d.id;
-  void onResolveDecision(d, "pending");
 }
 
 function toggleDecisionRemark(id: string) {
@@ -625,6 +629,9 @@ async function onSendSyncToChat() {
     if (ok) {
       // Remove only the sent snapshot so any edits added while awaiting stay preserved.
       pendingSyncNotes.value = pendingSyncNotes.value.slice(snapshot.length);
+      if (pendingSyncNotes.value.length === 0) {
+        recentDecisionIds.value = [];
+      }
     }
   } finally {
     sendingSync.value = false;
@@ -710,7 +717,7 @@ function formatUpdatedAt(ts?: number): string {
       </div>
 
       <div class="flex items-center gap-1.5 flex-none">
-        <Tooltip v-if="isCompact" title="复制 BOARD.md 路径" :mouse-enter-delay="0.35">
+        <Tooltip v-if="isCompact" :title="inApp ? '在文件夹中显示 BOARD.md' : '复制 BOARD.md 路径'" :mouse-enter-delay="0.35">
           <button type="button" class="icon-btn" aria-label="BOARD.md 文件路径" @click="onRevealBoardFile">
             <Icon icon="lucide:file-code-2" :width="13.5" :height="13.5" />
           </button>
@@ -787,7 +794,7 @@ function formatUpdatedAt(ts?: number): string {
         已记录 <strong class="font-mono text-ink">{{ pendingSyncNotes.length }}</strong> 项批复/修改并写入 BOARD.md
       </div>
       <div class="flex items-center gap-2 flex-none ml-auto">
-        <button type="button" class="board-text-btn" @click="pendingSyncNotes = []">清空</button>
+        <button type="button" class="board-text-btn" @click="pendingSyncNotes = []; recentDecisionIds = []">清空</button>
         <button type="button" class="board-btn board-btn-primary" :disabled="sendingSync" @click="onSendSyncToChat">
           {{ sendingSync ? "发送中…" : "发送批复给团队继续" }}
         </button>
@@ -850,7 +857,7 @@ function formatUpdatedAt(ts?: number): string {
         </div>
 
         <div class="board-sheet">
-          <div class="board-grid" :class="{ 'is-wide': isWide }">
+          <div class="board-grid" :class="{ 'is-wide': isWide, 'has-extra': Boolean(data?.extra) }">
             <!-- Goal & Scope -->
             <div class="board-section board-goal">
               <div class="flex items-center justify-between gap-2 mb-2">
@@ -1082,17 +1089,42 @@ function formatUpdatedAt(ts?: number): string {
                   <template v-for="d in queueDecisionItems" :key="d.id">
                     <!-- Just-resolved row stays in place -->
                     <div v-if="d.status !== 'pending'" class="dec-done-row group/dec">
-                      <div class="min-w-0 flex-1">
-                        <div class="flex items-baseline gap-2 min-w-0">
-                          <span class="mono-id">{{ d.id }}</span>
-                          <span class="text-[12px] text-ink-3 truncate">{{ d.title }}</span>
+                      <div class="flex items-start gap-2 w-full min-w-0">
+                        <div class="min-w-0 flex-1">
+                          <div class="flex items-baseline gap-2 min-w-0">
+                            <span class="mono-id">{{ d.id }}</span>
+                            <span
+                              class="text-[12px] text-ink-3"
+                              :class="openDetailIds.has(d.id) ? 'break-words' : 'truncate'"
+                              :title="d.title"
+                            >{{ d.title }}</span>
+                          </div>
+                          <div
+                            v-if="!openDetailIds.has(d.id)"
+                            class="mt-0.5 pl-[24px] text-[11px] text-ink-3 truncate"
+                            :title="d.resolution || ''"
+                          >
+                            <span :class="d.status === 'approved' ? 'text-ok' : 'text-err'">{{ d.status === "approved" ? "已批准" : "已驳回" }}</span>
+                            <template v-if="d.resolution && d.resolution !== (d.status === 'approved' ? '已批准' : '已驳回')"> · {{ d.resolution }}</template>
+                          </div>
                         </div>
-                        <div class="mt-0.5 pl-[24px] text-[11px] text-ink-3 truncate">
-                          <span :class="d.status === 'approved' ? 'text-ok' : 'text-err'">{{ d.status === "approved" ? "已批准" : "已驳回" }}</span>
-                          <template v-if="d.resolution && d.resolution !== (d.status === 'approved' ? '已批准' : '已驳回')"> · {{ d.resolution }}</template>
+                        <div class="flex items-center gap-1 flex-none">
+                          <button type="button" class="board-text-btn" @click="toggleDecisionDetail(d.id)">
+                            {{ openDetailIds.has(d.id) ? "收起" : "查看详情" }}
+                          </button>
+                          <button type="button" class="board-text-btn" title="撤销本次批复，重新打开审批" @click="onReopenDecision(d)">重新审批</button>
                         </div>
                       </div>
-                      <button type="button" class="board-text-btn flex-none" title="撤销本次批复，重新打开审批" @click="onReopenDecision(d)">重新审批</button>
+                      <div v-if="openDetailIds.has(d.id)" class="mt-1.5 pl-[24px] space-y-1.5 text-[12px] text-ink-2">
+                        <div class="leading-[1.6] break-words">
+                          <span :class="d.status === 'approved' ? 'text-ok' : 'text-err'" class="fw-500">{{ d.status === "approved" ? "已批准" : "已驳回" }}</span>
+                          <template v-if="d.resolution && d.resolution !== (d.status === 'approved' ? '已批准' : '已驳回')">：{{ d.resolution }}</template>
+                        </div>
+                        <div v-if="d.summary" class="text-ink-2 leading-[1.6] break-words">{{ d.summary }}</div>
+                        <div v-if="d.detail" class="text-ink-3 leading-[1.6]">
+                          <TextBlock :content="d.detail" :streaming="false" />
+                        </div>
+                      </div>
                     </div>
 
                     <!-- Collapsed pending row -->
@@ -1163,7 +1195,7 @@ function formatUpdatedAt(ts?: number): string {
                 </div>
 
                 <div
-                  v-if="summary.pendingDecisions === 0 && pendingSyncNotes.length > 0 && resolvedDecisionItems.length > 0"
+                  v-if="summary.pendingDecisions === 0 && pendingSyncNotes.length > 0 && recentDecisionIds.length > 0"
                   class="dec-sync-footer"
                 >
                   <span class="text-[11.5px] text-ink-3">批复已写入 BOARD.md</span>
@@ -1180,19 +1212,37 @@ function formatUpdatedAt(ts?: number): string {
                   </button>
                   <div v-if="showResolvedDecisions" class="mt-1">
                     <div v-for="d in archivedDecisionItems" :key="d.id" class="dec-archived-row">
-                      <div class="min-w-0 flex-1">
-                        <div class="flex items-baseline gap-2 min-w-0 text-[12px]">
-                          <span class="mono-id">{{ d.id }}</span>
-                          <span class="flex-none" :class="d.status === 'approved' ? 'text-ok' : 'text-err'">{{ d.status === "approved" ? "批准" : "驳回" }}</span>
-                          <span class="text-ink-2 truncate">{{ d.title }}</span>
+                      <div class="flex items-start justify-between gap-2 w-full min-w-0">
+                        <div class="min-w-0 flex-1">
+                          <div class="flex items-baseline gap-2 min-w-0 text-[12px]">
+                            <span class="mono-id">{{ d.id }}</span>
+                            <span class="flex-none" :class="d.status === 'approved' ? 'text-ok' : 'text-err'">{{ d.status === "approved" ? "批准" : "驳回" }}</span>
+                            <span
+                              class="text-ink-2"
+                              :class="openDetailIds.has(d.id) ? 'break-words' : 'truncate'"
+                              :title="d.title"
+                            >{{ d.title }}</span>
+                          </div>
+                          <div v-if="d.resolution && !openDetailIds.has(d.id)" class="mt-0.5 pl-[24px] text-[11px] text-ink-3 truncate" :title="d.resolution">{{ d.resolution }}</div>
                         </div>
-                        <div v-if="d.resolution" class="mt-0.5 pl-[24px] text-[11px] text-ink-3 truncate">{{ d.resolution }}</div>
+                        <div class="flex items-center gap-1 flex-none">
+                          <button type="button" class="board-text-btn" @click="toggleDecisionDetail(d.id)">
+                            {{ openDetailIds.has(d.id) ? "收起" : "详情" }}
+                          </button>
+                          <button type="button" class="board-text-btn" @click="onReopenDecision(d)">重开</button>
+                          <button type="button" class="icon-btn del-mini" title="删除" @click="onRemoveDecision(d)">
+                            <Icon icon="lucide:x" :width="11.5" :height="11.5" />
+                          </button>
+                        </div>
                       </div>
-                      <div class="flex items-center gap-1 flex-none">
-                        <button type="button" class="board-text-btn" @click="onReopenDecision(d)">重开</button>
-                        <button type="button" class="icon-btn del-mini" title="删除" @click="onRemoveDecision(d)">
-                          <Icon icon="lucide:x" :width="11.5" :height="11.5" />
-                        </button>
+                      <div v-if="openDetailIds.has(d.id)" class="mt-1.5 pl-[24px] space-y-1.5 text-[12px] text-ink-2">
+                        <div v-if="d.resolution" class="leading-[1.6] break-words">
+                          <span class="text-ink-3">批复结论：</span>{{ d.resolution }}
+                        </div>
+                        <div v-if="d.summary" class="text-ink-2 leading-[1.6] break-words">{{ d.summary }}</div>
+                        <div v-if="d.detail" class="text-ink-3 leading-[1.6]">
+                          <TextBlock :content="d.detail" :streaming="false" />
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -1306,19 +1356,41 @@ function formatUpdatedAt(ts?: number): string {
                   </button>
                   <div v-if="showResolvedIssues" class="mt-1">
                     <div v-for="iss in verifiedIssueItems" :key="iss.id" class="dec-archived-row">
-                      <div class="min-w-0 flex-1">
-                        <div class="flex items-baseline gap-2 min-w-0 text-[12px]">
-                          <span class="mono-id">{{ iss.id }}</span>
-                          <span class="text-ok flex-none">已复核</span>
-                          <span class="text-ink-3 truncate">{{ iss.title }}</span>
+                      <div class="flex items-start justify-between gap-2 w-full min-w-0">
+                        <div class="min-w-0 flex-1">
+                          <div class="flex items-baseline gap-2 min-w-0 text-[12px]">
+                            <span class="mono-id">{{ iss.id }}</span>
+                            <span class="text-ok flex-none">已复核</span>
+                            <span
+                              class="text-ink-3"
+                              :class="expandedItems.has(`issue:${iss.id}`) ? 'break-words' : 'truncate'"
+                              :title="iss.title"
+                            >{{ iss.title }}</span>
+                            <span v-if="iss.owner" class="text-[11px] text-ink-3 flex-none">· {{ iss.owner }}</span>
+                          </div>
+                          <div
+                            v-if="iss.verification && !expandedItems.has(`issue:${iss.id}`)"
+                            class="mt-0.5 pl-[24px] text-[11px] text-ink-3 truncate"
+                            :title="iss.verification"
+                          >{{ iss.verification }}</div>
                         </div>
-                        <div v-if="iss.verification" class="mt-0.5 pl-[24px] text-[11px] text-ink-3 truncate">{{ iss.verification }}</div>
+                        <div class="flex items-center gap-1 flex-none">
+                          <button type="button" class="board-text-btn" @click="toggleExpanded(`issue:${iss.id}`)">
+                            {{ expandedItems.has(`issue:${iss.id}`) ? "收起" : "详情" }}
+                          </button>
+                          <button type="button" class="board-text-btn" @click="onUpdateIssue(iss, 'needs_verify')">重开</button>
+                          <button type="button" class="icon-btn del-mini" title="删除" @click="onRemoveIssue(iss)">
+                            <Icon icon="lucide:x" :width="11.5" :height="11.5" />
+                          </button>
+                        </div>
                       </div>
-                      <div class="flex items-center gap-1 flex-none">
-                        <button type="button" class="board-text-btn" @click="onUpdateIssue(iss, 'needs_verify')">重开</button>
-                        <button type="button" class="icon-btn del-mini" title="删除" @click="onRemoveIssue(iss)">
-                          <Icon icon="lucide:x" :width="11.5" :height="11.5" />
-                        </button>
+                      <div v-if="expandedItems.has(`issue:${iss.id}`)" class="mt-1.5 pl-[24px] space-y-1.5 text-[12px] text-ink-2">
+                        <div v-if="iss.verification" class="leading-[1.6] break-words">
+                          <span class="text-ink-3">复核说明：</span>{{ iss.verification }}
+                        </div>
+                        <div v-if="iss.detail" class="text-ink-3 leading-[1.6]">
+                          <TextBlock :content="iss.detail" :streaming="false" />
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -1469,6 +1541,12 @@ function formatUpdatedAt(ts?: number): string {
 .board-acceptance {
   border-bottom: 1px solid var(--border);
 }
+.board-grid:not(.is-wide):not(.has-extra) .board-acceptance {
+  border-bottom: 0;
+}
+.board-extra {
+  border-bottom: 0;
+}
 
 .board-grid.is-wide {
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
@@ -1484,6 +1562,7 @@ function formatUpdatedAt(ts?: number): string {
   grid-column: 1;
   grid-row: 2;
   border-right: 1px solid var(--border);
+  align-self: stretch;
 }
 .board-grid.is-wide .board-stack-side {
   display: flex;
@@ -1491,17 +1570,9 @@ function formatUpdatedAt(ts?: number): string {
   min-width: 0;
   grid-column: 2;
   grid-row: 2;
-}
-/* Stack columns: remove bottom border from last visible child */
-.board-grid.is-wide .board-stack-main > .board-section:last-child,
-.board-grid.is-wide .board-stack-side > .board-section:last-child {
-  border-bottom: 0;
-}
-/* Keep divider under both columns aligned visually with grid row */
-.board-grid.is-wide .board-stack-main,
-.board-grid.is-wide .board-stack-side {
   align-self: stretch;
 }
+/* Stack columns: remove bottom border from last visible child */
 .board-grid.is-wide .board-stack-main > .board-section:last-child,
 .board-grid.is-wide .board-stack-side > .board-section:last-child {
   border-bottom: 0;
@@ -1771,8 +1842,7 @@ function formatUpdatedAt(ts?: number): string {
 }
 .dec-done-row {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
   padding: 8px;
   border-bottom: 1px solid var(--border);
 }
@@ -1790,9 +1860,7 @@ function formatUpdatedAt(ts?: number): string {
 }
 .dec-archived-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
   padding: 6px 8px;
   border-radius: 5px;
 }

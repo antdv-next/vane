@@ -21,7 +21,7 @@ const defaultSpaceSessionBoard = `# 会话任务板
 
 ## 任务与进度
 <!-- 格式：- [状态] T1 | 负责人 | 任务标题 | 进展或交付物 -->
-<!-- 状态：[ ] 待开始 · [/] 进行中 · [!] 阻塞 · [?] 待复核 · [x] 已完成 -->
+<!-- 状态：[ ] 待开始 · [/] 进行中 · [!] 阻塞 · [?] 评审中 · [x] 已完成 -->
 
 ## 待审批与拍板
 <!-- 格式：- [状态] D1 | 审批事项 | 选项与推荐 | 审批结论 -->
@@ -92,7 +92,7 @@ func normalizeBoardTaskStatus(raw string) string {
 		return "in_progress"
 	case "!", "blocked", "stuck", "error", "阻塞":
 		return "blocked"
-	case "?", "review", "needs_review", "needs_verify", "待复核", "待审":
+	case "?", "review", "needs_review", "needs_verify", "评审中", "待复核", "待审":
 		return "review"
 	case "x", "done", "completed", "finished", "已完成":
 		return "done"
@@ -340,6 +340,7 @@ var defaultBoardTemplateComments = map[string]bool{
 	"<!-- 说明本会话的核心目标、范围与约束 -->":                                  true,
 	"<!-- 格式：- [状态] T1 | 负责人 | 任务标题 | 进展或交付物 -->":                true,
 	"<!-- 状态：[ ] 待开始 · [/] 进行中 · [!] 阻塞 · [?] 待复核 · [x] 已完成 -->": true,
+	"<!-- 状态：[ ] 待开始 · [/] 进行中 · [!] 阻塞 · [?] 评审中 · [x] 已完成 -->": true,
 	"<!-- 格式：- [状态] D1 | 审批事项 | 选项与推荐 | 审批结论 -->":                true,
 	"<!-- 状态：[?] 待审批 · [x] 已批准 · [-] 已驳回 -->":                    true,
 	"<!-- 格式：- [状态] V1 | 负责人/提出者 | 问题或待复核点 | 复核结论 -->":           true,
@@ -809,7 +810,7 @@ func renderSpaceBoardMarkdown(data SpaceBoardData) string {
 			b.WriteString("\n")
 		} else {
 			b.WriteString("<!-- 格式：- [状态] T1 | 负责人 | 任务标题 | 进展或交付物 -->\n")
-			b.WriteString("<!-- 状态：[ ] 待开始 · [/] 进行中 · [!] 阻塞 · [?] 待复核 · [x] 已完成 -->\n\n")
+			b.WriteString("<!-- 状态：[ ] 待开始 · [/] 进行中 · [!] 阻塞 · [?] 评审中 · [x] 已完成 -->\n\n")
 		}
 	} else {
 		if hasTaskNote {

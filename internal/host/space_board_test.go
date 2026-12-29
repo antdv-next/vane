@@ -115,6 +115,27 @@ func TestSpaceBoardParseRenderRoundTrip(t *testing.T) {
 	}
 }
 
+func TestNormalizeBoardTaskStatusReviewAliasAndTemplateComments(t *testing.T) {
+	for _, raw := range []string{"?", "review", "评审中", "待复核", "待审"} {
+		if got := normalizeBoardTaskStatus(raw); got != "review" {
+			t.Fatalf("normalizeBoardTaskStatus(%q) = %q, want review", raw, got)
+		}
+	}
+	legacy := "# 会话任务板\n\n## 任务与进度\n<!-- 格式：- [状态] T1 | 负责人 | 任务标题 | 进展或交付物 -->\n<!-- 状态：[ ] 待开始 · [/] 进行中 · [!] 阻塞 · [?] 待复核 · [x] 已完成 -->\n"
+	parsed := parseSpaceBoardMarkdown(legacy)
+	if note := strings.TrimSpace(parsed.SectionNotes["tasks"]); note != "" {
+		t.Fatalf("expected legacy task legend comment to be stripped, got %q", note)
+	}
+	fresh := renderSpaceBoardMarkdown(emptySpaceBoardData())
+	if !strings.Contains(fresh, "[?] 评审中") {
+		t.Fatalf("expected rendered empty board legend to use 评审中, got:\n%s", fresh)
+	}
+	parsedFresh := parseSpaceBoardMarkdown(fresh)
+	if note := strings.TrimSpace(parsedFresh.SectionNotes["tasks"]); note != "" {
+		t.Fatalf("expected new task legend comment to be stripped, got %q", note)
+	}
+}
+
 func TestSpaceBoardHandEditedMarkdownTolerance(t *testing.T) {
 	handwritten := `# Custom Session Board
 

@@ -2534,7 +2534,7 @@ function renderSpaceSessionRow(sp: Space, s: SpaceSession) {
     );
   } else if (!s.archived && s.boardSummary && s.boardSummary.openIssues > 0) {
     rightRest.push(
-      h("span", { key: "bd-issues", class: "px-1 h-[15px] rounded-[4px] bg-err-soft text-err text-[9.5px] font-mono fw-600 inline-flex items-center flex-none", title: `任务板有 ${s.boardSummary.openIssues} 项待复核问题` }, `核${s.boardSummary.openIssues}`),
+      h("span", { key: "bd-issues", class: "px-1 h-[15px] rounded-[4px] bg-err-soft text-err text-[9.5px] font-mono fw-600 inline-flex items-center flex-none", title: `任务板有 ${s.boardSummary.openIssues} 项未解决问题` }, `核${s.boardSummary.openIssues}`),
     );
   }
 
@@ -2562,6 +2562,14 @@ function renderSpaceSessionRow(sp: Space, s: SpaceSession) {
   } else if (kind === "need") {
     rightRest.push(
       h("span", { key: "need-badge", class: "st-badge is-need", title: "有成员等待确认" }, [lucideIcon("lucide:shield-alert", 11)]),
+    );
+  } else if (kind === "err") {
+    rightRest.push(
+      h("span", { key: "err-badge", class: "st-badge is-err", title: "执行出错" }, [lucideIcon("lucide:circle-alert", 11)]),
+    );
+  } else if (kind === "unseen") {
+    rightRest.push(
+      h("span", { key: "unseen-badge", class: "st-badge is-unseen", title: "有新回复" }, [lucideIcon("lucide:check", 11)]),
     );
   } else {
     rightRest.push(h("span", { key: "time", class: "ss-time font-mono" }, ago(s.updatedAt)));
@@ -2603,7 +2611,7 @@ function renderSpaceSessionRow(sp: Space, s: SpaceSession) {
         onSelectSpaceSession(sp.id, s.id);
       },
       onKeydown: (e: KeyboardEvent) => {
-        if (e.key === "Enter") {
+        if (e.key === "Enter" && e.target === e.currentTarget) {
           e.preventDefault();
           onSelectSpaceSession(sp.id, s.id);
         }
@@ -2634,6 +2642,7 @@ function renderSpaceSessionRow(sp: Space, s: SpaceSession) {
               class: "ss-more-btn",
               "aria-label": "会话操作",
               title: "会话操作",
+              onPointerdown: (e: PointerEvent) => e.stopPropagation(),
               onClick: (e: MouseEvent) => {
                 e.stopPropagation();
                 toggleSpaceSessionMenuFromButton(sp, s, e);

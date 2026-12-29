@@ -2508,7 +2508,7 @@ async function confirmDelete() {
             待审批 {{ boardSummary.pendingDecisions }}
           </span>
           <span v-if="boardSummary.openIssues > 0" class="px-1.5 py-[1px] rounded-[5px] bg-err-soft text-err fw-540 font-mono flex-none">
-            待复核 {{ boardSummary.openIssues }}
+            未解决问题 {{ boardSummary.openIssues }}
           </span>
           <span class="text-ink-2 font-mono flex-none">
             任务 {{ boardSummary.doneTasks }}/{{ boardSummary.totalTasks }}
