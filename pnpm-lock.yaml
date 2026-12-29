@@ -25,9 +25,6 @@ importers:
       '@antdv-next/x-pro':
         specifier: ^0.0.3
         version: 0.0.3(vue@3.5.48(typescript@5.9.3))
-      '@aora-bot/engine':
-        specifier: ^0.3.0
-        version: 0.3.0
       '@cc-heart/acp-hub-adapter-claude':
         specifier: 0.0.1
         version: 0.0.1(zod@4.6.7)
@@ -100,6 +97,12 @@ importers:
       '@iconify/vue':
         specifier: ^5.0.6
         version: 5.0.6(vue@3.5.48(typescript@5.9.3))
+      '@meowsora/bloub-core':
+        specifier: 3.0.0
+        version: 3.0.0
+      '@meowsora/bloub-vue':
+        specifier: 3.0.0
+        version: 3.0.0(vue@3.5.48(typescript@5.9.3))
       '@noble/ciphers':
         specifier: ^2.5.0
         version: 2.5.0
@@ -224,10 +227,6 @@ packages:
 
   '@antfu/install-pkg@2.1.0':
     resolution: {integrity: sha512-sdg9NxU3zR4Mnawfbc/x6GB5Wf17WYud5qOuEuxXjaKpYpMkISSJEjItGebXJ2bQ4DIcly4NYH23mtkGJjvKUw==}
-
-  '@aora-bot/engine@0.3.0':
-    resolution: {integrity: sha512-GGimloisaH7+NyMKXKsTjc83lty9WntJyf0pP8F9+SWXojR1zzoNeX/DB63RVI3UO5cyGhnt/XiscmUvWyCQJA==}
-    engines: {node: '>=20'}
 
   '@babel/helper-string-parser@7.29.20':
     resolution: {integrity: sha512-sPRQqeKNPZPktD7DhGmytVyH0Ay2SSAMww5db18ElaHSYjeQAJU6sDteBQSNRK9lJyOMPReVD5AzsFDAE2vhew==}
@@ -601,6 +600,14 @@ packages:
 
   '@marijn/find-cluster-break@1.0.4':
     resolution: {integrity: sha512-Wy0V7+SGUjnF9/TkiM1hKVDPj7jKXduPNboMVtHTA8dySMURWqfg/JZ9E2Sq8JgSJmkl7k7Qe9FLeMSrSraWmQ==}
+
+  '@meowsora/bloub-core@3.0.0':
+    resolution: {integrity: sha512-TP3iEYQo9RI2lr8fhr98MeTf8/esjrrDtJeECtku4eJugrACChkrPBpryKbyCe85Y1r8r1CnwbeYorDwhNPm+g==}
+
+  '@meowsora/bloub-vue@3.0.0':
+    resolution: {integrity: sha512-LZ1/PNhn+MFfdIkTzZ0Mrd74p2PIpls7nxWaJwemyBbduaBN+4qT5MeNtX/GZpScpsWa4eFJqiZ2cUdMIFGxyw==}
+    peerDependencies:
+      vue: ^3.5.2
 
   '@mermaid-js/parser@1.2.1':
     resolution: {integrity: sha512-n12NohV3mrUyUL2o93IgG/ifeW9FTyeJn3zDxkhwa8MJ9Fxg3HQMlA3RiGmD/3UnJvheztkjjQAjA2T4LmUcpw==}
@@ -2712,8 +2719,6 @@ snapshots:
       package-manager-detector: 1.10.0
       tinyexec: 1.6.0
 
-  '@aora-bot/engine@0.3.0': {}
-
   '@babel/helper-string-parser@7.29.20': {}
 
   '@babel/helper-validator-identifier@7.29.20': {}
@@ -3127,6 +3132,13 @@ snapshots:
       '@lezer/lr': 1.4.14
 
   '@marijn/find-cluster-break@1.0.4': {}
+
+  '@meowsora/bloub-core@3.0.0': {}
+
+  '@meowsora/bloub-vue@3.0.0(vue@3.5.48(typescript@5.9.3))':
+    dependencies:
+      '@meowsora/bloub-core': 3.0.0
+      vue: 3.5.48(typescript@5.9.3)
 
   '@mermaid-js/parser@1.2.1':
     dependencies:

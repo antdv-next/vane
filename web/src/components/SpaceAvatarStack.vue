@@ -6,9 +6,9 @@ export interface SpaceStackAvatar {
 </script>
 
 <script setup lang="ts">
-import type { CharacterState } from "@aora-bot/engine";
 import { Icon } from "@iconify/vue";
 import { computed } from "vue";
+import type { AvatarActivity } from "../botAvatar";
 import BotAvatar from "./BotAvatar.vue";
 
 const props = withDefaults(
@@ -19,7 +19,7 @@ const props = withDefaults(
     /** Outer square mosaic tile size in px. */
     size?: number;
     /** Optional BotAvatar state (e.g. 'happy' on hero / single-member tiles). */
-    state?: CharacterState;
+    state?: AvatarActivity;
     /** Enable ambient animation on avatars (recommended for large hero tiles). */
     animated?: boolean;
     /** Enable pointer interaction on avatars; opt out for decorative stacks. */

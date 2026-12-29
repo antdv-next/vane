@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   avatarFeedbackForState,
-  fittedAvatarViewBox,
-  renderAoraAvatarDataUri,
+  formatBloubAvatar,
+  makeBotAvatar,
+  parseBloubAvatar,
+  playbackForActivity,
+  randomBotAvatar,
+  resolveBotAvatar,
   stateForLiveStatus,
   stateForTurn,
-  type BotAvatarSpec,
 } from "./botAvatar";
 import type { Turn } from "./transcript";
 
@@ -109,44 +112,67 @@ describe("bot avatar state mapping", () => {
     ).toBe("bored");
   });
 
-  it("provides restrained one-shot feedback only for noticeable states", () => {
-    const happy = avatarFeedbackForState("happy");
-    expect(happy?.bounce).toBeGreaterThan(0);
-    expect(happy?.burst).toBeGreaterThan(0);
-    expect(avatarFeedbackForState("notifying")?.bounce).toBeGreaterThan(0);
-    expect(avatarFeedbackForState("celebrate")?.spin).toBe(1);
+  it("plays a gesture only for noticeable states", () => {
+    expect(avatarFeedbackForState("happy")).toBe("laugh");
+    expect(avatarFeedbackForState("celebrate")).toBe("hop");
+    expect(avatarFeedbackForState("notifying")).toBe("startle");
     expect(avatarFeedbackForState("idle")).toBeNull();
     expect(avatarFeedbackForState("working")).toBeNull();
     expect(avatarFeedbackForState("thinking")).toBeNull();
     expect(avatarFeedbackForState(undefined)).toBeNull();
   });
 
-  it("fits shape viewBox to its real ink bounds with an even margin", () => {
-    const parse = (shape: "mochi" | "pear" | "drop" | "cat") => {
-      const [x, y, w, h] = fittedAvatarViewBox(shape).split(" ").map(Number);
-      return { x, y, w, h, cx: x + w / 2, cy: y + h / 2 };
-    };
-    for (const shape of ["mochi", "pear", "drop", "cat"] as const) {
-      const box = parse(shape);
-      // Ink bounds are centred on (120, 120), so the fitted square is too.
-      expect(box.cx).toBeCloseTo(120, 1);
-      expect(box.cy).toBeCloseTo(120, 1);
-      expect(box.w).toBeCloseTo(box.h, 3);
-      // The largest ink side fills ~86% of the fitted viewBox.
-      const shapeWidths = { mochi: 239.4, pear: 169.2, drop: 196.4, cat: 239.4 } as const;
-      expect(shapeWidths[shape] / box.w).toBeGreaterThan(0.6);
-      expect(box.w).toBeLessThan(288);
-      expect(box.w).toBeGreaterThan(240);
+  it("maps activity onto bloub playback", () => {
+    expect(playbackForActivity("thinking").state).toBe("think");
+    expect(playbackForActivity("composing")).toMatchObject({ state: "speak", level: expect.any(Number) });
+    expect(playbackForActivity("writing").state).toBe("work");
+    expect(playbackForActivity("sad").state).toBe("sleep");
+    expect(playbackForActivity(undefined).state).toBe("idle");
+  });
+});
+
+describe("bloub avatar strings", () => {
+  const spec = {
+    shape: "cloud" as const,
+    color: "blue" as const,
+    material: "plush" as const,
+    expression: "smile" as const,
+  };
+
+  it("round-trips a bloub avatar", () => {
+    expect(parseBloubAvatar(formatBloubAvatar(spec))).toEqual(spec);
+  });
+
+  it("fills omitted fields from the shape", () => {
+    expect(parseBloubAvatar("bloub:shape=octopus")).toEqual({
+      shape: "octopus",
+      color: "orange",
+      material: "plush",
+      expression: "natural",
+    });
+  });
+
+  it("keeps images and emoji, and maps legacy avatar libraries", () => {
+    expect(resolveBotAvatar("https://example.com/a.png")).toEqual({
+      kind: "image",
+      src: "https://example.com/a.png",
+    });
+    expect(resolveBotAvatar("🐱")).toEqual({ kind: "text", text: "🐱" });
+    const legacy = resolveBotAvatar("aora:c=mochi&k=pink&f=cute&v=soft");
+    const again = resolveBotAvatar("aora:c=mochi&k=pink&f=cute&v=soft");
+    expect(legacy).toEqual(again);
+    expect(legacy.kind).toBe("bloub");
+    expect(resolveBotAvatar("dicebear:bottts:seed-1").kind).toBe("bloub");
+    expect(resolveBotAvatar("aora:mochi")).not.toEqual(resolveBotAvatar("aora:pear"));
+    expect(resolveBotAvatar("", "Nova")).toEqual(resolveBotAvatar("", "Nova"));
+  });
+
+  it("rolls a different shape and writes a bloub string", () => {
+    const made = makeBotAvatar("nova");
+    expect(made.startsWith("bloub:")).toBe(true);
+    expect(parseBloubAvatar(made)?.shape).toBeTruthy();
+    for (let i = 0; i < 12; i++) {
+      expect(parseBloubAvatar(randomBotAvatar("cloud"))?.shape).not.toBe("cloud");
     }
-    const spec: BotAvatarSpec = {
-      shape: "mochi",
-      color: "blue",
-      face: "cute",
-      variant: "solid",
-      seed: "mochi",
-    };
-    const uri = decodeURIComponent(renderAoraAvatarDataUri(spec, { sizePx: 160 }));
-    expect(uri).toContain(`viewBox="${fittedAvatarViewBox("mochi")}"`);
-    expect(uri).not.toContain('viewBox="-24 -24 288 288"');
   });
 });

@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import type { CoreCastId } from "@aora-bot/engine";
 import { MenuUnfoldOutlined } from "@antdv-next/icons";
 import { Icon } from "@iconify/vue";
 import { Tooltip, message } from "antdv-next";
 import { computed } from "vue";
-import { AORA_CAST, formatAoraAvatar } from "../botAvatar";
+import { formatBloubAvatar, signatureColor } from "../botAvatar";
 import { botById, hasTrafficLights, isMac, openBots, openSpaceDialog, selectSpace, sortedSpaces, store } from "../store";
 import type { Space } from "../types";
 import SpaceAvatarStack, { type SpaceStackAvatar } from "./SpaceAvatarStack.vue";
@@ -35,9 +34,16 @@ function spaceMembersOf(sp: Space): SpaceStackAvatar[] {
   return list;
 }
 
-const DEFAULT_HERO_MASCOTS: SpaceStackAvatar[] = AORA_CAST.slice(0, 4).map((preset) => ({
-  avatar: formatAoraAvatar({ character: preset.id as CoreCastId }),
-  name: preset.id,
+const DEFAULT_HERO_MASCOTS: SpaceStackAvatar[] = (
+  [
+    { shape: "cloud", material: "plush", expression: "smile" },
+    { shape: "octopus", material: "plush", expression: "curious" },
+    { shape: "ghost", material: "sticker", expression: "natural" },
+    { shape: "flower", material: "flat", expression: "smile" },
+  ] as const
+).map((item) => ({
+  avatar: formatBloubAvatar({ ...item, color: signatureColor(item.shape) }),
+  name: item.shape,
 }));
 
 const heroAvatars = computed<SpaceStackAvatar[]>(() => {

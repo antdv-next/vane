@@ -1,16 +1,13 @@
 <script setup lang="ts">
-import { createCharacter, type CharacterController, type CharacterState } from "@aora-bot/engine";
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { BloubBot, type ActionId, type AvatarHandle, type RenderStatus } from "@meowsora/bloub-vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   avatarFeedbackForState,
-  fittedAvatarViewBox,
-  getAvatarHalo,
-  getAvatarInkStyle,
-  nextPokeReaction,
-  renderAoraAvatarDataUri,
+  colorHex,
+  nextPokeGesture,
+  playbackForActivity,
   resolveBotAvatar,
-  subscribePointerPosition,
-  type AvatarFeedback,
+  type AvatarActivity,
   type BotAvatarSpec,
 } from "../botAvatar";
 import { isDark } from "../store";
@@ -20,7 +17,7 @@ const props = withDefaults(
     avatar?: string;
     name?: string;
     size?: number;
-    state?: CharacterState;
+    state?: AvatarActivity;
     animated?: boolean;
     emphasis?: boolean;
     antics?: boolean;
@@ -40,62 +37,54 @@ const props = withDefaults(
   },
 );
 
-const POKE_REACTION_MS = 1000;
-
 const resolved = computed(() => resolveBotAvatar(props.avatar, props.name || "Bot"));
-const aoraSpec = computed<BotAvatarSpec | null>(() =>
-  resolved.value.kind === "aora" ? resolved.value.spec : null,
-);
-const reactionState = ref<CharacterState | null>(null);
-const effectiveState = computed<CharacterState>(() => reactionState.value ?? props.state);
-
-const liveHostRef = ref<HTMLElement | null>(null);
+const spec = computed<BotAvatarSpec | null>(() => (resolved.value.kind === "bloub" ? resolved.value.spec : null));
+const botRef = ref<AvatarHandle | null>(null);
 const hoverLive = ref(false);
-const hoverEmphasis = ref(false);
-const followTarget = ref<{ x: number; y: number } | null>(null);
-const feedbackClass = ref<"celebrate" | "notify" | null>(null);
-let controller: CharacterController | null = null;
-let leaveTimer: ReturnType<typeof setTimeout> | null = null;
-let tempLiveTimer: ReturnType<typeof setTimeout> | null = null;
-let feedbackTimer: ReturnType<typeof setTimeout> | null = null;
-let reactionTimer: ReturnType<typeof setTimeout> | null = null;
-let unsubscribePointer: (() => void) | null = null;
-let feedbackSeq = 0;
+const reducedMotion = ref(false);
+const renderFailed = ref(false);
+const theme = computed(() => (isDark.value ? "dark" : "light"));
+const playback = computed(() => playbackForActivity(props.state));
+const live = computed(
+  () => !reducedMotion.value && Boolean(spec.value) && (props.animated || props.emphasis || hoverLive.value),
+);
+const materialValue = computed(() => {
+  const current = spec.value;
+  if (!current) return "flat" as const;
+  if (current.material === "plush" && props.interactive && props.size >= 48 && !reducedMotion.value) {
+    return { type: "plush" as const, brush: true };
+  }
+  return current.material;
+});
+
 let pointerInside = false;
-let pendingEffect: AvatarFeedback | null = null;
+let leaveTimer: ReturnType<typeof setTimeout> | null = null;
+let tempTimer: ReturnType<typeof setTimeout> | null = null;
+let motionQuery: MediaQueryList | null = null;
+let pendingGesture: ActionId | null = null;
+let gestureSerial = 0;
+let lastPoke: ActionId | null = null;
 
-const useLive = computed(() => Boolean((props.animated || hoverLive.value) && aoraSpec.value));
-
-const staticSrc = computed(() => {
-  if (resolved.value.kind === "image") return resolved.value.src;
-  if (resolved.value.kind === "aora" && !useLive.value) {
-    return renderAoraAvatarDataUri(resolved.value.spec, {
-      state: props.state,
-      dark: isDark.value,
-      sizePx: props.size <= 32 ? 96 : 160,
-    });
-  }
-  return "";
-});
-
-const containerStyle = computed<Record<string, string>>(() => {
-  const base: Record<string, string> = {
-    width: `${props.size}px`,
-    height: `${props.size}px`,
-  };
-  if (aoraSpec.value && useLive.value) {
-    Object.assign(base, getAvatarInkStyle(aoraSpec.value.color));
-  }
-  return base;
-});
+const containerStyle = computed<Record<string, string>>(() => ({
+  width: `${props.size}px`,
+  height: `${props.size}px`,
+}));
 
 const haloStyle = computed<Record<string, string> | undefined>(() => {
-  if (!aoraSpec.value || !props.halo) return undefined;
-  return { background: getAvatarHalo(aoraSpec.value.color) };
+  if (!spec.value || !props.halo) return undefined;
+  const hex = colorHex(spec.value.color, theme.value);
+  return { background: `radial-gradient(circle, ${hex}66 0%, ${hex}00 72%)` };
 });
 
+const fallbackStyle = computed(() => ({
+  background: spec.value ? colorHex(spec.value.color, theme.value) : "transparent",
+}));
+
 const emojiFontSize = computed(() => `${Math.max(11, Math.round(props.size * 0.78))}px`);
-const isCompact = computed(() => props.size <= 22);
+
+function onMotionChange() {
+  reducedMotion.value = Boolean(motionQuery?.matches);
+}
 
 function clearLeaveTimer() {
   if (leaveTimer !== null) {
@@ -104,226 +93,86 @@ function clearLeaveTimer() {
   }
 }
 
-function clearTempLiveTimer() {
-  if (tempLiveTimer !== null) {
-    clearTimeout(tempLiveTimer);
-    tempLiveTimer = null;
+function clearTempTimer() {
+  if (tempTimer !== null) {
+    clearTimeout(tempTimer);
+    tempTimer = null;
   }
 }
 
-function clearFeedbackTimer() {
-  if (feedbackTimer !== null) {
-    clearTimeout(feedbackTimer);
-    feedbackTimer = null;
-  }
+function armTempLive() {
+  if (props.animated || pointerInside) return;
+  clearTempTimer();
+  tempTimer = setTimeout(() => {
+    tempTimer = null;
+    if (!props.animated && !pointerInside) hoverLive.value = false;
+  }, 1200);
 }
 
-function clearReaction() {
-  if (reactionTimer !== null) {
-    clearTimeout(reactionTimer);
-    reactionTimer = null;
-  }
-  reactionState.value = null;
-}
-
-function destroyController() {
-  if (controller) {
-    controller.destroy();
-    controller = null;
-  }
-  if (liveHostRef.value) {
-    liveHostRef.value.innerHTML = "";
-  }
-}
-
-function applyEffect(effect: AvatarFeedback) {
-  if (!controller) return;
-  if (typeof effect.bounce === "number") controller.bounce(effect.bounce);
-  if (typeof effect.spin === "number") controller.spin(effect.spin);
-  if (typeof effect.burst === "number") controller.burst(effect.burst);
-}
-
-function queueEffect(effect: AvatarFeedback) {
-  pendingEffect = { ...pendingEffect, ...effect };
-}
-
-function triggerTempLiveEffect(effect: AvatarFeedback) {
-  if (controller) {
-    applyEffect(effect);
-    return;
-  }
-  if (!aoraSpec.value) return;
-  queueEffect(effect);
-  clearTempLiveTimer();
-  hoverLive.value = true;
-  if (!props.animated) {
-    tempLiveTimer = setTimeout(() => {
-      tempLiveTimer = null;
-      if (!props.animated && !pointerInside) hoverLive.value = false;
-    }, 900);
-  }
-}
-
-function staticFeedbackKind(state: CharacterState): "celebrate" | "notify" | null {
-  if (state === "notifying") return "notify";
-  if (state === "happy" || state === "celebrate" || state === "excited" || state === "proud") return "celebrate";
-  return null;
-}
-
-function triggerStaticFeedback(kind: "celebrate" | "notify") {
-  const seq = ++feedbackSeq;
-  clearFeedbackTimer();
-  feedbackClass.value = null;
-  void nextTick(() => {
-    if (seq !== feedbackSeq) return;
-    feedbackClass.value = kind;
-    feedbackTimer = setTimeout(() => {
-      if (seq !== feedbackSeq) return;
-      feedbackClass.value = null;
-      feedbackTimer = null;
-    }, 720);
+function scheduleGesture() {
+  const token = ++gestureSerial;
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      if (token !== gestureSerial) return;
+      const action = pendingGesture;
+      if (!action || !live.value) return;
+      pendingGesture = null;
+      botRef.value?.play(action);
+    });
   });
 }
 
-function buildCharacterOptions(spec: BotAvatarSpec) {
-  return {
-    shape: spec.shape,
-    face: spec.face,
-    nose: spec.face === "line" ? (spec.nose ?? undefined) : undefined,
-    variant: spec.variant,
-    state: effectiveState.value,
-    seed: spec.seed,
-    emphasis: props.emphasis || hoverEmphasis.value,
-    antics: props.antics,
-    followTarget: props.interactive ? followTarget.value : null,
-    entryEffects: true,
-    autoPause: true,
-  };
+function requestGesture(action: ActionId) {
+  if (!spec.value || reducedMotion.value || !props.antics) return;
+  pendingGesture = action;
+  const staying = props.animated || pointerInside;
+  if (!live.value) hoverLive.value = true;
+  if (!staying) armTempLive();
+  scheduleGesture();
 }
 
-function mountController() {
-  destroyController();
-  const host = liveHostRef.value;
-  const spec = aoraSpec.value;
-  if (!host || !spec || !useLive.value) return;
-  controller = createCharacter(host, buildCharacterOptions(spec));
-  controller.element.setAttribute("viewBox", fittedAvatarViewBox(spec.shape));
-  if (pendingEffect) {
-    const effect = pendingEffect;
-    pendingEffect = null;
-    applyEffect(effect);
-  }
+function onRenderStatus(status: RenderStatus) {
+  renderFailed.value = status === "unavailable" || status === "error";
 }
-
-watch(
-  [useLive, liveHostRef],
-  async ([live]) => {
-    if (!live) {
-      pendingEffect = null;
-      destroyController();
-      return;
-    }
-    await nextTick();
-    if (useLive.value && liveHostRef.value && !controller) {
-      mountController();
-    }
-  },
-  { immediate: true },
-);
-
-watch(
-  [useLive, () => props.interactive],
-  ([live, interactive]) => {
-    if (live && interactive) {
-      if (!unsubscribePointer) {
-        unsubscribePointer = subscribePointerPosition((position) => {
-          followTarget.value = { x: position.x, y: position.y };
-        });
-      }
-      return;
-    }
-    if (unsubscribePointer) {
-      unsubscribePointer();
-      unsubscribePointer = null;
-    }
-    if (!live) followTarget.value = null;
-  },
-  { immediate: true },
-);
-
-watch(
-  () => [
-    aoraSpec.value?.shape,
-    aoraSpec.value?.face,
-    aoraSpec.value?.nose,
-    aoraSpec.value?.variant,
-    effectiveState.value,
-    props.emphasis,
-    props.antics,
-    hoverEmphasis.value,
-    followTarget.value,
-  ],
-  () => {
-    const spec = aoraSpec.value;
-    if (!controller || !spec) return;
-    controller.update(buildCharacterOptions(spec));
-    controller.element.setAttribute("viewBox", fittedAvatarViewBox(spec.shape));
-  },
-);
 
 watch(
   () => props.state,
   (next, prev) => {
     if (!prev || prev === next) return;
-    clearReaction();
-    const effect = avatarFeedbackForState(next);
-    if (!effect) return;
-    if (controller) {
-      applyEffect(effect);
-      return;
-    }
-    if (useLive.value) {
-      queueEffect(effect);
-      return;
-    }
-    if (!aoraSpec.value) return;
-    const kind = staticFeedbackKind(next);
-    if (kind) triggerStaticFeedback(kind);
+    const gesture = avatarFeedbackForState(next);
+    if (gesture) requestGesture(gesture);
   },
 );
 
-onBeforeUnmount(() => {
-  clearLeaveTimer();
-  clearTempLiveTimer();
-  clearFeedbackTimer();
-  clearReaction();
-  if (unsubscribePointer) {
-    unsubscribePointer();
-    unsubscribePointer = null;
-  }
-  destroyController();
+watch(spec, () => {
+  renderFailed.value = false;
 });
 
-function onMouseEnter(e: MouseEvent) {
-  if (!props.interactive || !aoraSpec.value) return;
+onMounted(() => {
+  motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+  onMotionChange();
+  motionQuery.addEventListener("change", onMotionChange);
+});
+
+onBeforeUnmount(() => {
+  clearLeaveTimer();
+  clearTempTimer();
+  motionQuery?.removeEventListener("change", onMotionChange);
+});
+
+function onMouseEnter() {
+  if (!props.interactive || !spec.value || reducedMotion.value) return;
   pointerInside = true;
   clearLeaveTimer();
-  clearTempLiveTimer();
-  hoverEmphasis.value = true;
-  followTarget.value = { x: e.clientX, y: e.clientY };
-  if (controller) {
-    controller.bounce(0.45);
-  } else {
-    queueEffect({ bounce: 0.45 });
-    hoverLive.value = true;
-  }
+  clearTempTimer();
+  const wasLive = live.value;
+  hoverLive.value = true;
+  if (!wasLive && props.antics) requestGesture("wink");
 }
 
 function onMouseLeave() {
   if (!props.interactive) return;
   pointerInside = false;
-  hoverEmphasis.value = false;
-  clearTempLiveTimer();
   if (!props.animated && hoverLive.value) {
     clearLeaveTimer();
     leaveTimer = setTimeout(() => {
@@ -334,37 +183,32 @@ function onMouseLeave() {
 }
 
 function onClick() {
-  if (!props.interactive || !aoraSpec.value) return;
+  if (!props.interactive || !spec.value) return;
   clearLeaveTimer();
-  reactionState.value = nextPokeReaction(reactionState.value);
-  if (reactionTimer !== null) clearTimeout(reactionTimer);
-  reactionTimer = setTimeout(() => {
-    reactionTimer = null;
-    reactionState.value = null;
-  }, POKE_REACTION_MS);
-  triggerTempLiveEffect({ bounce: 0.85, burst: 6 });
+  const gesture = nextPokeGesture(lastPoke);
+  lastPoke = gesture;
+  requestGesture(gesture);
 }
 
 defineExpose({
-  bounce(strength = 0.8) {
-    triggerTempLiveEffect({ bounce: strength });
+  bounce(_strength?: number) {
+    requestGesture("hop");
   },
-  spin(turns = 1) {
-    triggerTempLiveEffect({ spin: turns });
+  spin(_turns?: number) {
+    requestGesture("peek");
   },
-  burst(count?: number) {
-    triggerTempLiveEffect({ burst: count ?? 10 });
+  burst(_count?: number) {
+    requestGesture("laugh");
   },
 });
 </script>
 
 <template>
   <span
-    class="relative inline-flex items-center justify-center flex-none select-none leading-none"
+    class="xc-bloub relative inline-flex items-center justify-center flex-none select-none leading-none"
     :class="[
       resolved.kind === 'image' ? 'rounded-full overflow-hidden' : 'overflow-visible',
-      interactive && aoraSpec ? 'cursor-pointer' : '',
-      feedbackClass ? `xc-avatar-feedback-${feedbackClass}` : '',
+      interactive && spec ? 'cursor-pointer' : '',
     ]"
     :style="containerStyle"
     :title="name"
@@ -378,22 +222,35 @@ defineExpose({
       :style="haloStyle"
       aria-hidden="true"
     />
+    <BloubBot
+      v-if="spec && !renderFailed"
+      ref="botRef"
+      class="relative z-[1] block"
+      :shape="spec.shape"
+      :color="spec.color"
+      :material="materialValue"
+      :expression="spec.expression"
+      :state="playback.state"
+      :level="playback.level"
+      :theme="theme"
+      :size="size"
+      :paused="!live"
+      :follow="live && interactive"
+      :on-render-status="onRenderStatus"
+      aria-hidden="true"
+    />
     <span
-      v-if="useLive"
-      ref="liveHostRef"
-      class="xc-aora-host relative z-[1] w-full h-full flex items-center justify-center"
-      :class="isCompact ? 'scale-[1.08]' : ''"
+      v-else-if="spec"
+      class="relative z-[1] block w-full h-full rounded-full"
+      :style="fallbackStyle"
       aria-hidden="true"
     />
     <img
-      v-else-if="staticSrc"
-      :src="staticSrc"
+      v-else-if="resolved.kind === 'image'"
+      :src="resolved.src"
       :alt="name"
-      class="relative z-[1] w-full h-full block"
-      :class="[
-        resolved.kind === 'image' ? 'object-cover rounded-full' : 'object-contain',
-        resolved.kind === 'aora' && isCompact ? 'scale-[1.08]' : '',
-      ]"
+      draggable="false"
+      class="relative z-[1] w-full h-full block object-cover rounded-full"
     />
     <span v-else :style="{ fontSize: emojiFontSize }" class="relative z-[1] leading-none">{{
       resolved.kind === "text" ? resolved.text : ""
@@ -402,62 +259,9 @@ defineExpose({
 </template>
 
 <style scoped>
-.xc-aora-host :deep(svg) {
+.xc-bloub :deep(canvas) {
   display: block;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-.xc-avatar-feedback-celebrate {
-  animation: xc-avatar-celebrate 560ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.xc-avatar-feedback-notify {
-  animation: xc-avatar-notify 620ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
-}
-
-@keyframes xc-avatar-celebrate {
-  0% {
-    transform: translateY(0) scale(1);
-  }
-  28% {
-    transform: translateY(-5px) scale(1.06);
-  }
-  52% {
-    transform: translateY(0) scale(0.98);
-  }
-  72% {
-    transform: translateY(-2px) scale(1.02);
-  }
-  100% {
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes xc-avatar-notify {
-  0%,
-  100% {
-    transform: rotate(0deg) scale(1);
-  }
-  20% {
-    transform: rotate(-6deg) scale(1.05);
-  }
-  45% {
-    transform: rotate(6deg) scale(1.05);
-  }
-  70% {
-    transform: rotate(-3deg) scale(1.02);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .xc-avatar-feedback-celebrate,
-  .xc-avatar-feedback-notify {
-    animation: none;
-  }
+  width: 100% !important;
+  height: 100% !important;
 }
 </style>

@@ -163,8 +163,8 @@ export default defineConfig({
           if (id.includes("@xterm/")) {
             return "vendor-xterm";
           }
-          if (id.includes("@aora-bot/")) {
-            return "vendor-aora";
+          if (id.includes("@meowsora/bloub")) {
+            return "vendor-bloub";
           }
           if (id.includes("@antdv-next/x") || id.includes("antdv-next")) {
             return "vendor-antdv";

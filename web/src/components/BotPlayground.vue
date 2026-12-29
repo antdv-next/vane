@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
-import type { CharacterState, CharacterVariant, ColorId, CoreCastId, FaceStyle } from "@aora-bot/engine";
+import { captureBloubPoster } from "../bloubPoster";
 import {
-  AORA_CAST,
-  AORA_COLORS,
-  AORA_FACES,
-  AORA_VARIANTS,
-  formatAoraAvatar,
-  parseAoraAvatar,
-  renderAoraAvatarDataUri,
+  BLOUB_COLORS,
+  BLOUB_EXPRESSIONS,
+  BLOUB_MATERIALS,
+  BLOUB_SHAPES,
+  bloubFallbackDataUri,
+  formatBloubAvatar,
+  parseBloubAvatar,
   resolveBotAvatar,
+  signatureColor,
+  type AvatarActivity,
+  type BotAvatarSpec,
 } from "../botAvatar";
 import { isDark } from "../store";
 import type { Bot } from "../types";
@@ -17,9 +20,7 @@ import type { Bot } from "../types";
 const props = defineProps<{ bots: Bot[] }>();
 const emit = defineEmits<{ select: [botId: string] }>();
 
-type SpriteKind = "aora" | "image" | "text";
-
-type ParsedAoraSpec = NonNullable<ReturnType<typeof parseAoraAvatar>>;
+type SpriteKind = "bloub" | "image" | "text";
 
 interface Body {
   x: number;
@@ -40,9 +41,10 @@ interface Body {
   ready: boolean;
   label: string;
   botId?: string;
-  aoraSpec?: ParsedAoraSpec;
-  aoraState?: CharacterState;
-  aoraSizePx?: number;
+  bloubSpec?: BotAvatarSpec;
+  posterState?: AvatarActivity;
+  posterSize?: number;
+  spriteToken: number;
   dragged: boolean;
 }
 
@@ -115,16 +117,34 @@ function refreshPalette(): void {
 }
 
 function sampleAvatarValue(index: number): string {
-  const character = AORA_CAST[(index * 17 + 3) % AORA_CAST.length];
-  const color = AORA_COLORS[(index * 7 + 3) % AORA_COLORS.length];
-  const face = AORA_FACES[(index * 5 + 1) % AORA_FACES.length];
-  const variant = AORA_VARIANTS[(index * 3 + 1) % AORA_VARIANTS.length];
-  return formatAoraAvatar({
-    character: character?.id as CoreCastId | undefined,
-    color: index % 2 === 0 ? (color?.id as ColorId | undefined) : undefined,
-    face: index % 3 === 1 ? (face?.id as FaceStyle | undefined) : undefined,
-    variant: index % 4 === 2 ? (variant?.id as CharacterVariant | undefined) : undefined,
+  const shape = BLOUB_SHAPES[(index * 3 + 1) % BLOUB_SHAPES.length]!;
+  const color = BLOUB_COLORS[(index * 5 + 2) % BLOUB_COLORS.length]!;
+  const material = BLOUB_MATERIALS[index % BLOUB_MATERIALS.length]!;
+  const expression = BLOUB_EXPRESSIONS[(index * 2) % BLOUB_EXPRESSIONS.length]!;
+  return formatBloubAvatar({
+    shape: shape.id,
+    color: index % 2 === 0 ? color.id : signatureColor(shape.id),
+    material: material.id,
+    expression: expression.id,
   });
+}
+
+function upgradeBloubSprite(body: Body) {
+  const spec = body.bloubSpec;
+  if (!spec || body.kind !== "bloub") return;
+  const token = ++spriteSerial;
+  body.spriteToken = token;
+  const theme = isDark.value ? "dark" : "light";
+  void captureBloubPoster(spec, {
+    theme,
+    state: body.posterState ?? "idle",
+    size: body.posterSize ?? 128,
+  })
+    .then((url) => {
+      if (destroyed || body.spriteToken !== token || !bodies.includes(body) || url === body.src) return;
+      swapBodyImage(body, url);
+    })
+    .catch(() => {});
 }
 
 function attachImage(body: Body): void {
@@ -187,8 +207,10 @@ function swapBodyImage(body: Body, nextSrc: string): void {
   img.src = nextSrc;
 }
 
+let spriteSerial = 0;
+
 function makeBody(
-  init: Omit<Body, "x" | "y" | "vx" | "vy" | "mass" | "invMass" | "angle" | "spin" | "img" | "pendingImg" | "ready" | "dragged">,
+  init: Omit<Body, "x" | "y" | "vx" | "vy" | "mass" | "invMass" | "angle" | "spin" | "img" | "pendingImg" | "ready" | "dragged" | "spriteToken">,
 ): Body {
   return {
     ...init,
@@ -203,6 +225,7 @@ function makeBody(
     img: null,
     pendingImg: null,
     ready: false,
+    spriteToken: 0,
     dragged: false,
   };
 }
@@ -213,26 +236,24 @@ function buildBodies(): Body[] {
   const sampleCount = Math.max(0, count - actual.length);
   const out: Body[] = [];
   const sizes = [40, 33, 46, 36, 30, 43, 38, 32, 48, 35, 29, 41];
-  const textStates: CharacterState[] = ["happy", "idle"];
+  const theme = isDark.value ? "dark" : "light";
 
   for (let i = 0; i < sampleCount; i++) {
-    const spec = parseAoraAvatar(sampleAvatarValue(i));
+    const spec = parseBloubAvatar(sampleAvatarValue(i));
     if (!spec) continue;
-    const state = textStates[i % 5 === 0 ? 1 : 0]!;
     const scale = width < 360 ? 0.88 : 1;
     const size = Math.round(sizes[i % sizes.length]! * scale);
-    const kind: SpriteKind = "aora";
     out.push(
       makeBody({
         r: size * 0.43,
         size,
-        kind,
-        src: renderAoraAvatarDataUri(spec, { state, dark: isDark.value, sizePx: 128 }),
+        kind: "bloub",
+        src: bloubFallbackDataUri(spec, theme),
         text: "",
         label: "Bot",
-        aoraSpec: spec,
-        aoraState: state,
-        aoraSizePx: 128,
+        bloubSpec: spec,
+        posterState: "idle",
+        posterSize: 128,
       }),
     );
   }
@@ -242,24 +263,19 @@ function buildBodies(): Body[] {
     const resolved = resolveBotAvatar(bot.avatar, bot.name || "Bot");
     const size = 45 - (i % 3) * 3;
     const kind: SpriteKind = resolved.kind;
-    const src =
-      resolved.kind === "aora"
-        ? renderAoraAvatarDataUri(resolved.spec, { state: "happy", dark: isDark.value, sizePx: 160 })
-        : resolved.kind === "image"
-          ? resolved.src
-          : "";
+    const spec = resolved.kind === "bloub" ? resolved.spec : undefined;
     out.push(
       makeBody({
         r: size * (kind === "image" ? 0.45 : 0.43),
         size,
         kind,
-        src,
+        src: spec ? bloubFallbackDataUri(spec, theme) : resolved.kind === "image" ? resolved.src : "",
         text: resolved.kind === "text" ? resolved.text : "",
         label: bot.name || "Bot",
         botId: bot.id,
-        aoraSpec: resolved.kind === "aora" ? resolved.spec : undefined,
-        aoraState: resolved.kind === "aora" ? "happy" : undefined,
-        aoraSizePx: resolved.kind === "aora" ? 160 : undefined,
+        bloubSpec: spec,
+        posterState: spec ? "happy" : undefined,
+        posterSize: spec ? 160 : undefined,
       }),
     );
   }
@@ -292,6 +308,7 @@ function resetField(): void {
     body.angle = (rng() - 0.5) * 0.5;
     body.spin = (rng() - 0.5) * 1.2;
     attachImage(body);
+    upgradeBloubSprite(body);
   });
   restFrames = 0;
   accumulator = 0;
@@ -713,19 +730,7 @@ function resize(): void {
 function refreshThemeSprites(): void {
   if (!ctx || width <= 0 || !bodies.length) return;
   refreshPalette();
-  const dark = isDark.value;
-  for (const body of bodies) {
-    if (body.kind === "aora" && body.aoraSpec) {
-      const nextSrc = renderAoraAvatarDataUri(body.aoraSpec, {
-        state: body.aoraState ?? "happy",
-        dark,
-        sizePx: body.aoraSizePx ?? 128,
-      });
-      if (nextSrc !== body.src) {
-        swapBodyImage(body, nextSrc);
-      }
-    }
-  }
+  for (const body of bodies) upgradeBloubSprite(body);
   draw();
 }
 
@@ -749,27 +754,31 @@ function onBotsChanged(): void {
   }
 
   // Only metadata (name/avatar) changed — update sprites in place without re-dropping the pile.
-  const dark = isDark.value;
+  const theme = isDark.value ? "dark" : "light";
   for (const bot of actual) {
     const body = existingBotBodies.get(bot.id)!;
     const resolved = resolveBotAvatar(bot.avatar, bot.name || "Bot");
     const nextKind: SpriteKind = resolved.kind;
-    const nextSrc =
-      resolved.kind === "aora"
-        ? renderAoraAvatarDataUri(resolved.spec, { state: "happy", dark, sizePx: 160 })
-        : resolved.kind === "image"
-          ? resolved.src
-          : "";
+    const spec = resolved.kind === "bloub" ? resolved.spec : undefined;
+    const nextSrc = spec ? bloubFallbackDataUri(spec, theme) : resolved.kind === "image" ? resolved.src : "";
     const nextText = resolved.kind === "text" ? resolved.text : "";
+    const specChanged =
+      spec?.shape !== body.bloubSpec?.shape ||
+      spec?.color !== body.bloubSpec?.color ||
+      spec?.material !== body.bloubSpec?.material ||
+      spec?.expression !== body.bloubSpec?.expression;
     body.label = bot.name || "Bot";
     body.r = body.size * (nextKind === "image" ? 0.45 : 0.43);
     body.kind = nextKind;
     body.text = nextText;
-    body.aoraSpec = resolved.kind === "aora" ? resolved.spec : undefined;
-    body.aoraState = resolved.kind === "aora" ? "happy" : undefined;
-    body.aoraSizePx = resolved.kind === "aora" ? 160 : undefined;
+    body.bloubSpec = spec;
+    body.posterState = spec ? "happy" : undefined;
+    body.posterSize = spec ? 160 : undefined;
     if (nextKind === "text") {
       swapBodyImage(body, "");
+    } else if (spec) {
+      if (specChanged || !body.img) swapBodyImage(body, nextSrc);
+      upgradeBloubSprite(body);
     } else if (nextSrc !== body.src) {
       swapBodyImage(body, nextSrc);
     }

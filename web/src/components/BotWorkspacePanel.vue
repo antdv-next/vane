@@ -391,10 +391,10 @@ function rollActiveAvatar() {
   const b = activeBot.value;
   if (!b) return;
   const resolved = resolveBotAvatar(b.avatar, b.name || "Bot");
-  const currentChar = resolved.kind === "aora" ? resolved.spec.character : undefined;
+  const currentShape = resolved.kind === "bloub" ? resolved.spec.shape : undefined;
   previewAvatarRef.value?.bounce(0.85);
   previewAvatarRef.value?.burst(8);
-  void patchActiveBot({ avatar: randomBotAvatar(currentChar) });
+  void patchActiveBot({ avatar: randomBotAvatar(currentShape) });
 }
 
 function triggerAvatarUpload() {

@@ -15,7 +15,7 @@ import {
 import { App, Button, Input, Modal, Popover, Select, Tooltip, message } from "antdv-next";
 import { computed, ref, watch } from "vue";
 import { api, inApp } from "../api";
-import { getBotPreset, makeBotAvatar, randomBotAvatar, resolveBotAvatar } from "../botAvatar";
+import { describeBotAvatar, makeBotAvatar, randomBotAvatar, resolveBotAvatar } from "../botAvatar";
 import {
   creditOf,
   effortTierOf,
@@ -167,20 +167,19 @@ const draftAvatarSummary = computed(() => {
   const resolved = resolveBotAvatar(draft.value.avatar, draft.value.name || "Bot");
   if (resolved.kind === "image") return "自定义图片";
   if (resolved.kind === "text") return `表情 ${resolved.text}`;
-  const preset = getBotPreset(resolved.spec);
-  return preset ? `${preset.name.zh} · ${preset.desc.zh}` : "Aora Bot 角色";
+  return describeBotAvatar(resolved.spec);
 });
 
 
 function rollAvatar() {
   if (!draft.value) return;
   const resolved = resolveBotAvatar(draft.value.avatar, draft.value.name || "Bot");
-  const currentChar = resolved.kind === "aora" ? resolved.spec.character : undefined;
-  draft.value.avatar = randomBotAvatar(currentChar);
+  const currentShape = resolved.kind === "bloub" ? resolved.spec.shape : undefined;
+  draft.value.avatar = randomBotAvatar(currentShape);
   previewAvatarRef.value?.bounce(0.85);
 }
 
-function onSelectAoraAvatar(nextAvatar: string) {
+function onSelectAvatar(nextAvatar: string) {
   if (!draft.value) return;
   draft.value.avatar = nextAvatar;
   previewAvatarRef.value?.bounce(0.75);
@@ -762,14 +761,14 @@ async function revealBotDir() {
                     <BotAvatarPicker
                       :avatar="draft.avatar"
                       :name="draft.name || 'Bot'"
-                      @select="onSelectAoraAvatar"
+                      @select="onSelectAvatar"
                       @upload="
                         avatarPickerOpen = false;
                         avatarInputRef?.click();
                       "
                     />
                   </template>
-                  <Tooltip title="点击定制角色外观（71 角色 / 配色 / 脸型 / 画风）" :mouse-enter-delay="0.35">
+                  <Tooltip title="点击定制头像（形状 / 配色 / 表情 / 材质）" :mouse-enter-delay="0.35">
                     <button
                       type="button"
                       class="relative w-[64px] h-[64px] border-0 bg-transparent inline-flex items-center justify-center cursor-pointer overflow-visible transition-transform duration-150 p-0 hover:scale-[1.03]"

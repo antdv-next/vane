@@ -444,8 +444,8 @@ function botAgentName(agentId: string): string {
 
 function rollLeaderAvatar() {
   const resolved = resolveBotAvatar(leaderAvatar.value, leaderName.value || "超管");
-  const currentChar = resolved.kind === "aora" ? resolved.spec.character : undefined;
-  leaderAvatar.value = randomBotAvatar(currentChar);
+  const currentShape = resolved.kind === "bloub" ? resolved.spec.shape : undefined;
+  leaderAvatar.value = randomBotAvatar(currentShape);
   previewAvatarRef.value?.bounce(0.85);
 }
 
