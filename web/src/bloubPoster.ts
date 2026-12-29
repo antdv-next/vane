@@ -20,7 +20,7 @@ function pump(): void {
 
 function enqueue<T>(job: () => Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    pendingJobs.push(() => job().then((value) => resolve(value), (error: unknown) => reject(error)));
+    pendingJobs.push(() => Promise.resolve().then(job).then((value) => resolve(value), (error: unknown) => reject(error)));
     pump();
   });
 }

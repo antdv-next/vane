@@ -97,7 +97,15 @@ let resizeObserver: ResizeObserver | null = null;
 let paletteText = "";
 let dropStarted = false;
 let dropGeneration = 0;
+let budgetTimer = 0;
 const imageCache = new Map<string, Promise<HTMLImageElement | null>>();
+
+function clearBudgetTimer(): void {
+  if (budgetTimer) {
+    clearTimeout(budgetTimer);
+    budgetTimer = 0;
+  }
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -176,6 +184,20 @@ function upgradeBloubSprite(body: Body): Promise<void> {
   const token = ++spriteSerial;
   body.spriteToken = token;
   const theme = isDark.value ? "dark" : "light";
+  const applyFallback = async () => {
+    const fallbackSrc = bloubFallbackDataUri(spec, theme);
+    if (body.img && body.src === fallbackSrc) return;
+    const img = await loadImage(fallbackSrc);
+    if (destroyed || body.spriteToken !== token || !bodies.includes(body)) return;
+    if (img) {
+      body.src = fallbackSrc;
+      body.img = img;
+      body.ready = true;
+    } else {
+      markBodyTextFallback(body);
+    }
+    if (dropStarted) redraw();
+  };
   return captureBloubPoster(spec, {
     theme,
     state: body.posterState ?? "idle",
@@ -184,13 +206,20 @@ function upgradeBloubSprite(body: Body): Promise<void> {
     .then(async (url) => {
       if (destroyed || body.spriteToken !== token || !bodies.includes(body)) return;
       const img = await loadImage(url);
-      if (destroyed || body.spriteToken !== token || !bodies.includes(body) || !img) return;
+      if (destroyed || body.spriteToken !== token || !bodies.includes(body)) return;
+      if (!img) {
+        await applyFallback();
+        return;
+      }
       body.src = url;
       body.img = img;
       body.ready = true;
-      redraw();
+      if (dropStarted) redraw();
     })
-    .catch(() => {});
+    .catch(async () => {
+      if (destroyed || body.spriteToken !== token || !bodies.includes(body)) return;
+      await applyFallback();
+    });
 }
 
 function attachImage(body: Body): Promise<void> {
@@ -316,6 +345,7 @@ function fieldFloor(): number {
 
 function resetField(): void {
   const generation = ++dropGeneration;
+  clearBudgetTimer();
   dropStarted = false;
   drag = null;
   if (raf) cancelAnimationFrame(raf);
@@ -349,15 +379,26 @@ function resetField(): void {
     pending.add(body);
     return Promise.all([attachImage(body), upgradeBloubSprite(body)]).then(() => {
       pending.delete(body);
+      if (destroyed || generation !== dropGeneration) return;
       if (body.waiting) {
         body.waiting = false;
-        draw();
-        wake();
+        if (prefersReducedMotion()) {
+          settleReducedMotion();
+        } else {
+          draw();
+          wake();
+        }
       }
     });
   });
-  const budget = new Promise<void>((resolve) => setTimeout(resolve, INITIAL_POSTER_BUDGET_MS));
+  const budget = new Promise<void>((resolve) => {
+    budgetTimer = window.setTimeout(() => {
+      budgetTimer = 0;
+      resolve();
+    }, INITIAL_POSTER_BUDGET_MS);
+  });
   void Promise.race([Promise.all(spriteJobs), budget]).then(() => {
+    clearBudgetTimer();
     if (destroyed || generation !== dropGeneration) return;
     for (const body of bodies) {
       body.ready = true;
@@ -367,18 +408,23 @@ function resetField(): void {
   });
 }
 
+function settleReducedMotion(): void {
+  for (let i = 0; i < 600; i++) simulate(FIXED_DT);
+  for (const body of bodies) {
+    if (body.waiting) continue;
+    body.vx = 0;
+    body.vy = 0;
+    body.spin = 0;
+  }
+  draw();
+}
+
 function startDrop(): void {
   dropStarted = true;
   restFrames = 0;
   accumulator = 0;
   if (prefersReducedMotion()) {
-    for (let i = 0; i < 600; i++) simulate(FIXED_DT);
-    for (const body of bodies) {
-      body.vx = 0;
-      body.vy = 0;
-      body.spin = 0;
-    }
-    draw();
+    settleReducedMotion();
   } else if (bodies.length) {
     wake();
   } else {
@@ -452,7 +498,7 @@ function resolvePair(a: Body, b: Body): void {
 function settleBounds(dt: number): void {
   const floor = fieldFloor();
   for (const body of bodies) {
-    if (body.dragged) continue;
+    if (body.waiting || body.dragged) continue;
     if (body.x - body.r < 0) {
       body.x = body.r;
       if (body.vx < 0) body.vx = Math.abs(body.vx) > 55 ? -body.vx * WALL_RESTITUTION : 0;
@@ -864,6 +910,7 @@ watch(
 
 onBeforeUnmount(() => {
   destroyed = true;
+  clearBudgetTimer();
   if (raf) cancelAnimationFrame(raf);
   raf = 0;
   resizeObserver?.disconnect();
