@@ -437,7 +437,8 @@ describe("sidebar polish", () => {
     store.lives[m.id] = { status: "connecting" } as any;
     const connecting = statusOf(m);
     expect(connecting?.key).toBe("connecting");
-    expect(iconOf(connecting)).toBe("lucide:loader-2");
+    expect(iconOf(connecting)).toBe("lucide:loader");
+    expect(connecting?.children?.[0]?.props?.class).toBe("animate-spin");
 
     store.lives[m.id] = { status: "running" } as any;
     const runIdle = statusOf(m);
@@ -470,6 +471,9 @@ describe("sidebar polish", () => {
     const done = statusOf(m);
     expect(done).toBeUndefined();
     expect(rowChildren(m).some((c: any) => typeof c?.props?.class === "string" && c.props.class.includes("conv-time"))).toBe(true);
+
+    delete store.lives[m.id];
+    expect(statusOf({ ...m, status: "connecting" })).toBeUndefined();
 
     const keys = [need, connecting, run, err, unseen].map((n) => n?.key);
     expect(keys).toEqual(["need", "connecting", "run", "err", "unseen"]);
