@@ -1,0 +1,62 @@
+diff --git a/dist/message-scroller/hooks/useMessageScrollerRail.js b/dist/message-scroller/hooks/useMessageScrollerRail.js
+index d9ca9fda392864fbccd0e73d17d00a45ecf52be9..46091dbd2160199d1115f712ec2bdf9bbe458a1a 100644
+--- a/dist/message-scroller/hooks/useMessageScrollerRail.js
++++ b/dist/message-scroller/hooks/useMessageScrollerRail.js
+@@ -62,7 +62,8 @@ function useMessageScrollerRail(options) {
+ 			return;
+ 		}
+ 		viewportHeight.value = viewportElement.clientHeight;
+-		overflowing.value = entries.value.length > 1 && viewportElement.scrollHeight > viewportElement.clientHeight + 1;
++		const overflowBy = viewportElement.scrollHeight - viewportElement.clientHeight;
++		overflowing.value = entries.value.length > 1 && (overflowing.value ? overflowBy > 1 : overflowBy > 4);
+ 	}
+ 	/**
+ 	* 当前项判定：贴近首尾时直接取首尾，否则取视口中心最近的消息。
+diff --git a/dist/message-scroller/index.js b/dist/message-scroller/index.js
+index 695eba74434ea29399f4d10ce9bc19b111f5efa4..ade3d901261699f01feb29bdab7b1ac3bb87f308 100644
+--- a/dist/message-scroller/index.js
++++ b/dist/message-scroller/index.js
+@@ -173,7 +173,7 @@ var MessageScroller = /* @__PURE__ */ defineComponent((props, { attrs, emit, exp
+ 			"aria-relevant": "additions text",
+ 			"aria-busy": props.busy ? "true" : void 0
+ 		}, [slots.default?.()])]),
+-		railEnabled.value && rail.visible.value && createVNode("nav", {
++		createVNode(Transition, { "name": `${prefixCls.value}-rail-motion` }, { "default": () => [railEnabled.value && rail.visible.value ? createVNode("nav", {
+ 			"ref": railRef,
+ 			"class": clsx(`${prefixCls.value}-rail`, mergedClassNames.value.rail),
+ 			"style": mergedStyles.value.rail,
+@@ -215,7 +215,7 @@ var MessageScroller = /* @__PURE__ */ defineComponent((props, { attrs, emit, exp
+ 				"style": mergedStyles.value.railTick,
+ 				"aria-hidden": "true"
+ 			}, null)]);
+-		})]),
++		})]) : null] }),
+ 		railEnabled.value && rail.visible.value && createVNode("div", {
+ 			"class": `${prefixCls.value}-preview-layer`,
+ 			"aria-hidden": "true"
+diff --git a/dist/message-scroller/style/index.js b/dist/message-scroller/style/index.js
+index d724a52f030b6e8e1e858f5b88774faf7b1bc048..2e2a47133ebc5f436388e77041fc570beaa2b52a 100644
+--- a/dist/message-scroller/style/index.js
++++ b/dist/message-scroller/style/index.js
+@@ -10,6 +10,7 @@ var genMessageScrollerStyle = (token) => {
+ 	const railScaleVar = resolveRailScaleVar(componentCls.replace(/^\./, ""));
+ 	const backToBottomCls = `${componentCls}-back-to-bottom`;
+ 	const backToBottomMotionCls = `${componentCls}-back-to-bottom-motion`;
++	const railMotionCls = `${componentCls}-rail-motion`;
+ 	const motion = `${token.motionDuration} ${token.motionEase}`;
+ 	/**
+ 	* 颜色变量模式（cssVar）下 token 已经是 `var(--ant-*)`，长度必须交给 `unit` 处理，
+@@ -198,9 +199,12 @@ var genMessageScrollerStyle = (token) => {
+ 			transform: "translateX(-50%)"
+ 		},
+ 		[`${backToBottomMotionCls}-enter-active, ${backToBottomMotionCls}-leave-active`]: { transition: `opacity ${motion}, transform ${motion}` },
++		[`${railMotionCls}-enter-from, ${railMotionCls}-leave-to`]: { opacity: 0 },
++		[`${railMotionCls}-enter-to, ${railMotionCls}-leave-from`]: { opacity: 1 },
++		[`${railMotionCls}-enter-active, ${railMotionCls}-leave-active`]: { transition: `opacity ${motion}` },
+ 		"@media (prefers-reduced-motion: reduce)": {
+ 			[`${railCls}-item, ${railTickCls}, ${componentCls}-preview-track, ${backToBottomCls}-button`]: { transition: "none" },
+-			[`${backToBottomMotionCls}-enter-active, ${backToBottomMotionCls}-leave-active`]: { transition: "none" }
++			[`${backToBottomMotionCls}-enter-active, ${backToBottomMotionCls}-leave-active, ${railMotionCls}-enter-active, ${railMotionCls}-leave-active`]: { transition: "none" }
+ 		}
+ 	} };
+ };

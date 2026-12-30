@@ -1,2 +1,3 @@
 patchedDependencies:
+  '@antdv-next/x-pro@0.0.3': patches/@antdv-next__x-pro@0.0.3.patch
   '@cc-heart/acp-hub-core@0.0.1': patches/@cc-heart__acp-hub-core@0.0.1.patch
