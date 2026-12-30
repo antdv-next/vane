@@ -1088,11 +1088,13 @@ const lastCapturedLabel = computed(() => {
               <Tooltip v-if="card.busyCount > 0" title="停止整个会话" :mouse-enter-delay="0.35">
                 <button
                   type="button"
-                  class="w-[22px] h-[22px] inline-grid place-items-center border-0 p-0 rounded-[6px] bg-transparent text-ink-3 cursor-pointer hover:bg-err-soft hover:text-err"
+                  class="w-[22px] h-[22px] inline-flex items-center justify-center flex-none border-0 p-0 rounded-[6px] bg-transparent text-ink-3 cursor-pointer hover:bg-err-soft hover:text-err"
                   :disabled="Boolean(busyKeys[`stop:spall:${card.sessionId}`])"
                   @click="stopSpaceAll(card.space.id, card.sessionId)"
                 >
-                  <Icon icon="lucide:square" :width="11" :height="11" />
+                  <svg viewBox="0 0 24 24" width="14" height="14" class="block flex-none" fill="currentColor" aria-hidden="true">
+                    <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20ZM9.5 8.2h5A1.3 1.3 0 0 1 15.8 9.5v5a1.3 1.3 0 0 1-1.3 1.3h-5A1.3 1.3 0 0 1 8.2 14.5v-5A1.3 1.3 0 0 1 9.5 8.2Z" />
+                  </svg>
                 </button>
               </Tooltip>
             </div>
@@ -1136,10 +1138,12 @@ const lastCapturedLabel = computed(() => {
                 >
                   <button
                     type="button"
-                    class="w-[20px] h-[20px] inline-grid place-items-center border-0 p-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer hover:bg-err-soft hover:text-err"
+                    class="w-[20px] h-[20px] inline-flex items-center justify-center flex-none border-0 p-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer hover:bg-err-soft hover:text-err"
                     @click="stopSpaceWorker(card.space.id, card.sessionId, spaceActorId(w.member))"
                   >
-                    <Icon icon="lucide:square" :width="10" :height="10" />
+                    <svg viewBox="0 0 24 24" width="13" height="13" class="block flex-none" fill="currentColor" aria-hidden="true">
+                      <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20ZM9.5 8.2h5A1.3 1.3 0 0 1 15.8 9.5v5a1.3 1.3 0 0 1-1.3 1.3h-5A1.3 1.3 0 0 1 8.2 14.5v-5A1.3 1.3 0 0 1 9.5 8.2Z" />
+                    </svg>
                   </button>
                 </Tooltip>
               </div>
@@ -1204,11 +1208,13 @@ const lastCapturedLabel = computed(() => {
               >
                 <button
                   type="button"
-                  class="w-[20px] h-[20px] inline-grid place-items-center border-0 p-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer hover:bg-err-soft hover:text-err"
+                  class="w-[20px] h-[20px] inline-flex items-center justify-center flex-none border-0 p-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer hover:bg-err-soft hover:text-err"
                   :disabled="Boolean(busyKeys[`stop:chat:${row.meta.id}`])"
                   @click="stopChat(row.meta.id)"
                 >
-                  <Icon icon="lucide:square" :width="10" :height="10" />
+                  <svg viewBox="0 0 24 24" width="13" height="13" class="block flex-none" fill="currentColor" aria-hidden="true">
+                    <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20ZM9.5 8.2h5A1.3 1.3 0 0 1 15.8 9.5v5a1.3 1.3 0 0 1-1.3 1.3h-5A1.3 1.3 0 0 1 8.2 14.5v-5A1.3 1.3 0 0 1 9.5 8.2Z" />
+                  </svg>
                 </button>
               </Tooltip>
             </div>
