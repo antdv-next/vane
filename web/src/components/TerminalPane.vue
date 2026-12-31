@@ -423,10 +423,19 @@ function selectTab(id: string) {
   });
 }
 
+let themeDirty = false;
+
 watch(
   () => props.visible,
   async (vis) => {
     if (!vis) return;
+    if (themeDirty) {
+      themeDirty = false;
+      const th = termTheme(isDark.value, themeBackground.value === "solid");
+      for (const { term } of instances.values()) {
+        term.options.theme = th;
+      }
+    }
     if (tabs.value.length === 0) {
       await createTerminal();
       return;
@@ -443,6 +452,11 @@ watch(
 );
 
 watch([isDark, themeBackground], ([dark, bg]) => {
+  if (!props.visible) {
+    themeDirty = true;
+    return;
+  }
+  themeDirty = false;
   const th = termTheme(dark, bg === "solid");
   for (const { term } of instances.values()) {
     term.options.theme = th;

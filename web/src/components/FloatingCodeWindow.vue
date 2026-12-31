@@ -64,6 +64,14 @@ const emit = defineEmits<{
   toggleExplorer: [];
 }>();
 
+const editorVisible = computed(
+  () => props.standalone || (workspaceEditor.open && (!props.docked || props.active)),
+);
+const editorDark = ref(isDark.value);
+watch([isDark, editorVisible], ([dark, visible]) => {
+  if (visible) editorDark.value = dark;
+});
+
 const isFloating = computed(() => !props.standalone && !props.docked);
 
 const BOUNDS_KEY = "x-chat.floatingEditorBounds";
@@ -1005,7 +1013,7 @@ onBeforeUnmount(() => {
             :key="`ed-${activeTab.path}`"
             :model-value="activeTab.draft"
             :filename="activeTab.path"
-            :dark="isDark"
+            :dark="editorDark"
             :jump-target="activeTab.jumpTarget"
             @update:model-value="(v) => updateEditorTabDraft(activeTab!.path, v)"
             @save="handleSaveActive"

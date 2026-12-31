@@ -43,13 +43,13 @@ import {
   renameSpaceSession,
   reorderProjectDirs,
   refreshHost,
-  saveSettings,
   select,
   selectSpace,
   selectSpaceSession,
   setArchived,
   setNavMode,
   setProjectSort,
+  setTheme,
   setUserAvatar,
   sortedMetas,
   sortedSpaces,
@@ -1783,7 +1783,7 @@ async function confirmBatchDelete() {
 }
 
 function toggleTheme() {
-  void saveSettings({ theme: isDark.value ? "light" : "dark" });
+  void setTheme(isDark.value ? "light" : "dark").catch(() => {});
 }
 
 async function onAvatarPick(e: Event) {

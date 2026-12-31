@@ -786,18 +786,61 @@ watch(
   { immediate: true },
 );
 
+let themeSwitchFrameA = 0;
+let themeSwitchFrameB = 0;
+let themeSwitchTimer: ReturnType<typeof setTimeout> | undefined;
+
+function suppressTransitionsForFrame() {
+  const cl = document.documentElement?.classList;
+  if (!cl) return;
+  cl.add("xc-theme-switching");
+  if (themeSwitchFrameA && typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(themeSwitchFrameA);
+    themeSwitchFrameA = 0;
+  }
+  if (themeSwitchFrameB && typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(themeSwitchFrameB);
+    themeSwitchFrameB = 0;
+  }
+  if (themeSwitchTimer !== undefined) {
+    clearTimeout(themeSwitchTimer);
+    themeSwitchTimer = undefined;
+  }
+  const finish = () => {
+    cl.remove("xc-theme-switching");
+    themeSwitchFrameA = 0;
+    themeSwitchFrameB = 0;
+    themeSwitchTimer = undefined;
+  };
+  if (typeof requestAnimationFrame === "function") {
+    // Hold through two animation frames so both the synchronous CSS-var flip and
+    // post-flush antdv-next style updates paint without triggering hundreds of transitions.
+    themeSwitchFrameA = requestAnimationFrame(() => {
+      themeSwitchFrameA = 0;
+      themeSwitchFrameB = requestAnimationFrame(finish);
+    });
+    themeSwitchTimer = setTimeout(finish, 180);
+  } else {
+    finish();
+  }
+}
+
 watch(
   isDark,
-  (dark) => {
-    document.documentElement.dataset.theme = dark ? "dark" : "light";
-    document.documentElement.style.colorScheme = dark ? "dark" : "light";
+  (dark, prev) => {
+    if (prev !== undefined) suppressTransitionsForFrame();
+    const root = document.documentElement;
+    root.dataset.theme = dark ? "dark" : "light";
+    root.style.colorScheme = dark ? "dark" : "light";
+    root.style.removeProperty?.("background");
   },
   { immediate: true },
 );
 
 watch(
   themeBackground,
-  (bg) => {
+  (bg, prev) => {
+    if (prev !== undefined) suppressTransitionsForFrame();
     document.documentElement.dataset.bg = bg;
   },
   { immediate: true },
@@ -3300,14 +3343,45 @@ export async function archiveSpace(id: string, archived: boolean) {
   store.spaces[id] = await api.archiveSpace(id, archived);
 }
 
+let settingsSaveSeq = 0;
+
+/** Optimistically switch theme immediately and persist in the background. */
+export async function setTheme(theme: Settings["theme"]) {
+  if (!store.settings) return;
+  const prevTheme = store.settings.theme;
+  store.settings = { ...store.settings, theme };
+  try {
+    localStorage.setItem("x-chat.theme", JSON.stringify(theme));
+  } catch {
+    /* ignore quota errors */
+  }
+  const seqAtStart = settingsSaveSeq + 1;
+  try {
+    await saveSettings({ theme });
+  } catch (err) {
+    if (store.settings && settingsSaveSeq === seqAtStart) {
+      store.settings = { ...store.settings, theme: prevTheme };
+    }
+    throw err;
+  }
+}
+
 export async function saveSettings(patch: Partial<Settings>) {
   if (!store.settings) return;
   const generation = hostGeneration;
+  const seq = ++settingsSaveSeq;
   const prevAgents = store.settings.agents ?? {};
-  const settings = await api.saveSettings({ ...store.settings, ...patch });
+  const prevCustomAgents = store.settings.customAgents ?? [];
+  const nextDraft = { ...store.settings, ...patch };
+  const agentsChanged =
+    JSON.stringify(prevAgents) !== JSON.stringify(nextDraft.agents ?? {}) ||
+    JSON.stringify(prevCustomAgents) !== JSON.stringify(nextDraft.customAgents ?? []);
+  const settings = await api.saveSettings(nextDraft);
   if (generation !== hostGeneration) throw new Error("主机已切换，请在当前主机重新保存设置");
+  if (seq !== settingsSaveSeq) return;
   settingsVersion++;
   store.settings = settings;
+  if (!agentsChanged) return;
   await refreshAgents();
   if (generation !== hostGeneration) return;
   const nextAgents = store.settings.agents ?? {};

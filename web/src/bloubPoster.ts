@@ -4,8 +4,9 @@ import { playbackForActivity, type AvatarActivity, type BotAvatarSpec } from "./
 
 const cache = new Map<string, Promise<string>>();
 const resolvedCache = new Map<string, string>();
-const MAX_CONCURRENT_POSTERS = 6;
+const MAX_CONCURRENT_POSTERS = 2;
 let activePosters = 0;
+let pumpScheduled = false;
 const pendingJobs: Array<() => Promise<void>> = [];
 
 export function posterBucketSize(displaySize: number): number {
@@ -29,13 +30,27 @@ export function peekBloubPoster(
   return resolvedCache.get(posterKey(spec, options));
 }
 
+function schedulePump(): void {
+  if (pumpScheduled || !pendingJobs.length || activePosters >= MAX_CONCURRENT_POSTERS) return;
+  pumpScheduled = true;
+  const run = () => {
+    pumpScheduled = false;
+    pump();
+  };
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(run);
+  } else {
+    setTimeout(run, 0);
+  }
+}
+
 function pump(): void {
   while (activePosters < MAX_CONCURRENT_POSTERS && pendingJobs.length) {
     const job = pendingJobs.shift()!;
     activePosters++;
     job().finally(() => {
       activePosters--;
-      pump();
+      schedulePump();
     });
   }
 }
@@ -43,7 +58,7 @@ function pump(): void {
 function enqueue<T>(job: () => Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     pendingJobs.push(() => Promise.resolve().then(job).then((value) => resolve(value), (error: unknown) => reject(error)));
-    pump();
+    schedulePump();
   });
 }
 

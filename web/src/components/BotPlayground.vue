@@ -17,7 +17,7 @@ import {
 import { isDark } from "../store";
 import type { Bot } from "../types";
 
-const props = defineProps<{ bots: Bot[] }>();
+const props = withDefaults(defineProps<{ bots: Bot[]; active?: boolean }>(), { active: true });
 const emit = defineEmits<{ select: [botId: string] }>();
 
 type SpriteKind = "bloub" | "image" | "text";
@@ -98,6 +98,7 @@ let paletteText = "";
 let dropStarted = false;
 let dropGeneration = 0;
 let budgetTimer = 0;
+let themeDirty = false;
 const imageCache = new Map<string, Promise<HTMLImageElement | null>>();
 
 function clearBudgetTimer(): void {
@@ -899,8 +900,31 @@ onMounted(() => {
 });
 
 // Watch scalar signatures separately so unrelated settings changes (sending key,
-// notifications, etc.) never reset the playground, and theme switches swap sprites in place.
-watch(isDark, refreshThemeSprites, { flush: "post" });
+// notifications, etc.) never reset the playground, and defer theme sprite upgrades
+// while BotWelcome is hidden in a cached background pane.
+watch(
+  isDark,
+  () => {
+    if (!props.active) {
+      themeDirty = true;
+      return;
+    }
+    themeDirty = false;
+    refreshThemeSprites();
+  },
+  { flush: "post" },
+);
+
+watch(
+  () => props.active,
+  (active) => {
+    if (active && themeDirty) {
+      themeDirty = false;
+      refreshThemeSprites();
+    }
+  },
+  { flush: "post" },
+);
 
 watch(
   () => props.bots.map((b) => `${b.id}\u0000${b.name}\u0000${b.avatar ?? ""}`).join("\u0001"),

@@ -6,9 +6,19 @@ const font =
   '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei", sans-serif';
 export const mono = '"SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, "Liberation Mono", monospace';
 
-export function antdThemeFor(dark: boolean, solid = false) {
+type AntdThemeConfig = ReturnType<typeof buildAntdTheme>;
+
+const themeCache: Partial<Record<string, AntdThemeConfig>> = {};
+
+export function antdThemeFor(dark: boolean, solid = false): AntdThemeConfig {
+  const key = `${dark ? "d" : "l"}-${solid ? "s" : "a"}`;
+  return (themeCache[key] ??= buildAntdTheme(dark, solid));
+}
+
+function buildAntdTheme(dark: boolean, solid = false) {
   return {
     algorithm: dark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
+    cssVar: { key: "xc-antd" },
     token: {
       colorPrimary: dark ? "#f4f6fb" : "#14161c",
       colorInfo: dark ? "#7dd3fc" : "#2563eb",

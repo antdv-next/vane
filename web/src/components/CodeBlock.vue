@@ -1,10 +1,9 @@
 <script lang="ts">
 import { CheckOutlined, CopyOutlined } from "@antdv-next/icons";
 import { Mermaid } from "@antdv-next/x";
-import { codeToHtml } from "@antdv-next/x/dist/code-highlighter/shiki";
-import codeHighlightStyle from "@antdv-next/x/dist/code-highlighter/style/index";
 import { Button, Tooltip } from "antdv-next";
-import { computed, defineComponent, h, inject, onBeforeUnmount, onMounted, ref, shallowRef, watch, type VNode } from "vue";
+import { defineComponent, h, inject, onBeforeUnmount, onMounted, ref, shallowRef, watch, type VNode } from "vue";
+import { escapeHtml, highlightCodeDualTheme } from "../codeHighlighter";
 import { markdownDarkKey } from "../theme-keys";
 
 const PREFIX_CLS = "antd-code-highlighter";
@@ -44,12 +43,8 @@ const textOf = (nodes: VNode[]): string =>
 
 const attr = (attrs: Record<string, unknown>, name: string) => (typeof attrs[name] === "string" ? (attrs[name] as string) : "");
 
-function escapeHtml(str: string): string {
-  return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
-}
-
-function cacheKey(content: string, language: string, theme: string): string {
-  return `${theme}\0${language}\0${content}`;
+function cacheKey(content: string, language: string): string {
+  return `${language}\0${content}`;
 }
 
 function readCache(key: string): string | undefined {
@@ -70,10 +65,10 @@ function writeCache(key: string, html: string): void {
   }
 }
 
-function highlight(key: string, content: string, language: string, theme: string): Promise<void> {
+function highlight(key: string, content: string, language: string): Promise<void> {
   const existing = pendingHighlights.get(key);
   if (existing) return existing;
-  const task = codeToHtml(content, { lang: language, theme: theme === "dark" ? "vitesse-dark" : "vitesse-light" })
+  const task = highlightCodeDualTheme(content, language)
     .then((html) => {
       writeCache(key, html);
     })
@@ -94,10 +89,8 @@ const CachedCodeHighlighter = defineComponent({
   props: {
     content: { type: String, required: true },
     language: { type: String, default: "text" },
-    theme: { type: String, default: "light" },
   },
   setup(props) {
-    const [hashId, cssVarCls] = codeHighlightStyle(computed(() => PREFIX_CLS));
     const rootEl = ref<HTMLElement | null>(null);
     const copied = ref(false);
     const html = shallowRef("");
@@ -106,7 +99,7 @@ const CachedCodeHighlighter = defineComponent({
     let copyTimer: ReturnType<typeof setTimeout> | undefined;
 
     const runHighlight = (id: number, key: string) => {
-      void highlight(key, props.content, props.language, props.theme).then(() => {
+      void highlight(key, props.content, props.language).then(() => {
         if (id !== requestId) return;
         const next = readCache(key);
         if (next !== undefined) html.value = next;
@@ -115,7 +108,7 @@ const CachedCodeHighlighter = defineComponent({
 
     const apply = () => {
       const id = ++requestId;
-      const key = cacheKey(props.content, props.language, props.theme);
+      const key = cacheKey(props.content, props.language);
       const cached = readCache(key);
       if (cached !== undefined) {
         html.value = cached;
@@ -127,7 +120,7 @@ const CachedCodeHighlighter = defineComponent({
       }
     };
 
-    watch(() => [props.content, props.language, props.theme], apply, { immediate: true });
+    watch(() => [props.content, props.language], apply, { immediate: true });
 
     onMounted(() => {
       if (nearViewport) return;
@@ -140,7 +133,7 @@ const CachedCodeHighlighter = defineComponent({
       }
       visibleCallbacks.set(el, () => {
         nearViewport = true;
-        const key = cacheKey(props.content, props.language, props.theme);
+        const key = cacheKey(props.content, props.language);
         if (readCache(key) === undefined) {
           runHighlight(requestId, key);
         }
@@ -171,8 +164,7 @@ const CachedCodeHighlighter = defineComponent({
     });
 
     return () => {
-      const theme = props.theme === "dark" ? "dark" : "light";
-      return h("div", { ref: rootEl, class: [PREFIX_CLS, `${PREFIX_CLS}-${theme}`, hashId.value, cssVarCls.value] }, [
+      return h("div", { ref: rootEl, class: PREFIX_CLS }, [
         h("div", { class: `${PREFIX_CLS}-header` }, [
           h("span", { class: `${PREFIX_CLS}-lang` }, props.language || "text"),
           h("div", { class: `${PREFIX_CLS}-actions` }, [
@@ -211,12 +203,13 @@ export default defineComponent({
         (attr(attrs, "class").match(/(?:^|\s)language-([^\s]+)/)?.[1] ?? "");
       const isBlock = [attrs["data-block"], attrs.dataBlock, attrs.block].some((v) => v === true || v === "true");
       if (!isBlock && !lang) return h("code", code);
+      // Only read `dark?.value` for Mermaid so regular code blocks never track
+      // or re-render when toggling light/dark mode.
       if (lang === "mermaid") return h(Mermaid, { content: code, theme: dark?.value ? "dark" : "default" });
       if (code.length > 60_000) return h("pre", { class: "xc-plain-code" }, code);
       return h(CachedCodeHighlighter, {
         content: code,
         language: lang || "text",
-        theme: dark?.value ? "dark" : "light",
       });
     };
   },

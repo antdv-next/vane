@@ -1304,4 +1304,37 @@ describe("btw ephemeral side chats", () => {
     });
     expect(mod.store.trajectories["lazy-trj"].turns).toHaveLength(3);
   });
+
+  it("optimistically switches theme, ignores stale responses, and skips refreshAgents for appearance-only saves", async () => {
+    mocks.api.agents.mockClear();
+    const first = deferred<Settings>();
+    const second = deferred<Settings>();
+    mocks.api.saveSettings.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+    const p1 = mod.setTheme("dark");
+    // Immediately reflected before IPC resolves.
+    expect(mod.store.settings?.theme).toBe("dark");
+    expect(mod.isDark.value).toBe(true);
+    expect(storage.get("x-chat.theme")).toBe('"dark"');
+
+    // Rapid toggle back to light while first save is still in flight.
+    const p2 = mod.setTheme("light");
+    expect(mod.store.settings?.theme).toBe("light");
+    expect(mod.isDark.value).toBe(false);
+
+    // Stale first response settles after second toggle and must not revert theme.
+    first.resolve({ ...settings(), theme: "dark" });
+    await p1;
+    expect(mod.store.settings?.theme).toBe("light");
+    expect(mod.isDark.value).toBe(false);
+
+    second.resolve({ ...settings(), theme: "light" });
+    await p2;
+    expect(mod.store.settings?.theme).toBe("light");
+    expect(mocks.api.agents).not.toHaveBeenCalled();
+
+    // Changing agent overrides still refreshes agents as before.
+    await mod.saveSettings({ agents: { agent: { disabled: true } } });
+    expect(mocks.api.agents).toHaveBeenCalledTimes(1);
+  });
 });

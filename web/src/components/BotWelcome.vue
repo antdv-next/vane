@@ -9,6 +9,8 @@ import BotAvatar from "./BotAvatar.vue";
 import BotPlayground from "./BotPlayground.vue";
 import ProviderIcon from "./ProviderIcon.vue";
 
+const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true });
+
 const bots = computed(() => store.settings?.bots ?? []);
 
 watch(
@@ -60,7 +62,7 @@ async function chatWith(botId: string) {
       <div class="m-auto max-h-full min-h-0 max-w-[520px] w-full flex flex-col items-center gap-5 animate-xc-bubble-in">
         <!-- Interactive Hero: varied Bot mascots rain down, pile up, and can be dragged / thrown -->
         <div class="flex-none w-full flex flex-col items-center text-center gap-3">
-          <BotPlayground :bots="bots" @select="chatWith" />
+          <BotPlayground :bots="bots" :active="props.active" @select="chatWith" />
 
           <div class="flex flex-col items-center gap-1">
             <h1 class="m-0 text-[18px] font-semibold tracking-[-0.02em] text-ink">AI Bots</h1>

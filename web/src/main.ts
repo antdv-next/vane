@@ -3,7 +3,6 @@ import { createApp, watch } from "vue";
 import App from "./App.vue";
 import { LOGO_COLOR_STORAGE_KEY, normalizeLogoColor } from "./logoColor";
 import { store } from "./store";
-import "./codeHighlighter";
 import "@antdv-next/x-markdown/themes/index.css";
 import "@antdv-next/x-markdown/themes/light.css";
 import "@antdv-next/x-markdown/themes/dark.css";

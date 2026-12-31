@@ -384,10 +384,16 @@ function openTerminalSettings() {
   store.settingsOpen = true;
 }
 
+let themeDirty = false;
+
 watch(
   () => props.visible,
   async (vis) => {
     if (!vis) return;
+    if (themeDirty && term) {
+      themeDirty = false;
+      term.options.theme = termTheme(isDark.value, themeBackground.value === "solid");
+    }
     if (!termId.value && !creating.value && !createError.value) {
       await startTerminal();
       return;
@@ -402,6 +408,11 @@ watch(
 );
 
 watch([isDark, themeBackground], ([dark, bg]) => {
+  if (!props.visible) {
+    themeDirty = true;
+    return;
+  }
+  themeDirty = false;
   if (term) {
     term.options.theme = termTheme(dark, bg === "solid");
   }

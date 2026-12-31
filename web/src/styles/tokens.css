@@ -72,6 +72,9 @@
   --splash-tile-edge: rgba(15, 23, 42, 0.16);
   --splash-sheen-tint-color: #ffffff;
   --splash-sheen-tint: 0;
+  --ambient-blob-1: rgba(125, 179, 255, 0.32);
+  --ambient-blob-2: rgba(186, 168, 255, 0.24);
+  --ambient-blob-3: rgba(125, 224, 212, 0.2);
 }
 
 :root[data-theme="dark"] {
@@ -137,6 +140,9 @@
   --splash-tile-edge: rgba(255, 255, 255, 0.1);
   --splash-sheen-tint: 0.22;
   --splash-sheen-tint-color: #57b8ff;
+  --ambient-blob-1: rgba(56, 139, 253, 0.14);
+  --ambient-blob-2: rgba(129, 140, 248, 0.12);
+  --ambient-blob-3: rgba(20, 184, 166, 0.085);
 }
 
 /* Pure solid background overrides (no ambient gradient or backdrop blur) */

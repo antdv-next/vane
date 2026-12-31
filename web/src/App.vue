@@ -6,8 +6,7 @@ import {
   PlusOutlined,
   SafetyCertificateOutlined,
 } from "@antdv-next/icons";
-import { App as AntApp, Button, ConfigProvider, message } from "antdv-next";
-import { XProvider } from "@antdv-next/x";
+import { App as AntApp, Button, message } from "antdv-next";
 import { XProProvider, zhCN as xProZhCN } from "@antdv-next/x-pro";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { defineSkeletonAsyncComponent } from "./asyncComponent";
@@ -313,28 +312,23 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <ConfigProvider :theme="theme" :text-area="textAreaConfig">
-    <XProvider :theme="theme">
-      <XProProvider :theme="theme" :locale="xProZhCN">
-        <AntApp>
-          <div class="flex h-100dvh overflow-hidden relative bg-bg" @contextmenu="onContextMenu">
-            <FloatingCodeWindow v-if="isDetachedEditorWindow" standalone />
-            <template v-else>
-              <!-- Subtle Beacon-style ambient light layer refracted through acrylic panels -->
-              <div v-if="themeBackground !== 'solid'" class="fixed inset-0 pointer-events-none overflow-hidden z-0" aria-hidden="true">
-                <span
-                  class="absolute rounded-full blur-[95px] will-change-transform w-[560px] h-[560px] -top-[180px] -left-[100px]"
-                  :class="isDark ? 'bg-[rgba(56,139,253,0.14)]' : 'bg-[rgba(125,179,255,0.32)]'"
-                />
-                <span
-                  class="absolute rounded-full blur-[95px] will-change-transform w-[520px] h-[520px] top-[12%] -right-[140px]"
-                  :class="isDark ? 'bg-[rgba(129,140,248,0.12)]' : 'bg-[rgba(186,168,255,0.24)]'"
-                />
-                <span
-                  class="absolute rounded-full blur-[95px] will-change-transform w-[480px] h-[480px] -bottom-[200px] left-[34%]"
-                  :class="isDark ? 'bg-[rgba(20,184,166,0.085)]' : 'bg-[rgba(125,224,212,0.2)]'"
-                />
-              </div>
+  <XProProvider :theme="theme" :text-area="textAreaConfig" :locale="xProZhCN">
+    <AntApp>
+      <div class="flex h-100dvh overflow-hidden relative bg-bg" @contextmenu="onContextMenu">
+        <FloatingCodeWindow v-if="isDetachedEditorWindow" standalone />
+        <template v-else>
+          <!-- Subtle Beacon-style ambient light layer refracted through acrylic panels -->
+          <div v-if="themeBackground !== 'solid'" class="fixed inset-0 pointer-events-none overflow-hidden z-0" aria-hidden="true">
+            <span
+              class="absolute rounded-full blur-[95px] will-change-transform w-[560px] h-[560px] -top-[180px] -left-[100px] bg-[var(--ambient-blob-1)]"
+            />
+            <span
+              class="absolute rounded-full blur-[95px] will-change-transform w-[520px] h-[520px] top-[12%] -right-[140px] bg-[var(--ambient-blob-2)]"
+            />
+            <span
+              class="absolute rounded-full blur-[95px] will-change-transform w-[480px] h-[480px] -bottom-[200px] left-[34%] bg-[var(--ambient-blob-3)]"
+            />
+          </div>
 
               <div v-if="!store.ready && store.remoteStandby" class="flex-1 relative z-1 grid place-content-center justify-items-center px-4">
                 <div class="w-full max-w-[440px] rounded-[16px] bg-modal border border-solid border-line shadow-card p-6 flex flex-col gap-4">
@@ -461,7 +455,7 @@ onBeforeUnmount(() => {
                         :aria-hidden="!showBotWelcome ? 'true' : undefined"
                         :inert="!showBotWelcome"
                       >
-                        <BotWelcome />
+                        <BotWelcome :active="showBotWelcome" />
                       </div>
                       <div
                         v-if="newChatMounted"
@@ -533,7 +527,5 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </AntApp>
-      </XProProvider>
-    </XProvider>
-  </ConfigProvider>
+  </XProProvider>
 </template>

@@ -14,6 +14,24 @@ import {
 } from "../botAvatar";
 import { isDark } from "../store";
 
+const visibilityListeners = new WeakMap<Element, (visible: boolean) => void>();
+let avatarVisibilityObserver: IntersectionObserver | null = null;
+
+function getAvatarVisibilityObserver(): IntersectionObserver | null {
+  if (typeof IntersectionObserver === "undefined") return null;
+  if (!avatarVisibilityObserver) {
+    avatarVisibilityObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          visibilityListeners.get(entry.target)?.(entry.isIntersecting);
+        }
+      },
+      { rootMargin: "120px 0px" },
+    );
+  }
+  return avatarVisibilityObserver;
+}
+
 const props = withDefaults(
   defineProps<{
     avatar?: string;
@@ -41,12 +59,14 @@ const props = withDefaults(
 
 const resolved = computed(() => resolveBotAvatar(props.avatar, props.name || "Bot"));
 const spec = computed<BotAvatarSpec | null>(() => (resolved.value.kind === "bloub" ? resolved.value.spec : null));
+const rootRef = ref<HTMLElement | null>(null);
 const botRef = ref<AvatarHandle | null>(null);
 const hoverLive = ref(false);
 const reducedMotion = ref(false);
 const renderFailed = ref(false);
 const liveReady = ref(false);
 const posterSrc = shallowRef("");
+let inViewport = typeof IntersectionObserver === "undefined";
 let posterReqId = 0;
 const theme = computed<Theme>(() => (isDark.value ? "dark" : "light"));
 const playback = computed(() => playbackForActivity(props.state));
@@ -56,32 +76,33 @@ const live = computed(
 const posterSize = computed(() => posterBucketSize(props.size));
 const fallbackDataUri = computed(() => (spec.value ? bloubFallbackDataUri(spec.value, theme.value) : ""));
 
-watch(
-  [spec, theme, () => props.state, posterSize, live],
-  ([currentSpec, currentTheme, currentState, bucket, isLive]) => {
-    const req = ++posterReqId;
-    if (!currentSpec) {
-      posterSrc.value = "";
-      return;
-    }
-    const opts = { theme: currentTheme, state: currentState, size: bucket };
-    const hit = peekBloubPoster(currentSpec, opts);
-    if (hit) {
-      posterSrc.value = hit;
-      return;
-    }
-    if (isLive) return;
+function syncPoster() {
+  const req = ++posterReqId;
+  const currentSpec = spec.value;
+  if (!currentSpec) {
     posterSrc.value = "";
-    void captureBloubPoster(currentSpec, opts)
-      .then((url) => {
-        if (req === posterReqId) posterSrc.value = url;
-      })
-      .catch(() => {
-        // Fallback SVG/color stays visible when WebGL poster capture is unavailable.
-      });
-  },
-  { immediate: true },
-);
+    return;
+  }
+  const opts = { theme: theme.value, state: props.state, size: posterSize.value };
+  const hit = peekBloubPoster(currentSpec, opts);
+  if (hit) {
+    posterSrc.value = hit;
+    return;
+  }
+  if (live.value) return;
+  posterSrc.value = "";
+  // Skip offscreen / hidden-pane WebGL poster capture until this avatar is actually visible.
+  if (!inViewport) return;
+  void captureBloubPoster(currentSpec, opts)
+    .then((url) => {
+      if (req === posterReqId) posterSrc.value = url;
+    })
+    .catch(() => {
+      // Fallback SVG/color stays visible when WebGL poster capture is unavailable.
+    });
+}
+
+watch([spec, theme, () => props.state, posterSize, live], syncPoster, { immediate: true });
 
 watch(live, (isLive) => {
   if (!isLive) liveReady.value = false;
@@ -191,12 +212,31 @@ onMounted(() => {
   motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   onMotionChange();
   motionQuery.addEventListener("change", onMotionChange);
+  const el = rootRef.value;
+  const obs = getAvatarVisibilityObserver();
+  if (el && obs) {
+    visibilityListeners.set(el, (visible) => {
+      const wasVisible = inViewport;
+      inViewport = visible;
+      if (visible && !wasVisible && !posterSrc.value && spec.value && !live.value) {
+        syncPoster();
+      }
+    });
+    obs.observe(el);
+  } else {
+    inViewport = true;
+    if (!posterSrc.value && spec.value && !live.value) syncPoster();
+  }
 });
 
 onBeforeUnmount(() => {
   clearLeaveTimer();
   clearTempTimer();
   motionQuery?.removeEventListener("change", onMotionChange);
+  if (rootRef.value && avatarVisibilityObserver) {
+    avatarVisibilityObserver.unobserve(rootRef.value);
+    visibilityListeners.delete(rootRef.value);
+  }
 });
 
 function onMouseEnter() {
@@ -244,6 +284,7 @@ defineExpose({
 
 <template>
   <span
+    ref="rootRef"
     class="xc-bloub relative inline-flex items-center justify-center flex-none select-none leading-none"
     :class="[
       resolved.kind === 'image' ? 'rounded-full overflow-hidden' : 'overflow-visible',

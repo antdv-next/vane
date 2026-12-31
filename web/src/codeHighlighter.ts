@@ -1,9 +1,22 @@
-import type { LanguageInput } from "shiki";
-import { setupCodeHighlighter } from "@antdv-next/x";
+import type { HighlighterCore, LanguageInput } from "shiki/core";
+
+const PLAIN_TEXT_LANGUAGES = new Set(["", "text", "plaintext", "txt", "plain"]);
 
 const aliases: Record<string, string> = {
-  rb: "ruby", rs: "rust", ts: "typescript", js: "javascript", sh: "bash", shell: "bash", zsh: "bash",
-  console: "bash", yml: "yaml", md: "markdown", "c++": "cpp", "c#": "csharp", py: "python", golang: "go",
+  rb: "ruby",
+  rs: "rust",
+  ts: "typescript",
+  js: "javascript",
+  sh: "bash",
+  shell: "bash",
+  zsh: "bash",
+  console: "bash",
+  yml: "yaml",
+  md: "markdown",
+  "c++": "cpp",
+  "c#": "csharp",
+  py: "python",
+  golang: "go",
 };
 
 const loaders: Record<string, () => Promise<{ default: LanguageInput }>> = {
@@ -38,9 +51,91 @@ const loaders: Record<string, () => Promise<{ default: LanguageInput }>> = {
   ini: () => import("shiki/dist/langs/ini.mjs"),
 };
 
-setupCodeHighlighter({
-  loadLanguage: async (language) => {
-    const loader = loaders[aliases[language] ?? language];
-    return loader ? (await loader()).default : null;
-  },
-});
+export function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+let highlighter: HighlighterCore | null = null;
+let highlighterPromise: Promise<HighlighterCore> | null = null;
+const loadedLangs = new Set<string>();
+const failedLangs = new Set<string>();
+const languageLoadPromises = new Map<string, Promise<boolean>>();
+
+async function getHighlighter(): Promise<HighlighterCore> {
+  if (highlighter) return highlighter;
+  if (!highlighterPromise) {
+    highlighterPromise = Promise.all([
+      import("shiki/core"),
+      import("shiki/engine/javascript"),
+      import("shiki/dist/themes/vitesse-light.mjs"),
+      import("shiki/dist/themes/vitesse-dark.mjs"),
+    ]).then(([{ createHighlighterCore }, { createJavaScriptRegexEngine }, lightTheme, darkTheme]) =>
+      createHighlighterCore({
+        themes: [lightTheme.default, darkTheme.default],
+        langs: [],
+        engine: createJavaScriptRegexEngine(),
+      }),
+    );
+  }
+  highlighter = await highlighterPromise;
+  return highlighter;
+}
+
+function normalizeLanguage(language: string): string {
+  const raw = (language || "text").trim().toLowerCase();
+  return aliases[raw] ?? raw;
+}
+
+async function loadLang(lang: string): Promise<boolean> {
+  if (loadedLangs.has(lang)) return true;
+  if (failedLangs.has(lang) || PLAIN_TEXT_LANGUAGES.has(lang)) return false;
+  const pending = languageLoadPromises.get(lang);
+  if (pending) return pending;
+  const loader = loaders[lang];
+  if (!loader) {
+    failedLangs.add(lang);
+    return false;
+  }
+  const task = (async () => {
+    try {
+      const [mod, hl] = await Promise.all([loader(), getHighlighter()]);
+      await hl.loadLanguage(mod.default);
+      loadedLangs.add(lang);
+      return true;
+    } catch (error) {
+      failedLangs.add(lang);
+      console.warn(`[CodeHighlighter] Failed to load language: ${lang}`, error);
+      return false;
+    } finally {
+      languageLoadPromises.delete(lang);
+    }
+  })();
+  languageLoadPromises.set(lang, task);
+  return task;
+}
+
+/**
+ * Highlight code once with Shiki dual themes (`vitesse-light` + `--shiki-dark`
+ * CSS variables from `vitesse-dark`) so switching light/dark mode requires zero
+ * re-tokenization and zero DOM replacement.
+ */
+export async function highlightCodeDualTheme(code: string, language: string): Promise<string> {
+  const lang = normalizeLanguage(language);
+  if (!(await loadLang(lang))) {
+    return `<pre><code>${escapeHtml(code)}</code></pre>`;
+  }
+  const hl = await getHighlighter();
+  return hl.codeToHtml(code, {
+    lang,
+    themes: {
+      light: "vitesse-light",
+      dark: "vitesse-dark",
+    },
+    defaultColor: "light",
+  });
+}

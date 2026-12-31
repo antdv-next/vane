@@ -11,6 +11,18 @@ body,
   -webkit-text-size-adjust: 100%;
 }
 
+html {
+  background: var(--bg);
+}
+
+/* Suppress hundreds of concurrent color transitions during theme/background switches
+   so WKWebView and browsers repaint in a single frame without a transition storm. */
+html.xc-theme-switching *,
+html.xc-theme-switching *::before,
+html.xc-theme-switching *::after {
+  transition: none !important;
+}
+
 #app > *,
 .ant-app {
   height: 100%;
@@ -370,20 +382,30 @@ kbd,
   overflow: visible;
 }
 .xc-md .antd-code-highlighter.antd-code-highlighter {
+  position: relative;
   margin: 0;
   border: 1px solid var(--border);
   border-radius: 11px;
   overflow: hidden;
+  font-size: 13.5px;
   background: var(--code-bg);
   box-shadow: var(--shadow-card);
 }
 .xc-md .antd-code-highlighter.antd-code-highlighter .antd-code-highlighter-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   background: var(--surface-2);
   border: none;
   border-bottom: 1px solid var(--border);
   border-radius: 0;
   padding: 5px 8px 5px 12px;
   min-height: 32px;
+}
+.xc-md .antd-code-highlighter.antd-code-highlighter .antd-code-highlighter-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 .xc-md .antd-code-highlighter.antd-code-highlighter .antd-code-highlighter-lang {
   font-family: var(--mono);
@@ -403,9 +425,18 @@ kbd,
   background: var(--hover) !important;
 }
 .xc-md .antd-code-highlighter.antd-code-highlighter .antd-code-highlighter-content {
+  display: flex;
+  align-items: stretch;
+  overflow: auto;
   background: transparent;
   font-size: 12.5px;
   max-height: 460px;
+}
+.xc-md .antd-code-highlighter.antd-code-highlighter .antd-code-highlighter-code {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  color: var(--text);
 }
 .xc-md .antd-code-highlighter.antd-code-highlighter .antd-code-highlighter-code > pre {
   margin: 0;
@@ -414,11 +445,20 @@ kbd,
   font-family: var(--mono);
   font-size: 12.5px;
   line-height: 1.62;
+  overflow: visible;
 }
 .xc-md .antd-code-highlighter.antd-code-highlighter .antd-code-highlighter-code > pre > code {
+  display: block;
+  white-space: pre;
   font-family: var(--mono);
   font-size: 12.5px;
   line-height: 1.62;
+}
+/* Shiki dual-theme CSS variable switch: zero re-tokenization on theme toggle. */
+:root[data-theme="dark"] .antd-code-highlighter-code .shiki,
+:root[data-theme="dark"] .antd-code-highlighter-code .shiki span {
+  color: var(--shiki-dark) !important;
+  background-color: transparent !important;
 }
 .xc-md.xc-md-reasoning {
   font-size: 12.5px;
