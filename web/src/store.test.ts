@@ -828,6 +828,21 @@ describe("new Chat model defaults", () => {
     expect(mod.store.metas.chat.modelConfigId).toBe("session_model");
   });
 
+  it.each(["success", "rejection"])("keeps the current draft on resend %s", async (outcome) => {
+    const attachment = { type: "resource_link", uri: "file:///draft.txt", name: "draft.txt" } as const;
+    mod.store.drafts.chat = "unfinished";
+    mod.store.draftAttachments.chat = [attachment];
+    if (outcome === "rejection") mocks.api.send.mockRejectedValueOnce(new Error("busy"));
+
+    const resend = mod.send("chat", [{ type: "text", text: "previous" }]);
+    if (outcome === "rejection") await expect(resend).rejects.toThrow("busy");
+    else await resend;
+
+    expect(mocks.api.send).toHaveBeenCalledExactlyOnceWith("chat", [{ type: "text", text: "previous" }], expect.any(String));
+    expect(mod.store.drafts.chat).toBe("unfinished");
+    expect(mod.store.draftAttachments.chat).toEqual([attachment]);
+  });
+
   it("waits for an in-flight setConfig before sending in an existing conversation", async () => {
     const order: string[] = [];
     const setCfg = deferred<void>();
