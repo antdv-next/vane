@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.11
+
+### English
+
+- **Dark mode switching performance**: collapsed `App.vue`'s nested `ConfigProvider` / `XProvider` / `XProProvider` into a single provider with cached `antdThemeFor` and a stable `cssVar` key; suppressed full-page CSS transitions across two animation frames when toggling theme or background mode and moved acrylic glow colors to CSS variables; added optimistic `setTheme()` switching with out-of-order rollback protection and skipped unnecessary `refreshAgents()` calls on non-agent settings saves.
+- **Zero-re-render code blocks & deferred offscreen theme sync**: switched Shiki code blocks to dual-theme CSS variable output without per-block CSS-in-JS subscriptions (zero re-tokenization or re-rendering on theme switches); changed `BotAvatar` / `bloubPoster` to viewport-driven on-demand capture with low-concurrency frame scheduling, and deferred theme sync for hidden `BotPlayground`, `Terminal`, and `CodeEditor` panes until visible.
+
+### 简体中文
+
+- **暗黑模式切换性能优化**：将 `App.vue` 三层嵌套的 `ConfigProvider` / `XProvider` / `XProProvider` 合并为单层，缓存 `antdThemeFor` 并固定 `cssVar` key；切换主题与背景模式时按两帧临时抑制全页 CSS transition，并将亚克力光斑颜色改为 CSS 变量；新增 `setTheme()` 乐观切换与防乱序回滚，`saveSettings` 在未变更 agent 相关配置时跳过 `refreshAgents()`。
+- **代码块零重渲染与离屏组件延迟同步主题**：Shiki 代码块改为双主题 CSS 变量输出并移除逐块 CSS-in-JS 订阅，切换明暗主题时零重分词、零重渲染；`BotAvatar` / `bloubPoster` 改为视口按需捕获与低并发帧调度，`BotPlayground`、`Terminal` 与 `CodeEditor` 在隐藏状态下延迟同步主题。
+
 ## 0.1.10
 
 ### English
