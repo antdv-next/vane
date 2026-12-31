@@ -42,8 +42,12 @@ let abortController: AbortController | null = null;
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
 function cancelSearch() {
+  searchSeq++;
+  if (debounceTimer) clearTimeout(debounceTimer);
+  debounceTimer = null;
   abortController?.abort();
   abortController = null;
+  searching.value = false;
 }
 
 function focusInput() {
@@ -58,7 +62,11 @@ defineExpose({ focusInput });
 watch(
   () => props.active,
   (isActive) => {
-    if (isActive) focusInput();
+    if (!isActive) return;
+    focusInput();
+    if (query.value && !result.value && !searchError.value && !searching.value && !debounceTimer) {
+      scheduleSearch(120);
+    }
   },
   { immediate: true },
 );
@@ -70,40 +78,12 @@ watch(
   },
 );
 
-watch(
-  () => props.cwd,
-  () => {
-    searchSeq++;
-    cancelSearch();
-    if (debounceTimer) {
-      clearTimeout(debounceTimer);
-      debounceTimer = null;
-    }
-    searching.value = false;
-    searchError.value = "";
-    result.value = null;
-    activeMatchKey.value = "";
-    for (const k of Object.keys(collapsedFiles)) delete collapsedFiles[k];
-    if (props.active && query.value.trim()) {
-      scheduleSearch(120);
-    }
-  },
-);
+watch(() => props.cwd, () => scheduleSearch(120));
 
 async function runSearch() {
   const q = query.value;
   const cwd = props.cwd;
-  if (!cwd || !q) {
-    searchSeq++;
-    cancelSearch();
-    searching.value = false;
-    searchError.value = "";
-    result.value = null;
-    return;
-  }
-
-  const seq = ++searchSeq;
-  cancelSearch();
+  const seq = searchSeq;
   const controller = new AbortController();
   abortController = controller;
   searching.value = true;
@@ -136,9 +116,13 @@ async function runSearch() {
   }
 }
 
-function scheduleSearch(delay = 220) {
-  if (debounceTimer) clearTimeout(debounceTimer);
-  if (!query.value) {
+function scheduleSearch(delay: number) {
+  cancelSearch();
+  searchError.value = "";
+  result.value = null;
+  activeMatchKey.value = "";
+  if (!props.active || !props.cwd || !query.value) return;
+  if (!delay) {
     void runSearch();
     return;
   }
@@ -148,29 +132,16 @@ function scheduleSearch(delay = 220) {
   }, delay);
 }
 
-watch([query, includePattern, excludePattern], () => {
-  scheduleSearch(220);
-});
-
-watch([caseSensitive, wholeWord, useRegex], () => {
-  if (query.value) void runSearch();
-});
+watch([query, includePattern, excludePattern], () => scheduleSearch(220));
+watch([caseSensitive, wholeWord, useRegex], () => scheduleSearch(0));
 
 function triggerImmediateSearch() {
-  if (debounceTimer) {
-    clearTimeout(debounceTimer);
-    debounceTimer = null;
-  }
-  void runSearch();
+  cancelSearch();
+  if (props.cwd && query.value) void runSearch();
 }
 
 function clearQuery() {
   query.value = "";
-  searchSeq++;
-  cancelSearch();
-  searchError.value = "";
-  result.value = null;
-  activeMatchKey.value = "";
   inputRef.value?.focus();
 }
 
@@ -218,10 +189,7 @@ function onSelectMatch(filePath: string, match: WorkspaceSearchMatch, pin: boole
   });
 }
 
-onBeforeUnmount(() => {
-  if (debounceTimer) clearTimeout(debounceTimer);
-  cancelSearch();
-});
+onBeforeUnmount(cancelSearch);
 </script>
 
 <template>

@@ -761,6 +761,8 @@ func TestInvariant_I5_WorkspaceSearchOracleEquivalence(t *testing.T) {
 		"a/one.go":           "package a\nfunc Alpha() {}\n// trailing alpha\n",
 		"a/two.ts":           "const x = 1;\n^notAnchor\n  func Beta() {}\n// 中文 Alpha 结束\n",
 		"b/three.md":         "Intro line\nALPHA on line two\nlastLineEnd\n",
+		"b/windows.md":       "Intro line\r\nlastLineEnd\r\nnext line\r\n",
+		"b/mixed.md":         "Intro line\nlastLineEnd\r\nnext line\n",
 		"generated/skip.go":  "func Alpha() {}\n",
 		"dir.go/nested.txt":  "func Alpha() inside dir named dir.go\n",
 		"bin/raw.dat":        "func Alpha()\x00binary",
@@ -809,6 +811,8 @@ func TestInvariant_I5_WorkspaceSearchOracleEquivalence(t *testing.T) {
 		{"Alpha", WorkspaceSearchOptions{CaseSensitive: true, WholeWord: true}},
 		{"^func", WorkspaceSearchOptions{Regex: true}},
 		{"lastLineEnd$", WorkspaceSearchOptions{Regex: true}},
+		{`^lastLineEnd$`, WorkspaceSearchOptions{Regex: true}},
+		{`\AlastLineEnd\z`, WorkspaceSearchOptions{Regex: true}},
 		{"alpha", WorkspaceSearchOptions{Include: "*.go, *.ts", Exclude: "generated"}},
 		{"中文", WorkspaceSearchOptions{}},
 	}
