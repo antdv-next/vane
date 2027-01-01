@@ -56,6 +56,7 @@ type searchMatcher struct {
 	anchorIdx   int            // rarest byte offset in literalCI for SIMD prefiltering
 	re          *regexp.Regexp // fallback for regex, whole-word, or non-ASCII case-insensitive
 	needleBytes int
+	lineOnly    bool
 }
 
 // Approximate ASCII byte frequency rank in source code (lower = rarer),
@@ -121,17 +122,16 @@ func compileSearchMatcher(query string, opts WorkspaceSearchOptions) (*searchMat
 	if opts.WholeWord {
 		pattern = `\b(?:` + pattern + `)\b`
 	}
-	// (?m) ensures ^ and $ match per-line boundaries in both the whole-file
-	// pre-check and per-line scanning.
-	flags := "(?m)"
 	if !opts.CaseSensitive {
-		flags = "(?mi)"
+		pattern = "(?i)" + pattern
 	}
-	re, err := regexp.Compile(flags + pattern)
+	re, err := regexp.Compile(pattern)
 	if err != nil {
 		return nil, fmt.Errorf("正则表达式无效：%w", err)
 	}
-	return &searchMatcher{re: re}, nil
+	// Whole-file anchors don't see the same boundaries as lines stripped of CRLF.
+	lineOnly := opts.Regex && (strings.ContainsAny(query, "^$") || strings.Contains(query, `\A`) || strings.Contains(query, `\z`))
+	return &searchMatcher{re: re, lineOnly: lineOnly}, nil
 }
 
 func (m *searchMatcher) matchBytes(data []byte) bool {
@@ -439,7 +439,7 @@ func scanFileMatches(data []byte, m *searchMatcher) ([]WorkspaceSearchMatch, boo
 		return nil, false
 	}
 	// Fast pre-check before expensive full-file UTF-8 validation and line scan.
-	if !m.matchBytes(data) {
+	if !m.lineOnly && !m.matchBytes(data) {
 		return nil, false
 	}
 	if !utf8.Valid(data) {

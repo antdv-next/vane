@@ -510,7 +510,7 @@ func TestProperty_SpaceWakeInvariants_bbd1a30(t *testing.T) {
 		sp := spSt.create(Space{
 			ID:           "sp1",
 			Name:         "Team",
-			LeadBotID:  "lead",
+			LeadBotID:    "lead",
 			MemberBotIDs: []string{"lead", "w1", "w2", "w3"},
 		})
 		runKey := spaceRunKey(sp.ID, sp.ActiveSessionID)
@@ -758,12 +758,14 @@ func TestInvariant_I3_ConcurrentWriteAtomicAndSpaceFlush(t *testing.T) {
 func TestInvariant_I5_WorkspaceSearchOracleEquivalence(t *testing.T) {
 	root := t.TempDir()
 	files := map[string]string{
-		"a/one.go":           "package a\nfunc Alpha() {}\n// trailing alpha\n",
-		"a/two.ts":           "const x = 1;\n^notAnchor\n  func Beta() {}\n// 中文 Alpha 结束\n",
-		"b/three.md":         "Intro line\nALPHA on line two\nlastLineEnd\n",
-		"generated/skip.go":  "func Alpha() {}\n",
-		"dir.go/nested.txt":  "func Alpha() inside dir named dir.go\n",
-		"bin/raw.dat":        "func Alpha()\x00binary",
+		"a/one.go":          "package a\nfunc Alpha() {}\n// trailing alpha\n",
+		"a/two.ts":          "const x = 1;\n^notAnchor\n  func Beta() {}\n// 中文 Alpha 结束\n",
+		"b/three.md":        "Intro line\nALPHA on line two\nlastLineEnd\n",
+		"b/windows.md":      "Intro line\r\nlastLineEnd\r\nnext line\r\n",
+		"b/mixed.md":        "Intro line\nlastLineEnd\r\nnext line\n",
+		"generated/skip.go": "func Alpha() {}\n",
+		"dir.go/nested.txt": "func Alpha() inside dir named dir.go\n",
+		"bin/raw.dat":       "func Alpha()\x00binary",
 	}
 	for rel, content := range files {
 		full := filepath.Join(root, filepath.FromSlash(rel))
@@ -809,6 +811,8 @@ func TestInvariant_I5_WorkspaceSearchOracleEquivalence(t *testing.T) {
 		{"Alpha", WorkspaceSearchOptions{CaseSensitive: true, WholeWord: true}},
 		{"^func", WorkspaceSearchOptions{Regex: true}},
 		{"lastLineEnd$", WorkspaceSearchOptions{Regex: true}},
+		{`^lastLineEnd$`, WorkspaceSearchOptions{Regex: true}},
+		{`\AlastLineEnd\z`, WorkspaceSearchOptions{Regex: true}},
 		{"alpha", WorkspaceSearchOptions{Include: "*.go, *.ts", Exclude: "generated"}},
 		{"中文", WorkspaceSearchOptions{}},
 	}
