@@ -150,6 +150,19 @@
   display: block !important;
   width: 7px !important;
 }
+/* Firefox ignores ::-webkit-scrollbar width; use a thin scrollbar so classic ~17px tracks never overlap the rail. */
+@supports not selector(::-webkit-scrollbar) {
+  .ant-message-scroller .ant-message-scroller-viewport {
+    scrollbar-width: thin !important;
+  }
+}
+/* On wide screens, balance the permanently reserved right lane (36px rail + 7px scrollbar) on centered chat columns
+   so messages stay aligned with the composer below, without shrinking narrower SpaceBotList history drawers. */
+@media (min-width: 1024px) {
+  .ant-message-scroller .ant-message-scroller-viewport:has(.max-w-content) {
+    padding-inline-start: 43px !important;
+  }
+}
 /* Keep rail ticks clear of the rightmost 7px native scrollbar and outside the message column. */
 .ant-message-scroller .ant-message-scroller-rail {
   inset-inline-end: 10px !important;
