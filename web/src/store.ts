@@ -2396,7 +2396,6 @@ export async function interruptPendingSteer(id: string) {
 
 export async function send(id: string, blocks: Block[], idempotencyKey?: string) {
   const generation = hostGeneration;
-  store.drafts[id] = "";
   const pending = pendingConfigOps.get(id);
   if (pending) await pending;
   if (generation !== hostGeneration) return;
