@@ -78,7 +78,7 @@ watch(
   },
 );
 
-watch(() => props.cwd, () => scheduleSearch(120));
+watch(() => props.cwd, () => scheduleSearch(120, true));
 
 async function runSearch() {
   const q = query.value;
@@ -116,11 +116,14 @@ async function runSearch() {
   }
 }
 
-function scheduleSearch(delay: number) {
+function scheduleSearch(delay: number, reset = false) {
   cancelSearch();
   searchError.value = "";
-  result.value = null;
-  activeMatchKey.value = "";
+  if (reset || !query.value) {
+    result.value = null;
+    activeMatchKey.value = "";
+    for (const k of Object.keys(collapsedFiles)) delete collapsedFiles[k];
+  }
   if (!props.active || !props.cwd || !query.value) return;
   if (!delay) {
     void runSearch();

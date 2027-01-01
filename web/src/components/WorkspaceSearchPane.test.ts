@@ -92,6 +92,49 @@ describe("workspace search scheduling", () => {
     expect(search.mock.calls.map(([cwd]) => cwd)).toEqual(["/one", "/two"]);
   });
 
+  it("keeps previous results while editing query or toggling options, but clears on cwd change or clear", async () => {
+    const first: WorkspaceSearchResult = {
+      files: [{ path: "a.ts", matches: [{ line: 1, column: 1, length: 4, start: 0, end: 4, text: "Alph" }] }],
+      totalMatches: 1,
+      totalFiles: 1,
+    };
+    const second: WorkspaceSearchResult = {
+      files: [{ path: "a.ts", matches: [{ line: 1, column: 1, length: 5, start: 0, end: 5, text: "Alpha" }] }],
+      totalMatches: 1,
+      totalFiles: 1,
+    };
+    let finishSecond!: (res: WorkspaceSearchResult) => void;
+    search
+      .mockResolvedValueOnce(first)
+      .mockReturnValueOnce(new Promise((resolve) => { finishSecond = resolve; }))
+      .mockReturnValueOnce(new Promise(() => {}));
+
+    pane.query = "Alph";
+    await vi.advanceTimersByTimeAsync(220);
+    expect(pane.result).toEqual(first);
+
+    pane.query = "Alpha";
+    await nextTick();
+    expect(pane.result).toEqual(first);
+
+    await vi.advanceTimersByTimeAsync(220);
+    expect(pane.searching).toBe(true);
+    expect(pane.result).toEqual(first);
+
+    finishSecond(second);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pane.result).toEqual(second);
+
+    pane.caseSensitive = true;
+    await nextTick();
+    expect(pane.searching).toBe(true);
+    expect(pane.result).toEqual(second);
+
+    props.cwd = "/two";
+    await nextTick();
+    expect(pane.result).toBeNull();
+  });
+
   it("cancels pending work on clear and only searches the latest directory", async () => {
     pane.query = "first";
     await nextTick();
