@@ -136,18 +136,53 @@
   padding-inline-start: 6px;
 }
 
-/* Reserve scrollbar & rail space on MessageScroller viewport so expanding/collapsing never shifts layout.
-   WebKit/WKWebView ignores scrollbar-gutter:stable when ::-webkit-scrollbar is customized, so force overflow-y:scroll
-   (track & thumb stay transparent until hover via base.css) and lock rail padding when rail is enabled. */
+/* Lock MessageScroller viewport geometry so the rail & native scrollbar never reflow content.
+   x-pro toggles scrollbar-width/overflow/padding on rail-enabled & rail-visible; override all of them with
+   !important (cssinjs injects after stylesheet links) and keep the right lane permanently reserved. */
 .ant-message-scroller .ant-message-scroller-viewport {
   isolation: isolate;
-}
-.ant-message-scroller:not(.ant-message-scroller-rail-enabled) .ant-message-scroller-viewport {
   overflow-y: scroll !important;
-  scrollbar-gutter: stable;
+  scrollbar-gutter: stable !important;
+  scrollbar-width: auto !important;
+  padding-inline-end: 36px !important;
 }
-.ant-message-scroller.ant-message-scroller-rail-enabled .ant-message-scroller-viewport {
-  padding-inline-end: 40px !important;
+.ant-message-scroller.ant-message-scroller-rail-enabled .ant-message-scroller-viewport::-webkit-scrollbar {
+  display: block !important;
+  width: 7px !important;
+}
+/* Firefox ignores ::-webkit-scrollbar width; use a thin scrollbar so classic ~17px tracks never overlap the rail. */
+@supports not selector(::-webkit-scrollbar) {
+  .ant-message-scroller .ant-message-scroller-viewport {
+    scrollbar-width: thin !important;
+  }
+}
+/* On wide screens, balance the permanently reserved right lane (36px rail + 7px scrollbar) on centered chat columns
+   so messages stay aligned with the composer below, without shrinking narrower SpaceBotList history drawers. */
+@media (min-width: 1024px) {
+  .ant-message-scroller .ant-message-scroller-viewport:has(.max-w-content) {
+    padding-inline-start: 43px !important;
+  }
+}
+/* Keep rail ticks clear of the rightmost 7px native scrollbar and outside the message column. */
+.ant-message-scroller .ant-message-scroller-rail {
+  inset-inline-end: 10px !important;
+  animation: antMessageScrollerRailFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.ant-message-scroller .ant-message-scroller-preview-layer {
+  inset-inline-end: 40px !important;
+}
+@keyframes antMessageScrollerRailFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ant-message-scroller .ant-message-scroller-rail {
+    animation: none;
+  }
 }
 .ant-message-scroller .ant-message-scroller-viewport:focus,
 .ant-message-scroller .ant-message-scroller-viewport:focus-visible {
